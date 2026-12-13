@@ -104,17 +104,18 @@ internal static class ProviderAccountsPane
                 ui.TryEnqueue(Draw);
                 return;
             }
-            if (started.AuthUrl is { } authUrl) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(authUrl));
+            var safeAuthUri = SafeUriPolicy.TryExternalHttps(started.AuthUrl, out var parsedAuth) ? parsedAuth : null;
+            if (safeAuthUri != null) _ = SafeLauncher.TryOpenHttpsAsync(safeAuthUri);
 
             var cts = new CancellationTokenSource();
             var completed = false;
             var codeBox = new TextBox { Header = "Authorization Code or Callback URL", PlaceholderText = "Paste callback URL or code…" };
             var statusLine = new TextBlock { Text = "Complete sign-in in your browser, or paste the callback URL / code below.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Kit.B("TextFillColorSecondaryBrush") };
             var body = new StackPanel { Spacing = 10, MinWidth = 420 };
-            if (started.AuthUrl is { } openUrl)
+            if (safeAuthUri is { } openUrl)
             {
                 var openBtn = new Button { Content = "Open Sign-In Page in Browser" };
-                openBtn.Click += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(openUrl));
+                openBtn.Click += (_, _) => _ = SafeLauncher.TryOpenHttpsAsync(openUrl);
                 body.Children.Add(openBtn);
             }
             if (started.UserCode is { Length: > 0 } uc)
@@ -436,15 +437,15 @@ internal static class ProviderAccountsPane
                 }
                 if (oauth.Connected && !oauth.CanSignOut && oauth.DisconnectHint is { } hint)
                     rows.Add(Kit.Row(null, hint));
-                if (oauth.ConnectionsUrl is { } connUrl)
+                if (oauth.ConnectionsUrl is { } connUrl && SafeUriPolicy.TryExternalHttp(connUrl, out var safeConnUrl))
                 {
-                    var openConn = Kit.Push("Open", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(connUrl)));
+                    var openConn = Kit.Push("Open", () => _ = SafeLauncher.TryOpenHttpAsync(safeConnUrl));
                     rows.Add(Kit.Row("\uE8A7", oauth.ConnectionsLabel ?? "Manage Connections", null, openConn));
                 }
                 foreach (var link in oauth.Links)
                 {
-                    var capturedUrl = link.Url;
-                    var openLink = Kit.Push("Open", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(capturedUrl)));
+                    if (!SafeUriPolicy.TryExternalHttp(link.Url, out var safeLinkUrl)) continue;
+                    var openLink = Kit.Push("Open", () => _ = SafeLauncher.TryOpenHttpAsync(safeLinkUrl));
                     rows.Add(Kit.Row("\uE71B", link.Label, null, openLink));
                 }
                 if (oauth.Connected && oauth.CanSignOut && oauth.SplitSignOut)

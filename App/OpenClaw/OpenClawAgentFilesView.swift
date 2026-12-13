@@ -11,12 +11,11 @@ import UIKit
 enum OpenClawAgentFilesScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, bots: [Bot], initialAgentId: String? = nil) -> UIViewController {
         let model = OpenClawAgentFilesModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
-        let title = initialAgentId != nil ? "Agent Files" : "Agents"
-        let page = MorePageController(title: title, identifier: "openclaw.files.page", OpenClawAgentFilesView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.files, identifier: "openclaw.files.page", OpenClawAgentFilesView(model: model))
         page.retained = [model]
         model.host = page
-        page.keyRefresh = { [weak model] in Task { await model?.load() } }
-        page.onAppear = { [weak model] in Task { await model?.load() } }
+        page.keyRefresh = { [weak model] in Task { await model?.refresh() } }
+        page.onAppear = { [weak model] in Task { await model?.refresh() } }
         return page
     }
 }
@@ -137,6 +136,13 @@ final class OpenClawAgentFilesModel {
     var workspaceTotalEntries = 0
     var workspaceError: String?
     var loadingMoreWorkspace = false
+    private(set) var loadingDirectory = false
+    private(set) var openingFile: String?
+    @ObservationIgnored private var directoryRequest = 0
+    @ObservationIgnored private var fileRequest = 0
+    @ObservationIgnored private var agentRequest = 0
+    @ObservationIgnored private var toolsRequest = 0
+    @ObservationIgnored private var automationsRequest = 0
 
     var loading = false
     var saving = false
@@ -182,13 +188,22 @@ final class OpenClawAgentFilesModel {
 
     // MARK: Loading
 
+    func refresh() async {
+        await load()
+        if !Task.isCancelled { await loadTabData() }
+    }
+
     func load() async {
+        agentRequest += 1
+        let request = agentRequest
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer { if request == agentRequest { loading = false } }
 
         if let agentsRes = try? await client.openClawNativeRequest("agents.list", params: .object([:]), timeout: .seconds(10)) {
-            let defId = agentsRes["defaultId"]?.string
+            guard request == agentRequest else { return }
+            let defId = RosterText.trimmed(agentsRes["defaultId"])
+                ?? OpenClawTranslation.agentId(fromSessionKey: client.openClawDefaultSessionKey)
             let list: [AgentChoice] = (agentsRes["agents"]?.array ?? []).compactMap { a in
                 guard let id = a["id"]?.string, !id.isEmpty else { return nil }
                 let name = RosterText.trimmed(a["identity"]?["name"]) ?? RosterText.trimmed(a["name"]) ?? id
@@ -204,19 +219,31 @@ final class OpenClawAgentFilesModel {
                 )
             }
             if !list.isEmpty {
-                agentChoices = list
+                let keepDraft = identityDirty && !identityName.isEmpty
                 if !list.contains(where: { $0.id == selectedAgentId }) {
-                    selectedAgentId = defId ?? list[0].id
+                    if editing?.isDirty == true || keepDraft {
+                        errorMessage = "This agent is no longer listed. Save a copy of your edits before switching agents."
+                        return
+                    }
+                    agentChoices = list
+                    selectAgent(list.first(where: \.isDefault)?.id ?? list[0].id)
+                } else {
+                    agentChoices = list
+                    if !keepDraft { resetIdentityDraft() }
                 }
             }
         }
 
+        guard request == agentRequest else { return }
+        let agent = selectedAgentId
         do {
             let filesRes = try await client.openClawNativeRequest("agents.files.list", params: .object([
-                "agentId": .string(selectedAgentId),
+                "agentId": .string(agent),
             ]), timeout: .seconds(15))
-            workspaceRoot = filesRes["workspace"]?.string ?? workspaceRoot
-            identityFiles = (filesRes["files"]?.array ?? []).compactMap { f in
+            guard request == agentRequest, agent == selectedAgentId else { return }
+            guard let files = filesRes["files"]?.array else { throw MenusError("Couldn’t read the agent’s file list.") }
+            workspaceRoot = filesRes["workspace"]?.string ?? ""
+            identityFiles = files.compactMap { f in
                 guard let name = f["name"]?.string, !name.isEmpty else { return nil }
                 return AgentFile(
                     name: name,
@@ -228,15 +255,25 @@ final class OpenClawAgentFilesModel {
                 )
             }
         } catch {
+            guard request == agentRequest, agent == selectedAgentId else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
 
-        await loadWorkspaceDir(currentPath, append: false)
+        if !loadingDirectory { await loadWorkspaceDir(currentPath, append: false) }
     }
 
     func loadWorkspaceDir(_ dir: String, append: Bool = false) async {
-        if append { loadingMoreWorkspace = true } else { workspaceError = nil }
-        defer { loadingMoreWorkspace = false }
+        directoryRequest += 1
+        let request = directoryRequest
+        loadingDirectory = true
+        loadingMoreWorkspace = append
+        workspaceError = nil
+        defer {
+            if request == directoryRequest {
+                loadingDirectory = false
+                loadingMoreWorkspace = false
+            }
+        }
 
         let offset = append ? workspaceEntries.count : 0
         var params: [String: JSONValue] = [
@@ -248,6 +285,7 @@ final class OpenClawAgentFilesModel {
 
         do {
             let res = try await client.openClawNativeRequest("agents.workspace.list", params: .object(params), timeout: .seconds(20))
+            guard request == directoryRequest else { return }
             currentPath = res["path"]?.string ?? dir
             parentPath = res["parentPath"]?.string
             let mapped: [WorkspaceEntry] = (res["entries"]?.array ?? []).compactMap { e in
@@ -269,17 +307,26 @@ final class OpenClawAgentFilesModel {
             workspaceTotalEntries = res["totalEntries"]?.int ?? workspaceEntries.count
             workspaceError = nil
         } catch {
-            if !append {
-                workspaceEntries = []
-                workspaceTotalEntries = 0
-            }
+            guard request == directoryRequest else { return }
+            failedDirectory = (dir, append)
             workspaceError = Self.friendlyWorkspaceError(error)
         }
+    }
+
+    @ObservationIgnored private var failedDirectory: (path: String, append: Bool)?
+
+    func retryDirectory() async {
+        guard let failedDirectory else { return }
+        await loadWorkspaceDir(failedDirectory.path, append: failedDirectory.append)
     }
 
     // MARK: Opening Files
 
     func openCoreFile(named name: String) async {
+        fileRequest += 1
+        let request = fileRequest
+        openingFile = name
+        defer { if request == fileRequest { openingFile = nil } }
         errorMessage = nil
         conflictMessage = nil
         previewMarkdown = false
@@ -288,6 +335,7 @@ final class OpenClawAgentFilesModel {
                 "agentId": .string(selectedAgentId),
                 "name": .string(name),
             ]), timeout: .seconds(20))
+            guard request == fileRequest else { return }
             let obj = res["file"] ?? res
             let text = obj["content"]?.string ?? ""
             let hash = RosterText.trimmed(obj["hash"])
@@ -305,17 +353,22 @@ final class OpenClawAgentFilesModel {
                 readOnly: !isAdmin
             )
         } catch {
+            guard request == fileRequest else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func openWorkspaceFile(_ entry: WorkspaceEntry) async {
         // Root bootstrap files MUST ALWAYS open via `agents.files.get` (2 MB limit + authoritative SHA-256 hash).
-        if currentPath.isEmpty && Self.bootstrapFilenames.contains(entry.name) {
+        if currentPath.isEmpty && (Self.bootstrapFilenames.contains(entry.name) || identityFiles.contains { $0.name == entry.name }) {
             await openCoreFile(named: entry.name)
             return
         }
 
+        fileRequest += 1
+        let request = fileRequest
+        openingFile = entry.path
+        defer { if request == fileRequest { openingFile = nil } }
         errorMessage = nil
         conflictMessage = nil
         previewMarkdown = false
@@ -324,13 +377,16 @@ final class OpenClawAgentFilesModel {
                 "agentId": .string(selectedAgentId),
                 "path": .string(entry.path),
             ]), timeout: .seconds(25))
+            guard request == fileRequest else { return }
             let obj = res["file"] ?? res
             let enc = (obj["encoding"]?.string ?? "utf8").lowercased()
             let mime = (obj["mimeType"]?.string ?? "text/plain").lowercased()
             let rawContent = obj["content"]?.string ?? ""
 
             if enc == "base64" && mime.hasPrefix("image/") {
-                if let img = await Self.decodeBase64Image(rawContent) {
+                let image = await Self.decodeBase64Image(rawContent)
+                guard request == fileRequest else { return }
+                if let img = image {
                     imagePreview = ImagePreview(
                         id: "\(selectedAgentId):\(entry.path)",
                         name: entry.name,
@@ -359,6 +415,7 @@ final class OpenClawAgentFilesModel {
                 readOnly: true
             )
         } catch {
+            guard request == fileRequest else { return }
             errorMessage = Self.friendlyWorkspaceError(error)
         }
     }
@@ -516,6 +573,28 @@ extension OpenClawAgentFilesModel {
     /// Clears what belonged to the last agent and loads the picked one.
     func switchAgent(to id: String) {
         guard id != selectedAgentId else { return }
+        agentRequest += 1
+        selectAgent(id)
+        Task { await refresh() }
+    }
+
+    private func selectAgent(_ id: String) {
+        fileRequest += 1
+        directoryRequest += 1
+        toolsRequest += 1
+        automationsRequest += 1
+        toolsLoading = false
+        automationsLoading = false
+        noticeMessage = nil
+        errorMessage = nil
+        failedDirectory = nil
+        imagePreview = nil
+        openingFile = nil
+        loadingDirectory = false
+        loadingMoreWorkspace = false
+        workspaceError = nil
+        workspaceRoot = ""
+        identityFiles = []
         selectedAgentId = id
         currentPath = ""
         parentPath = nil
@@ -528,10 +607,6 @@ extension OpenClawAgentFilesModel {
         automations = []
         automationsError = nil
         resetIdentityDraft()
-        Task {
-            await load()
-            await loadTabData()
-        }
     }
 
     /// `agents.update` with the name and emoji that changed (the web sends only the fields that have a value).
@@ -567,14 +642,20 @@ extension OpenClawAgentFilesModel {
     }
 
     func loadTools() async {
+        toolsRequest += 1
+        let request = toolsRequest
+        let agent = selectedAgentId
         toolsLoading = true
-        defer { toolsLoading = false }
+        toolsError = nil
+        defer { if request == toolsRequest { toolsLoading = false } }
         do {
             let res = try await client.openClawNativeRequest("tools.catalog", params: .object([
-                "agentId": .string(selectedAgentId),
+                "agentId": .string(agent),
                 "includePlugins": .bool(true),
             ]), timeout: .seconds(20))
-            toolGroups = (res["groups"]?.array ?? []).enumerated().compactMap { index, group in
+            guard request == toolsRequest, selectedAgentId == agent, !Task.isCancelled else { return }
+            guard let groups = res["groups"]?.array else { throw MenusError("Couldn’t read the tool catalog.") }
+            toolGroups = groups.enumerated().compactMap { index, group in
                 let tools: [ToolRow] = (group["tools"]?.array ?? []).compactMap { tool in
                     guard let id = RosterText.trimmed(tool["id"]) ?? RosterText.trimmed(tool["name"]) else { return nil }
                     return ToolRow(id: id, title: RosterText.trimmed(tool["label"]) ?? id, note: RosterText.trimmed(tool["description"]))
@@ -585,25 +666,27 @@ extension OpenClawAgentFilesModel {
             }
             toolsError = nil
         } catch {
+            guard request == toolsRequest, selectedAgentId == agent, !Task.isCancelled else { return }
             toolGroups = []
             toolsError = OpenClawErrors.message(for: error)
         }
     }
 
     func loadAutomations() async {
+        automationsRequest += 1
+        let request = automationsRequest
+        let agentId = selectedAgentId
         automationsLoading = true
-        defer { automationsLoading = false }
+        automationsError = nil
+        defer { if request == automationsRequest { automationsLoading = false } }
         do {
-            let res = try await client.openClawNativeRequest("cron.list", params: .object([
-                "includeDisabled": .bool(true),
-                "limit": .number(200),
-            ]), timeout: .seconds(20))
-            let agentId = selectedAgentId
-            let isDefault = selectedAgent?.isDefault ?? false
-            automations = (res["jobs"]?.array ?? []).compactMap { job in
-                guard let id = RosterText.trimmed(job["id"]) else { return nil }
-                let owner = RosterText.trimmed(job["agentId"])
-                guard owner == agentId || (owner == nil && isDefault) else { return nil }
+            let jobs = try await client.openClawCronJobs(timeout: .seconds(20))
+            guard request == automationsRequest, selectedAgentId == agentId, !Task.isCancelled else { return }
+            let fallback = agentChoices.first(where: \.isDefault)?.id
+                ?? OpenClawTranslation.agentId(fromSessionKey: client.openClawDefaultSessionKey)
+            automations = jobs.compactMap { job in
+                guard let id = RosterText.trimmed(job["id"]) ?? RosterText.trimmed(job["jobId"]),
+                      OpenClawTranslation.cronAgentID(for: job, defaultAgentId: fallback) == agentId else { return nil }
                 return AutomationRow(
                     id: id,
                     title: RosterText.trimmed(job["displayName"]) ?? RosterText.trimmed(job["name"]) ?? id,
@@ -612,6 +695,7 @@ extension OpenClawAgentFilesModel {
             }
             automationsError = nil
         } catch {
+            guard request == automationsRequest, selectedAgentId == agentId, !Task.isCancelled else { return }
             automations = []
             automationsError = OpenClawErrors.message(for: error)
         }
@@ -654,10 +738,7 @@ extension OpenClawAgentFilesModel {
             return
         }
         let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak self] _ in
-            Task {
-                await self?.load()
-                await self?.loadTabData()
-            }
+            Task { await self?.refresh() }
         })
         refresh.accessibilityLabel = "Refresh"
         refresh.accessibilityIdentifier = "openclaw.files.refresh"
@@ -732,7 +813,7 @@ struct OpenClawAgentFilesView: View {
 
     var body: some View {
         // The phone's navigation bar already holds the title, so it shows once there (agent-files.html).
-        OCPage(wide ? "Agents" : nil, subtitle: "Workspaces, tools, identities.") {
+        OCPage(subtitle: "Workspaces, tools, and identities.") {
             headActions
         } content: {
             if let notice = model.noticeMessage {
@@ -746,19 +827,13 @@ struct OpenClawAgentFilesView: View {
             OCTabs(OpenClawAgentFilesModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.files.tabs") { $0.rawValue }
             tabBody
         }
-        .refreshable {
-            await model.load()
-            await model.loadTabData()
-        }
-        .task(id: model.tab) { await model.loadTabData() }
+        .refreshable { await model.refresh() }
+        .onChange(of: model.tab) { _, _ in Task { await model.loadTabData() } }
         .onAppear {
             if model.identityName.isEmpty { model.resetIdentityDraft() }
             model.showBarActions(!wide)
         }
         .onChange(of: wide) { _, now in model.showBarActions(!now) }
-        .onChange(of: model.agentChoices) { _, _ in
-            if !model.identityDirty || model.identityName.isEmpty { model.resetIdentityDraft() }
-        }
         .sheet(item: editorSheet) { file in
             OpenClawAgentFileEditorSheet(model: model, initialFile: file)
         }
@@ -775,7 +850,11 @@ struct OpenClawAgentFilesView: View {
                 if let next { run(next) }
             }
         } message: {
-            Text("Your edits to \(model.editing?.name ?? "this file") have not been saved to the gateway.")
+            if case .agent = pendingOpen, model.identityDirty {
+                Text("Switching agents discards unsaved changes to this agent’s identity and open file.")
+            } else {
+                Text("Your edits to \(model.editing?.name ?? "this file") have not been saved to the gateway.")
+            }
         }
     }
 
@@ -792,10 +871,7 @@ struct OpenClawAgentFilesView: View {
                 .disabled(model.selectedAgent?.isDefault == true)
                 .accessibilityHint("Opens Gateway Config, where the default agent is set")
             Button {
-                Task {
-                    await model.load()
-                    await model.loadTabData()
-                }
+                Task { await model.refresh() }
             } label: { Image(systemName: "arrow.clockwise") }
             .ocButton(iconOnly: true)
             .accessibilityLabel("Refresh")
@@ -873,7 +949,8 @@ struct OpenClawAgentFilesView: View {
                     Capsule().strokeBorder(on ? OCColor.accent.opacity(0.56) : OCColor.edge, lineWidth: HQShape.hairline)
                 }
             }
-            .contentShape(Capsule())
+            .frame(minHeight: DeviceWord.isMac ? nil : dp(44))
+            .contentShape(Rectangle())
         }
         .ocPress()
         .accessibilityLabel(agent.isDefault ? "\(agent.label), default" : agent.label)
@@ -1001,7 +1078,8 @@ struct OpenClawAgentFilesView: View {
                                 OCRow(file.name, subtitle: subtitle(file), chevron: true) {
                                     OCRowIcon(systemName: file.missing ? "doc.badge.plus" : "doc.text", tone: file.missing ? .warn : .accent)
                                 } trailing: {
-                                    if file.missing { OCChip("missing", tone: .warn) }
+                                    if model.openingFile == file.name { ProgressView().controlSize(.small) }
+                                    else if file.missing { OCChip("missing", tone: .warn) }
                                 }
                             }
                             .ocPress()
@@ -1048,7 +1126,9 @@ struct OpenClawAgentFilesView: View {
                 Text(short)
                     .font(Font.hqSystem(.footnote, design: .monospaced).weight(on ? .semibold : .regular))
                     .foregroundStyle(on ? OCColor.accentText : Color.hqLabel)
-                if file.missing {
+                if model.openingFile == file.name {
+                    ProgressView().controlSize(.small)
+                } else if file.missing {
                     Text("missing").font(Font.hq(.caption2)).foregroundStyle(Color.hqOrange)
                 }
             }
@@ -1059,6 +1139,7 @@ struct OpenClawAgentFilesView: View {
                 RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
                     .strokeBorder(on ? OCColor.accent.opacity(0.56) : OCColor.edge, lineWidth: HQShape.hairline)
             )
+            .frame(minHeight: DeviceWord.isMac ? nil : dp(44))
             .contentShape(Rectangle())
         }
         .ocPress()
@@ -1071,15 +1152,15 @@ struct OpenClawAgentFilesView: View {
             OCChip("Read-only", systemImage: "lock")
         } content: {
             if let wsErr = model.workspaceError {
-                if let parent = model.parentPath {
-                    OCRows { upRow(parent) }
-                }
                 OCNotice(wsErr, tone: .bad) {
-                    Button("Retry") { Task { await model.loadWorkspaceDir(model.currentPath, append: false) } }
+                    Button("Retry") { Task { await model.retryDirectory() } }
                         .ocButton()
                 }
+            }
+            if model.loadingDirectory && !model.loadingMoreWorkspace || (model.loading && model.workspaceEntries.isEmpty) {
+                OCCard { ProgressView("Loading workspace…").frame(maxWidth: .infinity) }
             } else if model.workspaceEntries.isEmpty && model.parentPath == nil {
-                OCCard { OCEmpty("Workspace folder is empty.", systemImage: "folder") }
+                if model.workspaceError == nil { OCCard { OCEmpty("Workspace folder is empty.", systemImage: "folder") } }
             } else {
                 OCRows {
                     if let parent = model.parentPath { upRow(parent) }
@@ -1101,6 +1182,8 @@ struct OpenClawAgentFilesView: View {
                         } label: {
                             OCRow(entry.name, subtitle: subtitle(entry), chevron: true, leading: {
                                 OCRowIcon(systemName: entry.isDirectory ? "folder.fill" : "doc", tone: entry.isDirectory ? .accent : .neutral)
+                            }, trailing: {
+                                if model.openingFile == entry.path { ProgressView().controlSize(.small) }
                             })
                         }
                         .ocPress()
@@ -1154,6 +1237,11 @@ struct OpenClawAgentFilesView: View {
     // MARK: Opening, with the unsaved-draft guard of a wide pane
 
     private func open(_ what: PendingOpen) {
+        guard !model.saving && !model.savingIdentity else { return }
+        if case .agent(let id) = what {
+            guard id != model.selectedAgentId else { return }
+            if model.identityDirty { pendingOpen = what; return }
+        }
         if wide, let editing = model.editing, !editing.readOnly, editing.isDirty {
             pendingOpen = what
         } else {
@@ -1229,27 +1317,39 @@ private struct OpenClawAgentTeamCard: View {
     /// active, its last line under them, and a small Open chat at the right (agent-files.html).
     private var compactBody: some View {
         let bot = model.bot(for: agent.id)
-        return HStack(alignment: .center, spacing: dp(10)) {
-            VStack(alignment: .leading, spacing: dp(6)) {
-                HStack(spacing: dp(8)) {
-                    if let modelName = agent.model {
-                        OCChip(modelName, mono: true)
-                    }
-                    if let line = model.activityLine(for: agent.id) {
-                        Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
-                            .layoutPriority(1)
-                    }
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(10)) {
+                    if let name = agent.model { OCChip(name, mono: true) }
+                    if let line = model.activityLine(for: agent.id) { Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2) }
+                    Spacer(minLength: 0)
+                    chatButton
                 }
-                if let preview = bot?.preview, !preview.isEmpty {
-                    Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    if let name = agent.model {
+                        Text(name).font(OCLook.mono).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: dp(8)) {
+                        if let line = model.activityLine(for: agent.id) {
+                            Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                                .layoutPriority(1)
+                        }
+                        Spacer(minLength: 0)
+                        chatButton
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Open chat") { model.openChat(agent.id) }
-                .ocButton(.primary)
-                .fixedSize()
-                .accessibilityLabel("Open chat with \(agent.label)")
+            if let preview = bot?.preview, !preview.isEmpty {
+                Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
+            }
         }
+    }
+
+    private var chatButton: some View {
+        Button("Open chat") { model.openChat(agent.id) }
+            .ocButton(.primary)
+            .fixedSize()
+            .accessibilityLabel("Open chat with \(agent.label)")
     }
 
     private var fullBody: some View {
@@ -1397,7 +1497,7 @@ private struct OpenClawAgentToolsTab: View {
                     }
                 }
             }
-            OCHint("The tools this agent can call. Allow and deny lists are set in Gateway Config.")
+            OCHint("The catalog includes tools that may be restricted. Check Skills → Tools for a session’s available tools.")
         }
     }
 }
@@ -1526,6 +1626,9 @@ private struct OpenClawAgentFileEditorBody: View {
                 get: { model.editing?.content ?? "" },
                 set: { model.editing?.content = $0 }
             ))
+            .disabled(model.saving || model.openingFile != nil)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
             .font(Font.hqSystem(.footnote, design: .monospaced))
             .foregroundStyle(Color.hqLabel)
             .scrollContentBackground(.hidden)

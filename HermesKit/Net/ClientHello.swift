@@ -9,8 +9,14 @@ nonisolated struct ClientCapabilitiesSummary: Equatable, Sendable {
     var declinesNotShown = false
     var canonicalClarifyBatch = false
     var clientActivity = false
+    /// [v1.0.2] Connection-level presence (`sessions: []`, `can_alert: true`) is supported.
+    var clientActivityConnection = false
     var projectSessionsPaging = false
     var deviceBridge = false
+    /// [v1.0.2] Backend reads `UserDeviceDescriptor.off_profiles`.
+    var deviceBridgeProfiles = false
+    /// [v1.0.2] Backend reads `UserDeviceDescriptor.connection_id`.
+    var deviceBridgeConnections = false
 
     static func parse(_ json: JSONValue?) -> ClientCapabilitiesSummary {
         guard let obj = json?.object else { return ClientCapabilitiesSummary() }
@@ -19,9 +25,93 @@ nonisolated struct ClientCapabilitiesSummary: Equatable, Sendable {
             declinesNotShown: obj["declines_not_shown"]?.bool == true,
             canonicalClarifyBatch: obj["canonical_clarify_batch"]?.bool == true,
             clientActivity: obj["client_activity"]?.bool == true,
+            clientActivityConnection: obj["client_activity_connection"]?.bool == true,
             projectSessionsPaging: obj["project_sessions_paging"]?.bool == true,
-            deviceBridge: obj["device_bridge"]?.bool == true
+            deviceBridge: obj["device_bridge"]?.bool == true,
+            deviceBridgeProfiles: obj["device_bridge_profiles"]?.bool == true,
+            deviceBridgeConnections: obj["device_bridge_connections"]?.bool == true
         )
+    }
+}
+
+/// [v1.0.2] Parsed `SkinPayload` (including host-scoped multiplexed `profile`).
+nonisolated struct GatewaySkinPayload: Equatable, Sendable {
+    var name: String
+    var displayName: String?
+    var profile: String?
+    var colors: [String: String]
+    var raw: JSONValue
+
+    var isStock: Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.isEmpty || lower == "default" || lower == "stock"
+    }
+
+    static func parse(_ json: JSONValue?, fallbackProfile: String? = nil) -> GatewaySkinPayload? {
+        guard let obj = json?.object else { return nil }
+        let name = obj["name"]?.nonEmptyString ?? ""
+        let displayName = obj["display_name"]?.nonEmptyString
+        let profile = obj["profile"]?.nonEmptyString ?? fallbackProfile
+        var colors: [String: String] = [:]
+        for (k, v) in obj["colors"]?.object ?? [:] {
+            if let hex = v.nonEmptyString { colors[k] = hex }
+        }
+        return GatewaySkinPayload(name: name, displayName: displayName, profile: profile, colors: colors, raw: .object(obj))
+    }
+}
+
+/// [v1.0.2] Tracks per-profile skins across host-scoped multiplexed `gateway.ready` (`skin_profile`, `profile_skins`)
+/// and live `skin` events (`SkinPayload.profile`). Sibling profiles omitted from `profile_skins` on reconnect have
+/// reverted to stock and are evicted.
+nonisolated struct ProfileSkinRegistry: Equatable, Sendable {
+    var skinProfile: String? = nil
+    var skinEtag: String? = nil
+    var skinsByProfile: [String: GatewaySkinPayload] = [:]
+
+    func skin(for profile: String) -> GatewaySkinPayload? {
+        skinsByProfile[profile]
+    }
+
+    /// Reconciles `GatewayReadyPayload` (`skin_etag`, `skin_profile`, `skin`, `profile_skins`).
+    mutating func reconcileReady(_ payload: JSONValue) {
+        if let etag = payload["skin_etag"]?.nonEmptyString { skinEtag = etag }
+        if let sp = payload["skin_profile"]?.nonEmptyString { skinProfile = sp }
+        let activeProfile = payload["skin_profile"]?.nonEmptyString ?? skinProfile ?? "default"
+
+        if let siblingObj = payload["profile_skins"]?.object {
+            // Host-scoped multiplexed ready: `profile_skins` is the complete set of active non-default sibling skins.
+            var next: [String: GatewaySkinPayload] = [:]
+            for (profile, rawSkin) in siblingObj {
+                if let parsed = GatewaySkinPayload.parse(rawSkin, fallbackProfile: profile), !parsed.isStock {
+                    next[profile] = parsed
+                }
+            }
+            if let mainSkin = GatewaySkinPayload.parse(payload["skin"], fallbackProfile: activeProfile), !mainSkin.isStock {
+                next[mainSkin.profile ?? activeProfile] = mainSkin
+            }
+            skinsByProfile = next
+            return
+        }
+
+        if let mainSkin = GatewaySkinPayload.parse(payload["skin"], fallbackProfile: activeProfile) {
+            let key = mainSkin.profile ?? activeProfile
+            if mainSkin.isStock {
+                skinsByProfile.removeValue(forKey: key)
+            } else {
+                skinsByProfile[key] = mainSkin
+            }
+        }
+    }
+
+    /// Applies a live `skin` broadcast (`SkinPayload` with optional `profile`).
+    mutating func applySkinEvent(_ payload: JSONValue, defaultProfile: String? = nil) {
+        guard let parsed = GatewaySkinPayload.parse(payload, fallbackProfile: defaultProfile ?? skinProfile ?? "default") else { return }
+        let key = parsed.profile ?? defaultProfile ?? skinProfile ?? "default"
+        if parsed.isStock {
+            skinsByProfile.removeValue(forKey: key)
+        } else {
+            skinsByProfile[key] = parsed
+        }
     }
 }
 

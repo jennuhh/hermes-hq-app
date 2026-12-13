@@ -8,461 +8,391 @@ import SwiftUI
 // MARK: - Settings › Phone Calls (Beta)
 
 struct PhoneSettingsView: View {
-    let accountID: String
-    @State private var setup: PhoneSetup?
-    @State private var numbers: [samplehostNumber] = []
-    /// `nil` before `callControlApps()` has answered (or if that read failed); `[...]` once known.
-    @State private var apps: [samplehostCallControlAppSummary]? = nil
-    @State private var assistants: [samplehostAssistant] = []
+    @State private var model: PhoneSettingsModel
     @State private var key = ""
-    @State private var number = ""
-    @State private var connection = ""
-    @State private var assistant = ""
-    @State private var ownerName = ""
-    @State private var recordCalls = false
-    @State private var sendResults = true
-    @State private var customWebhookURL = ""
-    @State private var needsCustomWebhookURL = false
-    @State private var error: String?
-    @State private var notice: String?
-    @State private var busy = false
-    @State private var loaded = false
-    @State private var confirmClear = false
-    /// One create-assistant operation per page visit: a retried tap reuses it, so samplehost never makes two.
-    @State private var createKey = UUID().uuidString
+    @State private var replacingKey = false
+    @State private var confirmation: Confirmation?
+    @FocusState private var typingKey: Bool
 
-    private var store: PhoneKeyStore { .app }
-    private var controller: PhoneCallController { .shared(for: accountID) }
-    private var connections: [PhoneConnectionResolver.Option] {
-        PhoneConnectionResolver.options(numbers: numbers, apps: apps)
+    init(accountID: String) {
+        _model = State(initialValue: PhoneSettingsModel(controller: .shared(for: accountID)))
     }
-    private var selectedNumber: samplehostNumber? {
-        numbers.first { $0.phone_number == number }
+
+    private enum Confirmation: String, Identifiable {
+        case disconnect = "Disconnect samplehost?"
+        case clear = "Clear Call History?"
+        case link = "Change Number Routing?"
+        case create = "Create and Link Voice Connection?"
+        case repair = "Repair Voice Connection?"
+        case optimize = "Optimize This Assistant?"
+        var id: String { rawValue }
     }
-    private var selectedApp: samplehostCallControlAppSummary? {
-        apps?.first { $0.id == connection }
-    }
-    private var savedConnectionInvalid: Bool {
-        PhoneConnectionResolver.isInvalidSavedConnection(setup?.connectionID, apps: apps)
-    }
-    private var selectedAppNeedsFix: Bool {
-        guard let selectedApp else { return false }
-        return PhoneConnectionResolver.needsFix(selectedApp)
-    }
-    private var nonCallControlWarning: String? {
-        guard loaded else { return nil }
-        return PhoneConnectionResolver.nonCallControlWarning(selectedNumber: selectedNumber, connectionID: connection, apps: apps)
-    }
-    private var statusWords: String {
-        guard let setup else { return "Not Connected" }
-        if savedConnectionInvalid { return "Connected, choose or create a Voice API connection" }
-        return setup.ready ? "Ready" : "Connected, choose a number and assistant"
-    }
-    private var changed: Bool {
-        guard let setup else { return false }
-        return setup.fromNumber != number || setup.connectionID != connection || setup.assistantID != assistant
-            || setup.name != ownerName.trimmingCharacters(in: .whitespacesAndNewlines) || setup.records != recordCalls
-            || setup.sendsResults != sendResults
-    }
+
+    private var controller: PhoneCallController { model.controller }
+    private var enteringKey: Bool { model.saved == nil || replacingKey }
+    private var canConnect: Bool { PhoneSettingsModel.cleanedKey(key) != nil && model.canChange }
 
     var body: some View {
-        Form {
-            Section {
-                Text(statusWords)
-                    .accessibilityIdentifier("phone.settings.status")
-                if setup == nil {
-                    SecureField("samplehost API key", text: $key)
-                        .textContentType(.password).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button("Connect") { connect() }.disabled(key.isEmpty || busy)
+        ScrollViewReader { proxy in
+            Form {
+                connectionStatus.id("phone-top")
+                if controller.historySaveFailed { PhoneHistoryWarning(controller: controller) }
+                if model.keyUnavailable {
+                    Button("Try Again") { Task { await model.load(force: true) } }
+                        .accessibilityIdentifier("phone.settings.retry-keychain")
+                    if model.damagedSetup {
+                        Button("Disconnect", role: .destructive) { confirmation = .disconnect }
+                            .disabled(model.busy || controller.hasActiveCall)
+                    }
+                } else if enteringKey {
+                    credential
                 } else {
-                    Button("Disconnect", role: .destructive) { disconnect() }.disabled(busy)
+                    if let resources = model.resources {
+                        choices(resources)
+                    }
+                    preferences
+                    tools
+                    accountActions
                 }
-            } header: { Text("samplehost") } footer: {
-                Text("HQ calls samplehost directly with your key. It stays in this device's Keychain for this account and is never sent to your gateway. Calls are billed to your samplehost account.")
             }
-            if let error { Section { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.settings.error") } }
-            if let notice { Section { Text(notice).foregroundStyle(Color.hqLabel2).accessibilityIdentifier("phone.settings.notice") } }
-            if setup == nil {
-                Section {
-                    VStack(alignment: .leading, spacing: dp(6)) {
-                        Text("1. In portal.samplehost.com, add credit and buy an active phone number.")
-                        Text("2. Create an API key under Keys & Credentials and paste it above.")
-                        Text("3. HQ sets up your Voice API connection and AI Assistant right here — then start calls from any chat via ⋯ › Phone Call or by asking your bot to call.")
-                    }
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, dp(2))
-                    NavigationLink("Setup & how to use guide") {
-                        PhoneGuideView().navigationTitle("Setup & how to use")
-                    }
-                    .accessibilityIdentifier("phone.settings.guide")
-                } header: { Text("How It Works") }
+            .hqGroupedPage()
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.error) { _, value in
+                if let value {
+                    proxy.scrollTo("phone-top", anchor: .top)
+                    HQAnnounce.say(value)
+                }
             }
-            if setup != nil {
-                Section {
-                    Picker("From Number", selection: $number) {
-                        Text("Select").tag("")
-                        ForEach(numbers) { Text($0.phone_number).tag($0.phone_number) }
-                    }
-                    .onChange(of: number) { _, picked in
-                        connection = PhoneConnectionResolver.preferredConnection(
-                            for: picked, numbers: numbers, apps: apps, current: connection
-                        )
-                    }
-                    Picker("Voice Connection", selection: $connection) {
-                        Text("Select").tag("")
-                        ForEach(connections) { Text($0.name).tag($0.id) }
-                    }
-                    Picker("AI Assistant", selection: $assistant) {
-                        Text("Select").tag("")
-                        ForEach(assistants) { Text($0.name).tag($0.id) }
-                    }
-                    TextField("Your name (said on calls)", text: $ownerName)
-                        .textContentType(.name).autocorrectionDisabled()
-                        .accessibilityIdentifier("phone.settings.name")
-                } header: { Text("Calls") } footer: {
-                    Text("Voice connection must be a samplehost Voice API (Call Control) application — not a TeXML application. Each call gives your assistant this call's context, who it is calling, and an ask_owner tool. With a name, the assistant introduces itself for you (or speaks directly to you when calling you). \(PhoneLimits.stayCopy)")
+            .onChange(of: model.notice) { _, value in
+                if let value {
+                    proxy.scrollTo("phone-top", anchor: .top)
+                    HQAnnounce.say(value)
                 }
-                if let warning = nonCallControlWarning {
-                    Section {
-                        Text(warning)
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqOrange)
-                            .accessibilityIdentifier("phone.settings.texml-warning")
-                    }
-                }
-                if numbers.isEmpty && loaded {
-                    Section { Text("No active phone numbers on this samplehost account. Buy a voice number in portal.samplehost.com under Numbers › Buy Numbers, then reopen this page.").font(Font.hq(.footnote)) }
-                }
-                if loaded, let knownApps = apps, knownApps.isEmpty || selectedAppNeedsFix || savedConnectionInvalid {
-                    Section {
-                        if knownApps.isEmpty {
-                            Text("This samplehost account has no Voice API (Call Control) application yet. TeXML applications created for AI Assistants can't place outbound calls here. HQ can create a Voice API connection, set up its Outbound Voice Profile, and link your number in one tap.")
-                                .font(Font.hq(.footnote))
-                        } else if selectedAppNeedsFix {
-                            Text("The chosen Voice API application is missing an https:// webhook URL or Outbound Voice Profile, which samplehost requires before placing calls.")
-                                .font(Font.hq(.footnote))
-                        }
-                        if needsCustomWebhookURL {
-                            TextField("Webhook URL (https://…)", text: $customWebhookURL)
-                                .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                                .accessibilityIdentifier("phone.settings.webhook-url")
-                            Text("samplehost asked for a reachable https:// address on this Voice API application. Enter any https:// URL you own; HQ reads call events directly with your API key, so no webhook server is needed.")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
-                        }
-                        if knownApps.isEmpty {
-                            Button(busy ? "Setting Up…" : "Create Voice Connection") { createVoiceConnection() }
-                                .disabled(busy)
-                                .accessibilityIdentifier("phone.settings.create-connection")
-                        } else if selectedAppNeedsFix || savedConnectionInvalid {
-                            Button(busy ? "Fixing…" : "Fix Voice Connection") { fixVoiceConnection() }
-                                .disabled(busy)
-                                .accessibilityIdentifier("phone.settings.fix-connection")
-                        }
-                    }
-                }
-                if assistants.isEmpty && loaded {
-                    Section {
-                        Text("This samplehost account has no AI Assistants yet. HQ can make one for you, named \(PhoneAskOwner.assistantName).")
-                            .font(Font.hq(.footnote))
-                        Button("Create Assistant") { createAssistant() }.disabled(busy)
-                            .accessibilityIdentifier("phone.settings.create-assistant")
-                    }
-                }
-                Section {
-                    Toggle("Record Calls", isOn: $recordCalls).accessibilityIdentifier("phone.settings.record")
-                } footer: {
-                    Text("Recording is a setting on the chosen samplehost assistant, and HQ changes that setting there. When it is on, the assistant mentions in its opening turn that the call is recorded. Recordings stay in your samplehost account.")
-                }
-                Section {
-                    Toggle("Send Call Results to the Chat", isOn: $sendResults).accessibilityIdentifier("phone.settings.results")
-                } footer: {
-                    Text("When a call ends, HQ sends what happened (the outcome, questions and answers, and the transcript) into the chat the call was made from, so your agent knows.")
-                }
-                Section {
-                    Button("Save") { save() }
-                        .disabled(busy || (!changed && !savedConnectionInvalid) || number.isEmpty || connection.isEmpty || assistant.isEmpty
-                                  || PhoneConnectionResolver.isInvalidSavedConnection(connection, apps: apps))
-                        .accessibilityIdentifier("phone.settings.save")
-                }
-                Section {
-                    NavigationLink("Setup & how to use guide") {
-                        PhoneGuideView().navigationTitle("Setup & how to use")
-                    }
-                    .accessibilityIdentifier("phone.settings.guide")
-                    if setup?.ready == true && !savedConnectionInvalid {
-                        NavigationLink("Check My Setup") { PhoneSetupCheckView(accountID: accountID).navigationTitle("Check My Setup") }
-                            .accessibilityIdentifier("phone.settings.check")
-                        Button("Optimize Assistant for Calls") { optimizeAssistant() }.disabled(busy)
-                            .accessibilityIdentifier("phone.settings.optimize")
-                        NavigationLink("Call History") { PhoneHistoryView(accountID: accountID).navigationTitle("Call History") }
-                            .accessibilityIdentifier("phone.settings.history")
-                        Button("Clear Call History", role: .destructive) { confirmClear = true }
-                            .disabled(!controller.calls.contains { !$0.active })
-                            .accessibilityIdentifier("phone.settings.clear-history")
-                    }
-                } footer: {
-                    if setup?.ready == true && !savedConnectionInvalid {
-                        Text("Place calls from any chat via ⋯ › Phone Call, or ask your bot in chat to call someone. HQ automatically tunes your assistant for fast turn-taking, natural interruptions, and noise suppression before your next call.")
-                    } else {
-                        Text("Open the guide for step-by-step samplehost setup, Voice API vs. TeXML details, and how to place and steer calls from a chat.")
-                    }
-                }
+            }
+            .onChange(of: replacingKey) { _, value in
+                proxy.scrollTo("phone-top", anchor: .top)
+                typingKey = value
             }
         }
-        .hqGroupedPage()   // [desktoplook] the page follows the skin
-        .task { await load() }
+        .task { await model.load() }
         .onDisappear { key = "" }
-        .confirmationDialog("Clear Call History?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear Call History", role: .destructive) { controller.clearHistory() }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Ended calls and their transcripts leave this device. Nothing changes in samplehost.")
-        }
+        .alert(item: $confirmation) { choice in confirmationAlert(choice) }
     }
 
-    private func apply(_ value: PhoneSetup?) {
-        setup = value
-        number = value?.fromNumber ?? ""; connection = value?.connectionID ?? ""; assistant = value?.assistantID ?? ""
-        ownerName = value?.name ?? ""; recordCalls = value?.records ?? false; sendResults = value?.sendsResults ?? true
-    }
-
-    private func fetch(_ api: samplehostAPI) async throws {
-        numbers = try await api.phoneNumbers()
-        apps = try? await api.callControlApps()
-        if !number.isEmpty {
-            let resolved = PhoneConnectionResolver.preferredConnection(
-                for: number, numbers: numbers, apps: apps, current: connection
-            )
-            if !PhoneConnectionResolver.isInvalidSavedConnection(setup?.connectionID, apps: apps) || !resolved.isEmpty {
-                connection = resolved
-            }
-        } else if numbers.count == 1 {
-            number = numbers[0].phone_number
-            connection = PhoneConnectionResolver.preferredConnection(
-                for: number, numbers: numbers, apps: apps, current: connection
-            )
-        }
-        assistants = try await api.assistants()
-        pickOnlyAssistant()
-    }
-
-    private var effectiveWebhookURL: String {
-        let trimmed = customWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? PhoneLimits.voiceWebhookURL : trimmed
-    }
-
-    private func handleWebhookRejectionIfNeeded(_ caught: Error) {
-        let words = phoneMessage(caught).lowercased()
-        if customWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           words.contains("webhook") || words.contains("url") || words.contains("10003") {
-            needsCustomWebhookURL = true
-        }
-    }
-
-    private func createVoiceConnection() {
-        guard !busy, let stored = setup else { return }
-        busy = true; error = nil; notice = nil
-        let targetNumber = selectedNumber ?? (numbers.count == 1 ? numbers[0] : nil)
-        let webhook = effectiveWebhookURL
-        Task {
-            defer { busy = false }
-            do {
-                let api = samplehostAPI(key: stored.apiKey)
-                let result = try await api.provisionVoiceConnection(for: targetNumber, webhookURL: webhook)
-                var currentApps = apps ?? []
-                if !currentApps.contains(where: { $0.id == result.app.id }) { currentApps.append(result.app) }
-                apps = currentApps
-                if let updated = result.updatedNumber, let idx = numbers.firstIndex(where: { $0.id == updated.id }) {
-                    numbers[idx] = updated
+    private var connectionStatus: some View {
+        Section {
+            HStack(spacing: dp(12)) {
+                Image(systemName: model.ready ? "checkmark.circle.fill" : model.saved == nil ? "key.fill" : "phone.fill")
+                    .foregroundStyle(model.ready ? Color.hqGreen : Color.hqTintText)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text(model.status)
+                        .font(Font.hq(.headline))
+                        .accessibilityIdentifier("phone.settings.status")
+                    if let words = model.guidance, !replacingKey {
+                        Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    } else if model.saved == nil && !model.keyUnavailable {
+                        Text("Let an AI assistant place calls for you from chat. You review each call before it dials.")
+                            .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    }
                 }
-                if number.isEmpty, let targetNumber { number = targetNumber.phone_number }
-                connection = result.app.id
-                needsCustomWebhookURL = false
-                notice = "Created Voice API connection “\(result.app.application_name ?? PhoneLimits.voiceAppName)”."
-                if !number.isEmpty, !connection.isEmpty, !assistant.isEmpty { await saveAndPrepare() }
-            } catch {
-                handleWebhookRejectionIfNeeded(error)
-                self.error = phoneMessage(error)
             }
-        }
-    }
-
-    private func fixVoiceConnection() {
-        guard !busy, let stored = setup else { return }
-        busy = true; error = nil; notice = nil
-        let targetNumber = selectedNumber ?? (numbers.count == 1 ? numbers[0] : nil)
-        let currentConn = connection.isEmpty ? stored.connectionID : connection
-        let webhook = effectiveWebhookURL
-        Task {
-            defer { busy = false }
-            do {
-                let api = samplehostAPI(key: stored.apiKey)
-                let repaired = try await api.repairVoiceConnection(connectionID: currentConn, for: targetNumber, webhookURL: webhook)
-                apps = (try? await api.callControlApps()) ?? [samplehostCallControlAppSummary(
-                    id: repaired.connectionID,
-                    application_name: repaired.connectionName,
-                    active: true,
-                    webhook_event_url: webhook,
-                    outbound: .init(outbound_voice_profile_id: "configured")
-                )]
-                if let updated = repaired.updatedNumber, let idx = numbers.firstIndex(where: { $0.id == updated.id }) {
-                    numbers[idx] = updated
+            .padding(.vertical, dp(4))
+            if let activity = model.activity {
+                HStack { ProgressView(); Text(activity).font(Font.hq(.subheadline)) }
+                    .accessibilityElement(children: .combine)
+            }
+            if let error = model.error {
+                Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.settings.error")
+            } else if let notice = model.notice, !replacingKey {
+                Text(notice).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    .accessibilityIdentifier("phone.settings.notice")
+            }
+            if model.saved != nil && !model.keyUnavailable && !replacingKey {
+                if controller.hasActiveCall {
+                    Text("Finish the current call before changing setup or disconnecting.")
+                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 }
-                if number.isEmpty, let targetNumber { number = targetNumber.phone_number }
-                connection = repaired.connectionID
-                needsCustomWebhookURL = false
-                notice = "Updated Voice API connection “\(repaired.connectionName)”."
-                if !number.isEmpty, !connection.isEmpty, !assistant.isEmpty { await saveAndPrepare() }
-            } catch {
-                handleWebhookRejectionIfNeeded(error)
-                self.error = phoneMessage(error)
-            }
-        }
-    }
-
-    private func optimizeAssistant() {
-        guard !busy, let stored = setup, let assistantID = stored.assistantID else { return }
-        busy = true; error = nil; notice = nil
-        Task {
-            defer { busy = false }
-            let updated = await Result.of {
-                try await samplehostAPI(key: stored.apiKey).optimizeAssistant(id: assistantID, recording: stored.records)
-            }
-            switch updated {
-            case .success: notice = "Assistant updated for smoother phone calls."
-            case .failure(let failure): error = phoneMessage(failure)
-            }
-        }
-    }
-
-    /// With exactly one assistant on the account there is nothing to choose: take it.
-    private func pickOnlyAssistant() {
-        if assistant.isEmpty, assistants.count == 1 { assistant = assistants[0].id }
-    }
-
-    private func createAssistant() {
-        guard !busy, let stored = setup else { return }
-        busy = true; error = nil
-        Task {
-            defer { busy = false }
-            do {
-                let made = try await samplehostAPI(key: stored.apiKey).createAssistant(idempotencyKey: createKey)
-                if !assistants.contains(made) { assistants.append(made) }
-                assistant = made.id
-                if !number.isEmpty, !connection.isEmpty, !PhoneConnectionResolver.isInvalidSavedConnection(connection, apps: apps) {
-                    await saveAndPrepare()
+                if model.saved?.ready == true {
+                    NavigationLink {
+                        PhoneSetupCheckView(accountID: controller.accountID) { Task { await model.load(force: true) } }
+                            .navigationTitle("Check My Setup")
+                    } label: { Label("Check My Setup", systemImage: "checklist") }
+                    .accessibilityIdentifier("phone.settings.check")
+                    .disabled(model.busy || model.changed && !controller.setupNeedsAttention)
                 }
-            } catch { self.error = phoneMessage(error) }
+                if model.saved?.ready == true || !controller.calls.isEmpty {
+                    NavigationLink {
+                        PhoneHistoryView(accountID: controller.accountID).navigationTitle("Call History")
+                    } label: { Label("Call History", systemImage: "clock") }
+                    .accessibilityIdentifier("phone.settings.history")
+                }
+                Button { Task { await model.load(force: true) } } label: {
+                    Label("Refresh from samplehost", systemImage: "arrow.clockwise")
+                }
+                .disabled(model.busy)
+                .accessibilityIdentifier("phone.settings.refresh")
+            }
+        } header: { Text("samplehost") }
+    }
+
+    private var credential: some View {
+        Group {
+            Section {
+                SecureField("samplehost API key", text: $key)
+                    .textContentType(.password).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .focused($typingKey).submitLabel(.go).onSubmit(connect)
+                    .disabled(model.busy)
+                if !key.isEmpty && PhoneSettingsModel.cleanedKey(key) == nil {
+                    Text("Paste just the key, without spaces or the word Bearer.")
+                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                }
+                Button(replacingKey ? "Verify and Replace Key" : "Connect", action: connect)
+                    .disabled(!canConnect)
+                if replacingKey {
+                    Button("Cancel", role: .cancel) { key = ""; replacingKey = false; model.clearFeedback() }
+                        .disabled(model.busy)
+                }
+            } header: {
+                Text(replacingKey ? "Replace API Key" : "Connect Your Account")
+            } footer: {
+                Text(replacingKey
+                     ? "HQ checks the new key before replacing the old one. Local history stays here. If the account is different, review the number and assistant again."
+                     : "HQ stores the key in this device’s Keychain for this account and sends it only to samplehost. Connecting checks your setup without making changes. samplehost bills your calls.")
+            }
+            Section {
+                Text("You’ll need credit and an active voice number. In the samplehost portal, go to Keys & Credentials › API Keys.")
+                    .font(Font.hq(.subheadline))
+                portal
+                guide
+            } header: { Text("Getting Started") }
         }
     }
 
-    private func load() async {
-        let stored = store.load(for: accountID)
-        apply(stored)
-        guard let stored else { loaded = true; return }
-        do { try await fetch(samplehostAPI(key: stored.apiKey)); error = nil } catch { self.error = phoneMessage(error) }
-        loaded = true
+    private var portal: some View {
+        Link(destination: URL(string: "https://portal.samplehost.invalid/")!) {
+            Label("Open samplehost Portal", systemImage: "arrow.up.right.square")
+        }
+        .accessibilityIdentifier("phone.settings.portal")
+    }
+
+    private var guide: some View {
+        NavigationLink { PhoneGuideView().navigationTitle("Setup & how to use") } label: {
+            Label("Setup & how to use guide", systemImage: "book")
+        }
+        .accessibilityIdentifier("phone.settings.guide")
+    }
+
+    @ViewBuilder private func choices(_ resources: PhoneResources) -> some View {
+        @Bindable var model = model
+        Section {
+            if resources.numbers.isEmpty { portal }
+            else {
+                Picker("From Number", selection: Binding(get: { model.draft.number }, set: model.chooseNumber)) {
+                    Text("Select").tag("")
+                    ForEach(resources.numbers) { Text($0.phone_number).tag($0.phone_number) }
+                }
+                .accessibilityIdentifier("phone.settings.from")
+                if !resources.apps.isEmpty {
+                    Picker("Voice Connection", selection: $model.draft.connection) {
+                        Text("Select").tag("")
+                        ForEach(PhoneConnectionResolver.options(apps: resources.apps)) {
+                            Text($0.name).tag($0.id)
+                        }
+                    }
+                    .accessibilityIdentifier("phone.settings.connection")
+                }
+                if let warning = PhoneConnectionResolver.nonCallControlWarning(selectedNumber: model.number,
+                                                                               connectionID: model.draft.connection,
+                                                                               apps: resources.apps) {
+                    Text(warning).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
+                        .accessibilityIdentifier("phone.settings.texml-warning")
+                }
+                if resources.apps.isEmpty || model.needsFix {
+                    connectionTools(create: resources.apps.isEmpty)
+                }
+                if model.needsLink && !model.needsFix {
+                    Text("Linking \(phoneShown(model.draft.number)) changes how samplehost routes incoming calls to this number.")
+                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        } header: { Text("Caller ID") }
+        .disabled(!model.canChange)
+
+        if !resources.numbers.isEmpty {
+            Section {
+                if !resources.assistants.isEmpty {
+                    Picker("AI Assistant", selection: $model.draft.assistant) {
+                        Text("Select").tag("")
+                        ForEach(resources.assistants) { Text($0.name).tag($0.id) }
+                    }
+                    .accessibilityIdentifier("phone.settings.assistant")
+                }
+                if !resources.assistants.contains(where: { $0.name == PhoneAskOwner.assistantName }) {
+                    Button(resources.assistants.isEmpty ? "Create Assistant" : "Create Dedicated Assistant") {
+                        Task { await model.createAssistant() }
+                    }
+                    .accessibilityIdentifier("phone.settings.create-assistant")
+                }
+                TextField("Your name (optional)", text: $model.draft.ownerName)
+                    .textContentType(.name).autocorrectionDisabled()
+                    .accessibilityIdentifier("phone.settings.name")
+            } header: { Text("Who Speaks") } footer: {
+                Text("The assistant can say who it’s calling for. A dedicated assistant keeps these settings separate from your other samplehost assistants.")
+            }
+            .disabled(!model.canChange)
+        }
+    }
+
+    @ViewBuilder private func connectionTools(create: Bool) -> some View {
+        @Bindable var model = model
+        Text(create
+             ? "HQ can create a Voice API connection and outbound profile, then link your number."
+             : "HQ can repair the webhook and outbound profile on this samplehost connection.")
+            .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+        if model.needsWebhook {
+            TextField("Webhook URL (https://…)", text: $model.webhook)
+                .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .accessibilityIdentifier("phone.settings.webhook-url")
+            Text("Use an HTTPS address you control. samplehost sends call events, including phone numbers, to this address.")
+                .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+        }
+        Button(create ? "Create Voice Connection" : "Fix Voice Connection") {
+            if create, (model.number?.connection_id ?? "").isEmpty {
+                Task { await model.configureConnection(repair: false) }
+            } else {
+                confirmation = create ? .create : .repair
+            }
+        }
+        .disabled(model.number == nil || model.needsWebhook && !samplehostHasValidWebhookURL(model.webhook))
+        .accessibilityIdentifier(create ? "phone.settings.create-connection" : "phone.settings.fix-connection")
+    }
+
+    @ViewBuilder private var preferences: some View {
+        @Bindable var model = model
+        if model.resources != nil {
+            Section {
+                Toggle("Record Calls", isOn: $model.draft.recordCalls).accessibilityIdentifier("phone.settings.record")
+            } header: { Text("Privacy") } footer: {
+                Text("Saving and placing calls syncs recording on the selected samplehost assistant wherever it’s used. Recordings stay in samplehost. When recording is on, the opening line says so.")
+            }
+            .disabled(!model.canChange)
+            Section {
+                Button(model.needsLink ? "Save and Link Number" : "Save") {
+                    if model.needsLink { confirmation = .link }
+                    else { Task { await model.save() } }
+                }
+                .disabled(!model.canSave)
+                .accessibilityIdentifier("phone.settings.save")
+            }
+        }
+        Section {
+            Toggle("Send Call Results to the Chat", isOn: Binding(get: { model.draft.sendResults }, set: model.setSharing))
+                .accessibilityIdentifier("phone.settings.results")
+        } header: { Text("Chat Results") } footer: {
+            Text("The original chat receives the outcome, answers and transcript. Turning this off takes effect immediately and cancels unsent results. You can also opt out when reviewing a call.")
+        }
+        .disabled(model.busy)
+    }
+
+    private var tools: some View {
+        Section {
+            guide
+            if model.saved?.ready == true && !model.changed {
+                Button("Optimize Assistant for Calls") { confirmation = .optimize }
+                    .disabled(!model.canChange)
+                    .accessibilityIdentifier("phone.settings.optimize")
+            }
+        } header: { Text("Help & Tools") } footer: {
+            Text(PhoneLimits.stayCopy + " Calls are billed to your samplehost account.")
+        }
+    }
+
+    private var accountActions: some View {
+        Section {
+            Button("Replace API Key") { key = ""; model.clearFeedback(); replacingKey = true }
+                .disabled(!model.canChange)
+                .accessibilityIdentifier("phone.settings.replace")
+            if controller.calls.contains(where: { !$0.active }) {
+                Button("Clear Call History", role: .destructive) { confirmation = .clear }
+                    .disabled(model.busy).accessibilityIdentifier("phone.settings.clear-history")
+            }
+            Button("Disconnect", role: .destructive) { confirmation = .disconnect }
+                .disabled(!model.canChange)
+                .accessibilityIdentifier("phone.settings.disconnect")
+        } header: { Text("This Device") }
     }
 
     private func connect() {
-        guard !busy, !key.isEmpty, setup == nil else { return }
-        let submitted = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        key = ""; busy = true; error = nil; notice = nil
+        guard canConnect else { return }
+        typingKey = false
+        let submitted = key
         Task {
-            defer { busy = false }
-            let api = samplehostAPI(key: submitted)
-            do {
-                numbers = try await api.phoneNumbers()   // the read-only check that the key works
-                let fetchedApps = try? await api.callControlApps()
-                apps = fetchedApps
-                var fresh = PhoneSetup(apiKey: submitted)
-                if numbers.count == 1 {
-                    fresh.fromNumber = numbers[0].phone_number
-                    let preferred = PhoneConnectionResolver.preferredConnection(
-                        for: numbers[0].phone_number, numbers: numbers, apps: fetchedApps, current: ""
-                    )
-                    fresh.connectionID = preferred.isEmpty ? nil : preferred
-                } else if let fetchedApps, fetchedApps.count == 1 {
-                    fresh.connectionID = fetchedApps[0].id
-                }
-                try store.save(fresh, for: accountID)
-                apply(fresh)
-                if numbers.count != 1 { number = "" }
-                assistants = try await api.assistants()
-                pickOnlyAssistant()
-                if fresh.ready == false, !number.isEmpty, !connection.isEmpty, !assistant.isEmpty { await saveAndPrepare() }
-            } catch {
-                self.error = (error as? PhoneKeyStoreError) != nil ? "Couldn't save the key in the Keychain." : phoneMessage(error)
-            }
+            await model.connect(submitted)
+            if model.error == nil { key = ""; replacingKey = false }
         }
     }
 
-    /// Saves the choices, links the samplehost number to the chosen Voice API connection when needed, and makes the
-    /// assistant's recording match the switch (wire fact 9). A failed recording match is shown; the choices stay saved
-    /// and the next dial tries again (and won't dial if it fails).
-    private func save() {
-        guard !busy else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            await saveAndPrepare()
+    private func confirmationAlert(_ action: Confirmation) -> Alert {
+        let message: String
+        let button: Alert.Button
+        let routing = "This changes where samplehost routes incoming calls to \(phoneShown(model.draft.number))."
+        switch action {
+        case .disconnect:
+            message = "Remove this account’s key, settings, call history and unsent results from this device. Calls already in chats and data in samplehost stay there."
+            button = .destructive(Text("Disconnect")) { model.disconnect() }
+        case .clear:
+            message = "Ended calls, transcripts and unsent results leave this device. Nothing changes in samplehost or your chats."
+            button = .destructive(Text("Clear Call History")) { controller.clearHistory() }
+        case .create:
+            message = "HQ will create a Voice API connection and link your number. " + routing
+            button = .default(Text("Create and Link")) { Task { await model.configureConnection(repair: false) } }
+        case .repair:
+            message = "This updates the selected samplehost application and its outbound profile." + (model.needsLink ? " " + routing : "")
+            button = .default(Text("Repair")) { Task { await model.configureConnection(repair: true) } }
+        case .link:
+            message = "Link the number to \(model.app?.application_name ?? "this connection")? " + routing
+            button = .default(Text("Save and Link")) { Task { await model.save() } }
+        case .optimize:
+            message = PhoneSetupCheck.optimizationNotice
+            button = .default(Text("Optimize")) { Task { await model.optimize() } }
         }
-    }
-
-    private func saveAndPrepare() async {
-        guard var next = setup else { return }
-        next.fromNumber = number; next.connectionID = connection; next.assistantID = assistant
-        next.assistantName = assistants.first { $0.id == assistant }?.name
-        let name = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
-        next.ownerName = name.isEmpty ? nil : name
-        next.recordCalls = recordCalls
-        next.sendResults = sendResults
-        do { try store.save(next, for: accountID); apply(next); error = nil } catch {
-            self.error = "Couldn't save the selection in the Keychain."
-            return
-        }
-        guard next.ready, let assistantID = next.assistantID else { return }
-        let api = samplehostAPI(key: next.apiKey), on = next.records
-        let numberToLink = selectedNumber.flatMap { $0.connection_id != connection && !$0.id.isEmpty ? $0 : nil }
-        let targetConnection = connection
-        if let numberToLink, let updated = try? await api.assignNumberConnection(numberID: numberToLink.id, connectionID: targetConnection),
-           let idx = numbers.firstIndex(where: { $0.id == updated.id }) {
-            numbers[idx] = updated
-        }
-        let matched = await Result.of { try await api.prepareAssistantForCall(assistantID: assistantID, recording: on) }
-        if case .failure(let failure) = matched {
-            error = "Saved, but the assistant's recording couldn't be set to \(on ? "on" : "off"). Calls won't go out until it can. " + phoneMessage(failure)
-        }
-    }
-
-    private func disconnect() {
-        guard !busy, setup != nil else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            await controller.endAll()
-            controller.forgetHistory()
-            store.delete(for: accountID)
-            apply(nil); numbers = []; apps = nil; assistants = []; error = nil; notice = nil
-            needsCustomWebhookURL = false; customWebhookURL = ""
-        }
+        return Alert(title: Text(action.rawValue), message: Text(message), primaryButton: button, secondaryButton: .cancel())
     }
 }
 
 // MARK: - Settings › Phone Calls › Call history
 
+struct PhoneHistoryWarning: View {
+    let controller: PhoneCallController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            Label("Call history couldn’t be saved", systemImage: "exclamationmark.triangle")
+                .font(Font.hq(.headline))
+            Text("Recent changes, including deletions, may be lost when you close HQ. Check available storage and try again.")
+                .font(Font.hq(.footnote))
+            Button("Retry Save") { controller.retryHistorySave() }
+                .frame(minHeight: dp(44)).accessibilityIdentifier("phone.history.retry")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct PhoneHistoryView: View {
     let accountID: String
     @State private var selected: PhoneCallRecord?
+    @State private var query = ""
     private var controller: PhoneCallController { .shared(for: accountID) }
 
     var body: some View {
-        let calls = controller.calls.sorted { $0.placedAt > $1.placedAt }
+        let calls = controller.calls.filter { $0.matchesHistory(query) }.sorted { $0.placedAt > $1.placedAt }
         Form {
-            if calls.isEmpty {
+            if controller.historySaveFailed { PhoneHistoryWarning(controller: controller) }
+            if controller.calls.isEmpty {
                 Section { Text("No calls yet.").foregroundStyle(Color.hqLabel2) }
+            } else if calls.isEmpty {
+                ContentUnavailableView.search(text: query)
             } else {
                 Section {
                     ForEach(calls) { call in
@@ -471,11 +401,13 @@ struct PhoneHistoryView: View {
                             .accessibilityIdentifier("phone.history.row")
                     }
                 } footer: {
-                    Text("Kept on this device for this account: the newest \(PhoneHistoryStore.maxCalls) calls.")
+                    Text("The newest \(PhoneHistoryStore.maxCalls) calls for this account are kept on this device.")
                 }
             }
         }
         .hqGroupedPage()
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Name, number, purpose, or outcome")
         .sheet(item: $selected) { call in
             PhoneCallView(accountID: accountID, sessionID: call.sessionID, profile: call.profile, callID: call.id)
         }

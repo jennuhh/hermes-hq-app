@@ -30,6 +30,22 @@ import UIKit
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    // A dragged list width is remembered separately for narrow and wide windows. Give geometry tests
+    // the same 320 pt list in both, without inheriting the host's inspector preference.
+    private func configureMacPanes() -> () -> Void {
+        let defaults = UserDefaults.standard
+        let keys = [RootSplitController.listWidthKey, RootSplitController.narrowListWidthKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        let inspector = MacInspector.isShown
+        for key in keys { defaults.set(320, forKey: key) }
+        MacInspector.isShown = false
+        return {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+            MacInspector.isShown = inspector
+        }
+    }
+    #endif
     static func rig() throws -> Rig {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -46,14 +62,23 @@ import UIKit
     }
 
     @Test func twoPanesPutAnOpenedScreenOnTheRight() throws {
+        #if targetEnvironment(macCatalyst)
+        let restore = configureMacPanes()
+        defer { restore() }
+        #endif
         let rig = try PaneRouterTests.rig()
         defer { rig.close() }
         #expect(rig.split.isDouble)
-        #expect(rig.split.layout == .double(sidebar: 375))
+        #if targetEnvironment(macCatalyst)
+        let listWidth: CGFloat = 320
+        #else
+        let listWidth: CGFloat = 375
+        #endif
+        #expect(rig.split.layout == .double(sidebar: listWidth))
         #expect(rig.split.detailIsEmpty)
         #expect(rig.tabs.chatOnShow == nil)
-        #expect(rig.tabs.view.frame.width == 375)
-        #expect(rig.split.detail.view.frame.minX > 375)
+        #expect(rig.tabs.view.frame.width == listWidth)
+        #expect(rig.split.detail.view.frame.minX > listWidth)
         #expect(rig.tabs.traitCollection.horizontalSizeClass == .compact)
 
         let (chat, _) = rig.chat()
@@ -99,7 +124,12 @@ import UIKit
         rig.narrow()
         #expect(!rig.split.isDouble)
         #expect(rig.split.detail.view.isHidden)
+        #if targetEnvironment(macCatalyst)
+        #expect(rig.tabs.view.frame == rig.split.macCanvas.bounds)
+        #expect(rig.tabs.view.frame.width == 420 - MacSidebar.width - MacGlassShell.canvasInset)
+        #else
         #expect(rig.tabs.view.frame.width == 420)
+        #endif
         let (chat, _) = rig.chat()
         rig.tabs.botsViewController.openDetail(chat, animated: false)
         #expect(rig.bots.viewControllers.last === chat)
@@ -153,7 +183,7 @@ import UIKit
         #expect(session.onChange == nil)
     }
 
-    @Test func expandingKeepsOnlyTheSelectedTabsChat() throws {
+    @Test func expandingShowsTheSelectedTabsChat() throws {
         let rig = try PaneRouterTests.rig()
         defer { rig.close() }
         rig.narrow()
@@ -166,7 +196,19 @@ import UIKit
         first.loadViewIfNeeded()
         rig.wide()
         #expect(rig.split.detail.viewControllers == [second])          // the tab on show wins the one right pane
+        #if targetEnvironment(macCatalyst)
+        // Mac audit #14: the other chat is parked, not discarded, and follows its tab back.
+        #expect(rig.bots.viewControllers == [rig.tabs.botsViewController, first])
+        rig.tabs.selectedIndex = 0
+        rig.split.followSelectedTab()
+        #expect(rig.split.detail.viewControllers == [first])
+        #expect(rig.sessions.topViewController === second)
+        rig.tabs.selectedIndex = 1
+        rig.split.followSelectedTab()
+        #expect(rig.split.detail.viewControllers == [second])
+        #else
         #expect(rig.bots.viewControllers.count == 1)                   // the other goes back to its list
+        #endif
         #expect(rig.sessions.viewControllers.count == 1)
         _ = firstSession
     }
@@ -216,8 +258,28 @@ import UIKit
 
     /// A rotation that keeps two panes still changes the width the next chat opens at (§4.6).
     @Test func theOpeningSizeFollowsEverySizeChange() throws {
+        #if targetEnvironment(macCatalyst)
+        let restore = configureMacPanes()
+        defer { restore() }
+        #endif
         let rig = try PaneRouterTests.rig()
         defer { rig.close() }
+        #if targetEnvironment(macCatalyst)
+        // The opening size excludes the sidebar, workspace bar, canvas lip, list and divider.
+        let pixel = HQShape.pixel(rig.split.traitCollection.displayScale)
+        for size in [CGSize(width: 1024, height: 768), CGSize(width: 1366, height: 1024)] {
+            rig.split.setDebugSize(width: size.width, height: size.height)
+            let canvas = CGSize(width: size.width - MacSidebar.width - MacGlassShell.canvasInset,
+                                height: size.height - MacGlassShell.topBarHeight - MacGlassShell.canvasInset)
+            #expect(rig.split.macCanvas.bounds.size == canvas)
+            #expect(rig.split.layout == .double(sidebar: 320))
+            let opening = try #require(ChatViewController.openingSize)
+            #expect(abs(opening.width - (canvas.width - 320 - pixel)) < 0.01)
+            #expect(opening.height == canvas.height)
+        }
+        rig.narrow()
+        #expect(ChatViewController.openingSize == rig.split.macCanvas.bounds.size)
+        #else
         let pixel = 1 / max(1, UITraitCollection.current.displayScale)
         rig.window.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
         rig.split.view.frame = rig.window.bounds
@@ -232,6 +294,7 @@ import UIKit
         #expect(ChatViewController.openingSize?.height == 1024)
         rig.narrow()
         #expect(ChatViewController.openingSize?.width == 420)
+        #endif
     }
 
     /// The row of the chat already on show builds nothing; a screen rejected by the right pane is torn down.
@@ -250,14 +313,29 @@ import UIKit
         #expect(session.onChange != nil)
     }
 
-    @Test func aShortWindowIsThePhoneLayout() throws {
+    @Test func heightThresholdUsesTheAvailablePaneHeight() throws {
+        #if targetEnvironment(macCatalyst)
+        let restore = configureMacPanes()
+        defer { restore() }
+        #endif
         let rig = try PaneRouterTests.rig()
         defer { rig.close() }
         rig.split.setDebugSize(width: nil, height: 480)
+        #if targetEnvironment(macCatalyst)
+        // 480 still fits above the Mac idiom's scaled cutoff; at the cutoff it must collapse.
+        #expect(rig.split.isDouble)
+        let cutoff = PaneLayout.minHeight + MacGlassShell.topBarHeight + MacGlassShell.canvasInset
+        rig.split.setDebugSize(width: nil, height: cutoff)
+        #expect(!rig.split.isDouble)
+        rig.split.setDebugSize(width: 1024, height: cutoff + 1)
+        #expect(rig.split.layout == .double(sidebar: 320))
+        #expect(ChatViewController.openingSize == rig.split.detail.view.bounds.size)
+        #else
         #expect(!rig.split.isDouble)
         rig.split.setDebugSize(width: 900, height: nil)
         #expect(rig.split.layout == .double(sidebar: 375))
         #expect(ChatViewController.openingSize?.width ?? 0 < 900 - 375)
+        #endif
     }
 
     /// A tester's iPad (build 337, 2026-10-24): as the app leaves, iPadOS lays it out narrower for its app-switcher
@@ -270,22 +348,40 @@ import UIKit
         rig.tabs.botsViewController.openDetail(chat, animated: false)
         chat.loadViewIfNeeded()
         rig.split.view.layoutIfNeeded()
-        let detailFrame = rig.split.detail.view.frame
         let center = NotificationCenter.default
+        #if targetEnvironment(macCatalyst)
+        // Catalyst requires a real scene. An occluded Mac window still follows tiling/resizes immediately.
+        let scene = try #require(rig.window.windowScene)
+        center.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+        #else
+        let detailFrame = rig.split.detail.view.frame
         center.post(name: UIScene.didEnterBackgroundNotification, object: nil)
+        #endif
         for _ in 0..<3 {
             rig.narrow()                                              // a snapshot's size
+        #if targetEnvironment(macCatalyst)
+            #expect(!rig.split.isDouble)
+            #expect(rig.split.detailIsEmpty)
+            #expect(rig.bots.topViewController === chat)
+            #expect(session.onChange != nil)
+        #else
             #expect(rig.split.isDouble)
             #expect(rig.split.detail.viewControllers == [chat])
             #expect(rig.bots.viewControllers.count == 1)
             #expect(rig.split.detail.view.frame == detailFrame)       // the chat isn't laid out again for it
+        #endif
             rig.wide()                                                // and back
             #expect(rig.split.isDouble)
             #expect(rig.split.detail.viewControllers == [chat])
         }
         // Still narrow as the app comes back: the phone layout then, with the same chat, still attached.
         rig.narrow()
+        #if targetEnvironment(macCatalyst)
+        #expect(rig.bots.topViewController === chat)
+        center.post(name: UIScene.willEnterForegroundNotification, object: scene)
+        #else
         center.post(name: UIScene.willEnterForegroundNotification, object: nil)
+        #endif
         rig.split.view.layoutIfNeeded()
         #expect(!rig.split.isDouble)
         #expect(rig.split.detailIsEmpty)
@@ -298,8 +394,10 @@ import UIKit
     @Test func theAppRootIsTheTabsOnAPhoneAndTheSplitOnAPad() throws {
         let tabs = MainTabController(services: FakeAppServices()) { ChatViewController(session: $0) }
         let root = AppRoot.make(tabs, window: nil)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            #expect(root is RootSplitController)
+        let idiom = UIDevice.current.userInterfaceIdiom
+        if idiom == .pad || idiom == .mac {
+            let split = try #require(root as? RootSplitController)
+            #expect(tabs.split === split)
         } else {
             #expect(root === tabs)
             #expect(tabs.split == nil)
@@ -308,9 +406,15 @@ import UIKit
 }
 
 @MainActor struct KeyCommandTests {
+    private func commands(_ elements: [UIMenuElement]) -> [UICommand] {
+        elements.flatMap { element -> [UICommand] in
+            if let menu = element as? UIMenu { return commands(menu.children) }
+            return (element as? UICommand).map { [$0] } ?? []
+        }
+    }
     /// [cmd-n] Tester 2026-11-02: ⌘N starts with one bot, no chooser; ⇧⌘N is the chooser.
     @Test func newChatKeyStartsWithOneBotAndShiftAsks() {
-        let items = KeyCommands.fileItems().compactMap { $0 as? UIKeyCommand }
+        let items = commands(KeyCommands.fileItems()).compactMap { $0 as? UIKeyCommand }
         let plain = items.first { $0.action == KeyCommands.newChat }, with = items.first { $0.action == KeyCommands.newChatWith }
         #expect(plain?.input == "n" && plain?.modifierFlags == .command)
         #expect(with?.input == "n" && with?.modifierFlags == [.command, .shift] && with?.title == "New Chat With…")
@@ -330,30 +434,55 @@ import UIKit
         #expect(NewChatKeyBot.Mode.allCases.map(\.title) == ["New Chat", "Bot Chat"], "a tester: ⌘N may open the bot's own chat")
     }
 
-    @Test func everyShortcutHasATitleAndAnAction() {
-        let items = KeyCommands.fileItems() + KeyCommands.editItems() + [KeyCommands.settingsItem()]
+    @Test func everyShortcutHasATitleAndAnAction() throws {
+        let items = commands(KeyCommands.fileItems() + KeyCommands.editItems() + [KeyCommands.settingsItem()])
         let titles = items.compactMap { ($0 as? UIKeyCommand)?.title }
+        #if targetEnvironment(macCatalyst)
+        #expect(titles == ["New Chat", "New Chat Here", "New Chat With…", "Close Chat", "Close Window", "Archive Chat",
+                           "Find…", "Find Next", "Find Previous", "Search Sessions", "Open Quickly…", "Favorites…", "Settings…"])
+        #else
         #expect(titles == ["New Chat", "New Chat Here", "New Chat With…", "Close Chat", "Archive Chat", "Find", "Search Sessions", "Open Quickly…", "Favorites…",
                            "Go to Message Field",
                            "Send", "Message Actions", "Settings"])
+        #endif
         for case let command as UIKeyCommand in items {
             #expect(AppDelegate.instancesRespond(to: command.action))
             #expect(command.discoverabilityTitle == command.title)
         }
-        let view = KeyCommands.viewItems().compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIKeyCommand }
+        let view = commands(KeyCommands.viewItems()).compactMap { $0 as? UIKeyCommand }
         // One menu item per command (nothing is listed twice in the menu or the hold-⌘ overlay).
+        #if targetEnvironment(macCatalyst)
+        #expect(view.map(\.title) == ["Hide Sidebar", "Hide List", "Show Inspector", "Bots", "Sessions", "Jobs", "Artifacts", "More",
+                                     "Tab 6", "Tab 7", "Tab 8", "Tab 9", "Next Chat", "Previous Chat", "Back", "Refresh",
+                                     "Make Text Bigger", "Actual Size", "Make Text Smaller"])
+        #else
         // [ipad-polish] Hide List leads the View menu (⌃⌘S, Mail's sidebar key).
         #expect(view.map(\.title) == ["Hide List", "Bots", "Sessions", "Jobs", "Artifacts", "More", "Next Chat", "Previous Chat", "Back", "Refresh", "Stop or Close"])
+        #endif
         for command in view { #expect(AppDelegate.instancesRespond(to: command.action)) }
+        #if !targetEnvironment(macCatalyst)
+        // On Mac the Chat menu owns Escape instead (checked below).
         // Escape itself is "Stop or Close": the plain key, no modifier, and it does not repeat while held.
-        let stop = try! #require(view.last)
+        let stop = try #require(view.last)
         #expect(stop.input == UIKeyCommand.inputEscape && stop.modifierFlags.isEmpty && stop.action == KeyCommands.escape)
         #expect(stop.repeatBehavior == .nonRepeatable)
+        #endif
         // The second keys run the same actions from the app delegate: ⌃Tab, ⌃⇧Tab, ⌘period.
         let alternates = KeyCommands.alternates
+        #if targetEnvironment(macCatalyst)
+        #expect(alternates.map(\.action) == [KeyCommands.nextChat, KeyCommands.previousChat, KeyCommands.escape,
+                                            KeyCommands.nextChat, KeyCommands.previousChat, KeyCommands.messageField, KeyCommands.textBigger,
+                                            KeyCommands.scrollChat, KeyCommands.scrollChat, KeyCommands.scrollChat, KeyCommands.scrollChat])
+        #expect(alternates.map(\.input) == ["\t", "\t", ".", UIKeyCommand.inputDownArrow, UIKeyCommand.inputUpArrow, "\r", "=",
+                                           UIKeyCommand.inputPageUp, UIKeyCommand.inputPageDown, UIKeyCommand.inputHome, UIKeyCommand.inputEnd])
+        #expect(alternates.map(\.modifierFlags) == [.control, [.control, .shift], .command, [], [], [], .command, [], [], [], []])
+        let arrows = alternates.dropFirst(3).prefix(2)
+        #expect(arrows.allSatisfy { $0.wantsPriorityOverSystemBehavior && $0.repeatBehavior == .nonRepeatable })
+        #else
         #expect(alternates.map(\.action) == [KeyCommands.nextChat, KeyCommands.previousChat, KeyCommands.escape])
         #expect(alternates.map(\.input) == ["\t", "\t", "."])
         #expect(alternates.map(\.modifierFlags) == [.control, [.control, .shift], .command])
+        #endif
         #expect(alternates.allSatisfy { $0.title.isEmpty })
         // Next / Previous Chat take one step per press on every key they have (a held key does not run the list).
         let walks = view.filter { $0.action == KeyCommands.nextChat || $0.action == KeyCommands.previousChat }
@@ -366,24 +495,18 @@ import UIKit
     /// [Mac AAA 2026-11-17] The owner's calls Q7–Q10: Stop Reply beside Send at the top of Chat; Show Inspector under
     /// Hide Sidebar in View; Delete Chat… (⌘⌫) in Chat only; the Terminal's tab keys as the Window menu's items.
     @Test func theMacsMenusHoldEachItemInItsOnePlace() throws {
-        func commands(_ elements: [UIMenuElement]) -> [UICommand] {
-            elements.flatMap { element -> [UICommand] in
-                if let menu = element as? UIMenu { return commands(menu.children) }
-                return (element as? UICommand).map { [$0] } ?? []
-            }
-        }
         let file = commands(KeyCommands.fileItems()), view = commands(KeyCommands.viewItems()), chat = commands(ChatMenuBar.menu().children)
         #expect(!file.contains { $0.action == KeyCommands.deleteChat }, "Q9: not in File")
         let delete = chat.compactMap { $0 as? UIKeyCommand }.filter { $0.action == KeyCommands.deleteChat }
         #expect(delete.count == 1 && delete.first?.input == UIKeyCommand.inputDelete && delete.first?.modifierFlags == .command)
         #expect(!chat.contains { $0.propertyList as? String == ChatMenuItemID.delete.rawValue }, "one Delete Chat…")
-        #expect(Array(chat.prefix(4).map(\.title)) == ["Go to Message Field", "Send", "Stop Reply", "Message Actions"], "Q7")
-        let stop = try #require(chat[2] as? UIKeyCommand)
+        #expect(chat.prefix(5).map(\.title) == ["Go to Message Field", "Expand Message Field", "Send", "Stop Reply", "Message Actions"], "Q7")
+        let stop = try #require(chat.first { $0.action == KeyCommands.escape } as? UIKeyCommand)
         #expect(stop.action == KeyCommands.escape && stop.input == UIKeyCommand.inputEscape && stop.modifierFlags.isEmpty)
         #expect(stop.repeatBehavior == .nonRepeatable)
         #expect(!view.contains { $0.action == KeyCommands.escape }, "Q7: no longer in View")
-        #expect(Array(view.prefix(2).map(\.title)) == ["Hide Sidebar", "Show Inspector"], "Q8")
-        let inspector = try #require(view[1] as? UIKeyCommand)
+        #expect(view.prefix(4).map(\.title) == ["Hide Sidebar", "Hide List", "Hide Tasks Sidebar", "Show Inspector"], "Q8")
+        let inspector = try #require(view.first { $0.propertyList as? String == ChatMenuItemID.info.rawValue } as? UIKeyCommand)
         #expect(inspector.action == ChatMenuBar.chatRow && inspector.input == "i" && inspector.modifierFlags == .command)
         #expect(!chat.contains { $0.propertyList as? String == ChatMenuItemID.info.rawValue }, "Q8: no longer in Chat")
         let window = KeyCommands.windowItems()
@@ -391,7 +514,7 @@ import UIKit
         #expect(window.map(\.input) == ["t", "[", "]"])
         #expect(window.map(\.modifierFlags) == [.command, [.command, .shift], [.command, .shift]])
         for command in file + view + chat + window {
-            if let action = command.action { #expect(AppDelegate.instancesRespond(to: action), "\(command.title)") }
+            #expect(AppDelegate.instancesRespond(to: command.action), "\(command.title)")
         }
     }
     #endif
@@ -504,10 +627,23 @@ import UIKit
         }
     }
 
-    @Test func theEmptyFieldOffersTheWalkAndAFieldWithTextDoesNot() {
+    @Test func theEmptyFieldOffersTheWalkAndAFieldWithTextDoesNot() throws {
         let field = ComposerTextView()
+        #if targetEnvironment(macCatalyst)
+        // Mac Return variants belong to the field even while the caret owns the arrows.
+        let empty = try #require(field.keyCommands)
+        #expect(empty.prefix(2).map(\.action) == [KeyCommands.nextChat, KeyCommands.previousChat])
+        #expect(empty.prefix(2).map(\.input) == [UIKeyCommand.inputDownArrow, UIKeyCommand.inputUpArrow])
+        #expect(empty.prefix(2).allSatisfy { $0.modifierFlags == .command })
+        field.text = "words"
+        let typing = try #require(field.keyCommands)
+        #expect(Array(empty.dropFirst(2)) == typing)
+        #expect(typing.map(\.modifierFlags) == [[], .shift, .alternate, .command])
+        #expect(typing.allSatisfy { $0.input == "\r" && $0.wantsPriorityOverSystemBehavior && field.responds(to: $0.action) })
+        #else
         #expect(field.keyCommands?.count == 2)
         field.text = "words"
         #expect(field.keyCommands == nil)
+        #endif
     }
 }

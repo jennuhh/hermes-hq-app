@@ -12,7 +12,12 @@ private final class FakeOpenClawSignInDriver: SignInDriving {
     }
     var openClawHandler: (_ address: String, _ token: String?, _ bootstrapToken: String?, _ password: String?, _ label: String?, _ existingKey: Data?) async throws -> Void = { _, _, _, _, _, _ in }
 
-    private(set) var recordedOpenClawCalls: [(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, key: Data?)] = []
+    var accessByAddress: [String: CloudflareAccess] = [:]
+    private(set) var selectedAccess: CloudflareAccess?
+    func savedAccess(for address: String) -> CloudflareAccess? { accessByAddress[address] }
+    func useAccess(_ access: CloudflareAccess?) { selectedAccess = access }
+
+    private(set) var recordedOpenClawCalls: [(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, key: Data?, limitedAccess: Bool)] = []
 
     func probe(_ address: String) async -> SignInOptions {
         await probeHandler(address)
@@ -25,8 +30,9 @@ private final class FakeOpenClawSignInDriver: SignInDriving {
         try await signInWithOpenClaw(address: address, token: token, bootstrapToken: nil, password: password, label: label, existingKey: existingKey)
     }
 
-    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
-        recordedOpenClawCalls.append((address, token, bootstrapToken, password, label, existingKey))
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?,
+                            label: String?, existingKey: Data?, limitedAccess: Bool = false) async throws {
+        recordedOpenClawCalls.append((address, token, bootstrapToken, password, label, existingKey, limitedAccess))
         try await openClawHandler(address, token, bootstrapToken, password, label, existingKey)
     }
 }
@@ -268,5 +274,159 @@ struct OpenClawSignInTests {
         #expect(driver.recordedOpenClawCalls[2].key == key1)
         #expect(model.pendingPairing == nil)
         #expect(outcomes == [.enter])
+    }
+
+    @Test("CLI JSON, oc-pair, QR and pasted messages keep the embedded route, credential and access")
+    func modernPairingInputs() async throws {
+        let payload = #"{"url":"wss://claw.example.com/Team%20One/socket/","bootstrapToken":"demo-code","expiresAtMs":4000000000000}"#
+        let code = OpenClawDeviceIdentity.base64URL(Data(payload.utf8))
+        let wrapper = #"{"setupCode":"\#(code)","gatewayUrl":"wss://other.example.com","access":"limited"}"#
+        let message = "Setup code: " + code + "\nGateway: wss://claw.example.com/Team%20One/socket/"
+        let link = try OpenClawSetupCode.parse("oc-pair://" + code).get()
+        #expect(link.addressString == "wss://claw.example.com/Team%20One/socket")
+        #expect(link.websocketURL?.path(percentEncoded: true) == "/Team%20One/socket")
+        #expect(link.bootstrapToken == "demo-code")
+        #expect(OpenClawSetupCode.parseStructured(SignInAddress.pasted(message)) == link)
+        #expect(try OpenClawSetupCode.parse(#"{"host":"claw.example.com","tls":true}"#).get().port == 443)
+        let driver = FakeOpenClawSignInDriver()
+        let address = "https://claw.example.com/Team%20One/socket"
+        let access = try #require(CloudflareAccess(clientId: "demo.access", clientSecret: "demo-secret"))
+        driver.accessByAddress[address] = access
+        let model = SignInModel(driver: driver, onSignedIn: {})
+        model.delay = .seconds(60)
+        model.successHaptic = {}
+        model.openClawSetupCodeInput = wrapper
+        #expect(model.applyOpenClawSetupCodeInput())
+        await model.attemptTask?.value
+        let attempt = try #require(driver.recordedOpenClawCalls.first)
+        #expect(attempt.address == address)
+        #expect(attempt.bootstrapToken == "demo-code")
+        #expect(attempt.limitedAccess)
+        #expect(driver.selectedAccess == access)
+    }
+
+    @Test("An expired code in a message never becomes a bare URL probe or a sign-in")
+    func expiredBeforeDial() {
+        let code = OpenClawDeviceIdentity.base64URL(Data(#"{"url":"wss://claw.example.com","bootstrapToken":"demo","expiresAtMs":1}"#.utf8))
+        let message = "Setup code: \(code)\nGateway: wss://claw.example.com"
+        #expect(OpenClawSetupCode.parse(message) == .failure(.expired))
+        #expect(OpenClawSetupCode.parseStructured(message) == nil)
+        let model = SignInModel(driver: FakeOpenClawSignInDriver(), onSignedIn: {})
+        model.fill(address: SignInAddress.pasted(message))
+        #expect(model.engine == .openclaw && model.openClawEntry == .setupCode)
+        #expect(model.openClawSetupCodeError == OpenClawSetupCodeError.expired.userMessage)
+        #expect(model.address.isEmpty && model.openClawBootstrapToken == nil)
+        #expect(model.attemptTask == nil && model.probeTask == nil)
+    }
+
+    @Test("A gateway or auth method change cannot send the previous secret to a different destination")
+    func manualAddressAndCredentials() async throws {
+        let driver = FakeOpenClawSignInDriver()
+        let model = SignInModel(driver: driver, address: "wss://Claw.example.com/Team", onSignedIn: {})
+        await model.probeTask?.value
+        #expect(model.engine == .openclaw && model.openClawEntry == .manual)
+        model.heading = OnboardingCopy.addHeading
+        #expect(model.displayHeading.contains("OpenClaw") && !model.displayHeading.contains("Hermes"))
+        model.delay = .seconds(60)
+        model.openClawSecret = "demo-token"
+        model.accessId = "demo.access"
+        model.accessSecret = "demo-access"
+        model.address = "https://claw.example.com/Team/"
+        #expect(model.openClawSecret == "demo-token" && model.access != nil)
+        model.address = "wss://claw.example.com/team"
+        #expect(model.openClawSecret.isEmpty && model.access == nil)
+        model.openClawSecret = "demo-token"
+        model.openClawAuthMode = .password
+        #expect(model.openClawSecret.isEmpty)
+        model.openClawSecret = "demo-password"
+        model.address = "ws://other.example.com"
+        model.signInWithOpenClaw()
+        #expect(model.openClawSecret.isEmpty && model.addressInvalid)
+        #expect(model.error == SignInCopy.OpenClaw.message(for: "insecure-url"))
+        #expect(driver.recordedOpenClawCalls.isEmpty && model.attemptTask == nil)
+        model.address = "wss://other.example.com:65536"
+        model.signInWithOpenClaw()
+        #expect(model.error == SignInCopy.OpenClaw.message(for: "invalid-url"))
+        #expect(driver.recordedOpenClawCalls.isEmpty)
+        model.engine = .hermes
+        #expect(model.displayHeading == OnboardingCopy.addHeading)
+    }
+
+    @Test("Approval copies the exact request into chat and terminal only when it is one safe argument")
+    func approvalCommands() {
+        let commands = SignInCopy.OpenClaw.self
+        #expect(commands.pairingChatCommand(requestId: "pair-77") == "/pair approve pair-77")
+        #expect(commands.approveCommand(requestId: "pair-77") == "openclaw devices approve pair-77")
+        for invalid in ["--latest", "latest", "pair one", "pair\nother", "pair;other", String(repeating: "a", count: 129)] {
+            #expect(commands.approveCommand(requestId: invalid) == "openclaw devices list")
+            #expect(commands.pairingChatCommand(requestId: invalid) == "/pair approve")
+        }
+    }
+
+    @Test("Automatic pairing survives an outage, stops on expiry and keeps identity on rescan")
+    func pairingRecoversAndStops() async throws {
+        let driver = FakeOpenClawSignInDriver()
+        var failures = ["pairing-required", "timeout", "bootstrap-token-invalid"]
+        driver.openClawHandler = { _, _, _, _, _, _ in
+            if !failures.isEmpty { throw SignInError(failures.removeFirst(), pairingRequestId: "pair-9") }
+        }
+        let model = SignInModel(driver: driver, onSignedIn: {})
+        model.delay = .seconds(60)
+        model.successHaptic = {}
+        let link = OpenClawSetupLink(host: "claw.example.com", port: 443, tls: true, bootstrapToken: "code-one")
+        model.applyOpenClawSetupLink(link)
+        await model.attemptTask?.value
+        let key = try #require(driver.recordedOpenClawCalls.first?.key)
+        let start = Date()
+        model.retryPendingOpenClawPairingIfNeeded(now: start)
+        await model.attemptTask?.value
+        #expect(model.pendingPairing?.requestId == "pair-9")
+        #expect(model.error == SignInCopy.OpenClaw.message(for: "timeout"))
+        model.retryPendingOpenClawPairingIfNeeded(now: start.addingTimeInterval(8))
+        await model.attemptTask?.value
+        #expect(model.pendingPairing == nil && model.openClawEntry == .setupCode)
+        #expect(model.openClawBootstrapToken == nil && model.error == SignInCopy.OpenClaw.bootstrapTokenInvalid)
+        model.retryPendingOpenClawPairingIfNeeded(now: start.addingTimeInterval(16))
+        #expect(driver.recordedOpenClawCalls.count == 3)
+        var fresh = link
+        fresh.bootstrapToken = "code-two"
+        model.applyOpenClawSetupLink(fresh)
+        await model.attemptTask?.value
+        #expect(driver.recordedOpenClawCalls.last?.key == key)
+        #expect(driver.recordedOpenClawCalls.last?.bootstrapToken == "code-two")
+    }
+
+    @Test("Scope, signing key and device token stay bound to one gateway, including after restart")
+    func reuseApprovedDeviceAndLimitScopes() throws {
+        let vault = Fixtures.testVault("openclaw-pairing-\(UUID().uuidString)")
+        defer { vault.removeAll() }
+        let store = AccountStore(vault: vault)
+        let service = SignInService(store: store)
+        let base = try #require(URL(string: "https://claw.example.com/one"))
+        let savedKey = OpenClawDeviceIdentity.generatePrivateKey()
+        let newKey = OpenClawDeviceIdentity.generatePrivateKey()
+        var saved = OpenClawCredentials(deviceToken: "device-one", devicePrivateKey: savedKey, clientId: "openclaw-ios")
+        saved.operatorScopes = OpenClawFrame.limitedScopes
+        let account = StoredAccount(url: base.absoluteString, username: StoredAccount.openClawUsername, engine: .openclaw, openclaw: saved)
+        try store.save(account)
+        let same = service.openClawSignInCredentials(base: base, token: nil, bootstrapToken: nil, password: nil, pendingKey: newKey)
+        #expect(same == saved)
+        let explicit = service.openClawSignInCredentials(base: base, token: "new", bootstrapToken: nil, password: nil, pendingKey: newKey)
+        #expect(explicit.deviceToken == nil && explicit.token == "new" && explicit.devicePrivateKey == savedKey)
+        let other = try #require(URL(string: "https://claw.example.com/two"))
+        let fresh = service.openClawSignInCredentials(base: other, token: nil, bootstrapToken: nil, password: nil, pendingKey: newKey)
+        #expect(fresh.deviceToken == nil && fresh.devicePrivateKey == newKey)
+        let lan = try #require(URL(string: "http://gateway.local:18789"))
+        let limited = service.openClawSignInCredentials(base: lan, token: nil, bootstrapToken: "code", password: nil, pendingKey: newKey)
+        let wire = try OpenClawFrame.connectParams(credentials: limited, nonce: "n", challengeTs: nil, appVersion: "1")
+        #expect(wire["scopes"]?.array?.compactMap(\.string) == OpenClawFrame.limitedScopes)
+        #expect(!OpenClawFrame.limitedScopes.contains("operator.admin"))
+        let hello: JSONValue = ["auth": ["role": "node", "deviceToken": "node-only", "deviceTokens": [
+            ["role": "operator", "deviceToken": "operator-only"]
+        ]]]
+        #expect(OpenClawFrame.extractDeviceToken(from: hello) == "operator-only")
+        try store.save(account.withoutSession)
+        let prefill = SignInService.Prefill(address: base.absoluteString, username: nil, engine: .openclaw)
+        #expect(service.restoreStateNow() == .signedOut(prefill: prefill))
     }
 }

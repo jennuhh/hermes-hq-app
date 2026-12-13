@@ -183,6 +183,22 @@ public static class HistoryFold
         var kind = record.Str("display_kind");
         var role = record.Str("role");
 
+        // Hermes can persist session.steer with the model-facing envelope. A pasted example
+        // on an ordinary row must remain intact, even when it looks exactly like this marker.
+        if (role == "user" && kind == "steer")
+        {
+            const string end = "\n[/OUT-OF-BAND USER MESSAGE]";
+            foreach (var key in new[] { "content", "display_content" })
+            {
+                if (record.Str(key) is not { } raw || !raw.StartsWith("[OUT-OF-BAND USER MESSAGE", StringComparison.Ordinal)
+                    || !raw.EndsWith(end, StringComparison.Ordinal)) continue;
+                int newline = raw.IndexOf('\n');
+                if (newline > 0 && raw[newline - 1] == ']' && newline + 1 < raw.Length - end.Length)
+                    record[key] = raw[(newline + 1)..^end.Length];
+            }
+            return record;
+        }
+
         if (role is "user" or "system" && TimelineNotes.IsTaskSnapshot(Coerce(record.Get("display_content") ?? record.Get("content"))))
         {
             record["display_kind"] = "hidden";

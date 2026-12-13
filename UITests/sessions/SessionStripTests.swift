@@ -74,7 +74,7 @@ final class SessionStripTests: XCTestCase {
         let chatsWhileTyping = app.buttons["chat.more.bot-chats"]
         XCTAssertTrue(chatsWhileTyping.waitForExistence(timeout: 5), "Chats is reachable from the header")
         chatsWhileTyping.tap()
-        let doneWhileTyping = app.buttons["phone-bot-chats.done"]
+        let doneWhileTyping = app.buttons["bot-chats-drawer.close"]
         XCTAssertTrue(doneWhileTyping.waitForExistence(timeout: 8)); doneWhileTyping.tap()
         XCTAssertEqual(field.value as? String, "An unsent fixture draft")
         field.tap()
@@ -92,7 +92,7 @@ final class SessionStripTests: XCTestCase {
         let chats = app.buttons["chat.more.bot-chats"]
         XCTAssertTrue(chats.waitForExistence(timeout: 5), "the bot's chats remain in the menu")
         chats.tap()
-        let done = app.buttons["phone-bot-chats.done"]
+        let done = app.buttons["bot-chats-drawer.close"]
         XCTAssertTrue(done.waitForExistence(timeout: 8)); done.tap()
         let budget = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Quarterly budget")).firstMatch
         XCTAssertTrue(budget.waitForExistence(timeout: 8)); budget.tap()
@@ -195,7 +195,7 @@ final class SessionStripTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Launch notes"].waitForExistence(timeout: 8) || app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Launch notes")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Nightly index run"].exists)
         shot(app, "04-all-chats")
-        let done = app.buttons["phone-bot-chats.done"]
+        let done = app.buttons["bot-chats-drawer.close"]
         XCTAssertTrue(done.exists); done.tap()
         // … whose names still take a finger: a tap 10 pt below the drawn row opens the name above it.
         budget.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: 10)).tap()
@@ -204,12 +204,12 @@ final class SessionStripTests: XCTestCase {
         backToBot(app)
         shot(app, "06-back-at-bot")
         all.tap()
-        let pinned = app.cells["phone-bot-chats.chat.s-launch"]
+        let pinned = app.cells["bot-chats-drawer.chat.s-launch"]
         XCTAssertTrue(pinned.waitForExistence(timeout: 8)); pinned.tap()
         XCTAssertTrue(waitUntil(10) { !all.exists && app.textViews["composer.text"].exists })
         backToBot(app)
         all.tap()
-        let newChat = app.cells["phone-bot-chats.new"]
+        let newChat = app.buttons["bot-chats-drawer.new"]
         XCTAssertTrue(newChat.waitForExistence(timeout: 8)); newChat.tap()
         XCTAssertTrue(waitUntil(10) { !all.exists && app.textViews["composer.text"].exists })
         backToBot(app)

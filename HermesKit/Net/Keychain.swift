@@ -30,9 +30,14 @@ nonisolated struct AccountVault: Sendable {
     /// Writes that need not hold up their caller (a cookie renewal on a response) go out on this queue, in order.
     private static let laterQueue = DispatchQueue(label: "ai.hermes.hqnative.vault", qos: .utility)
 
-    private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private func baseQuery(group: String? = KeychainGroups.group(for: .share)) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]
+        if let group { q[kSecAttrAccessGroup as String] = group }
+        return q
     }
+
+    private var query: [String: Any] { baseQuery() }
 
     // MARK: Reads
 
@@ -217,6 +222,9 @@ nonisolated struct AccountVault: Sendable {
     func removeAll() {
         serialized {
             _ = SecItemDelete(query as CFDictionary)
+            if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .share) {
+                _ = SecItemDelete(baseQuery(group: legacy) as CFDictionary)
+            }
             markSignedOut(false)
         }
     }
@@ -254,6 +262,9 @@ nonisolated struct AccountVault: Sendable {
         } catch .keychainUnreadable {
             // Nobody's sign-in can be read from it: it goes whole.
             let status = SecItemDelete(query as CFDictionary)
+            if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .share) {
+                _ = SecItemDelete(baseQuery(group: legacy) as CFDictionary)
+            }
             guard status == errSecSuccess || status == errSecItemNotFound else { throw .keychainClearFailed }
         }
         markSignedOut(false)
@@ -266,10 +277,37 @@ nonisolated struct AccountVault: Sendable {
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return try readAndMigrateLegacy()
+        }
+        if status == errSecInteractionNotAllowed { throw .keychainLocked }
+        guard status == errSecSuccess, let data = result as? Data else { throw .keychainUnavailable }
+        guard let value = SavedAccounts.decode(data) else { throw .keychainUnreadable }
+        return value
+    }
+
+    /// Reads an existing pre-segregation item from the main app's legacy `.app` group and migrates it into `.share`.
+    private func readAndMigrateLegacy() throws(GatewayFailure) -> SavedAccounts? {
+        guard let legacy = KeychainGroups.legacyAppGroup(migratingTo: .share) else { return nil }
+        var q = baseQuery(group: legacy)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         if status == errSecInteractionNotAllowed { throw .keychainLocked }
         guard status == errSecSuccess, let data = result as? Data else { throw .keychainUnavailable }
         guard let value = SavedAccounts.decode(data) else { throw .keychainUnreadable }
+        // Copy into the scoped `.share` group first; remove the legacy copy only once the scoped write succeeds.
+        let changes: [String: Any] = [kSecValueData as String: data,
+                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        var migrated = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+        if migrated == errSecItemNotFound {
+            migrated = SecItemAdd(query.merging(changes) { _, new in new } as CFDictionary, nil)
+        }
+        if migrated == errSecSuccess {
+            _ = SecItemDelete(baseQuery(group: legacy) as CFDictionary)
+        }
         return value
     }
 
@@ -290,6 +328,9 @@ nonisolated struct AccountVault: Sendable {
     private func store(_ list: SavedAccounts) throws(GatewayFailure) {
         if list.accounts.isEmpty {
             let status = SecItemDelete(query as CFDictionary)
+            if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .share) {
+                _ = SecItemDelete(baseQuery(group: legacy) as CFDictionary)
+            }
             guard status == errSecSuccess || status == errSecItemNotFound else { throw .keychainUnavailable }
             if signedOutPending { markSignedOut(false) }
             return
@@ -303,6 +344,9 @@ nonisolated struct AccountVault: Sendable {
         }
         if status == errSecInteractionNotAllowed { throw .keychainLocked }
         guard status == errSecSuccess else { throw .keychainUnavailable }
+        if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .share) {
+            _ = SecItemDelete(baseQuery(group: legacy) as CFDictionary)
+        }
         if signedOutPending { markSignedOut(false) }
     }
 }

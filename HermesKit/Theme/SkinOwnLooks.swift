@@ -190,6 +190,19 @@ nonisolated extension SkinCatalog {
                                    iconTile: RGBA(hex: 0x042808))
             return SkinOwnLook.Pair(light: look, dark: look)
         }(),
+        "factory-dark": SkinOwnLook.Pair(
+            light: SkinOwnLook(page: RGBA(hex: 0xF8F7FB), card: .white, pressed: RGBA(hex: 0xE5DFFB),
+                               meBubble: RGBA(hex: 0xE5DFFB), codeFill: RGBA(hex: 0xEFEDF5), grey: RGBA(hex: 0x777184),
+                               fillAlphas: [0.20, 0.16, 0.12, 0.08], separator: RGBA(hex: 0xD8D5E2),
+                               replyEdge: RGBA(hex: 0xD8D5E2), tableHead: RGBA(hex: 0xECEAF3),
+                               replyGlassTint: 0.85, subtle: RGBA(hex: 0x534F60), muted: RGBA(hex: 0x635F70),
+                               iconTile: RGBA(hex: 0xE5DFFB)),
+            dark: SkinOwnLook(page: RGBA(hex: 0x1A191F), card: RGBA(hex: 0x27262E), pressed: RGBA(hex: 0x2C293E),
+                              meBubble: RGBA(hex: 0x2C293E), codeFill: RGBA(hex: 0x15141A), grey: RGBA(hex: 0xA4A1B2),
+                              fillAlphas: [0.28, 0.22, 0.16, 0.12], separator: RGBA(hex: 0x393740),
+                              replyEdge: RGBA(hex: 0x393740), tableHead: RGBA(hex: 0x2C2B33),
+                              replyGlassTint: 0.85, subtle: RGBA(hex: 0xBDBACB), muted: RGBA(hex: 0xA4A1B2),
+                              iconTile: RGBA(hex: 0x2C293E))),
         "vercel": SkinOwnLook.Pair(
             // Pure white in light and true OLED black in dark, keeping crisp neutral elevation and electric blue bubbles.
             // Light grouped cards stay pure white (#FFFFFF) so they lift cleanly off #F5F5F6 grouped pages while replies keep #F4F4F5.
@@ -344,5 +357,12 @@ nonisolated extension SkinCatalog {
                                   tag: RGBA(hex: 0x38BDF8), invalid: RGBA(hex: 0xFF5C5C))
             return SyntaxColours.Pair(light: s, dark: s)
         }(),
+        "factory-dark": SyntaxColours.Pair(
+            light: SyntaxColours(comment: RGBA(hex: 0x635F70), keyword: RGBA(hex: 0x6046B3), string: RGBA(hex: 0x226B4D),
+                                 constant: RGBA(hex: 0x884E14), entity: RGBA(hex: 0x923D85), function: RGBA(hex: 0x305DA0),
+                                 tag: RGBA(hex: 0x22666D), invalid: RGBA(hex: 0xB02F4C)),
+            dark: SyntaxColours(comment: RGBA(hex: 0xA4A1B2), keyword: RGBA(hex: 0xA99AF5), string: RGBA(hex: 0x6AC396),
+                                constant: RGBA(hex: 0xE5BD87), entity: RGBA(hex: 0xDDA9DB), function: RGBA(hex: 0x76A3E8),
+                                tag: RGBA(hex: 0x81C8CD), invalid: RGBA(hex: 0xF18393))),
     ]
 }

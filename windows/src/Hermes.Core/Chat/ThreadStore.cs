@@ -398,23 +398,18 @@ public sealed class ThreadStore
         return entry.Key;
     }
 
-    /// Wires `parent` with all thread callbacks (`OnBusyThreadSend`, `ShouldRouteToBusyThread`,
-    /// `ConsumeThreadContextNote`, `RestoreThreadContextNote`, `OnMainReplyLanded`) and external-work unlatching.
+    /// Thread creation is explicit, including on gateways without an authority queue.
     public void WireParent(ChatSession parent)
     {
-        if (parent.IsThread) { parent.DisableThreads(); return; }
-        parent.OnBusyThreadSend = payload => TakeBusySend(payload, parent);
-        parent.ShouldRouteToBusyThread = () => ShouldRouteToBusyThread(parent);
-        parent.ConsumeThreadContextNote = () => ConsumeReconciliationNote(parent);
-        parent.RestoreThreadContextNote = note => RestoreReconciliationNote(parent, note);
-        parent.OnMainReplyLanded = () => NoteMainReplyLanded(parent);
-        parent.ExternalWorkChanged += working => NoteMainExternalWork(parent, working);
+        parent.DisableThreads();
+        parent.AllowsManualThreads = !parent.IsThread;
     }
 
     // MARK: Busy-chat auto-routing (§9)
 
     public bool ShouldRouteToBusyThread(ChatSession parent, DateTimeOffset? now = null)
     {
+        if (parent.ShouldRouteToBusyThread == null || parent.Client.Rpc.SessionAuthority) return false;
         var scope = ScopeKey(parent);
         lock (_gate)
         {
@@ -618,11 +613,7 @@ public sealed class ThreadStore
         if (reuseLive != null && reuseKey != null)
         {
             reuseLive.ListenOffScreen();
-            _ = Task.Run(async () =>
-            {
-                try { await reuseLive.SendAsync(payload.Text, display: payload.Display); }
-                catch (Exception) { }
-            });
+            reuseLive.Outgoing.Send(payload.Text, display: payload.Display);
             Changed?.Invoke(parent.Profile);
             return true;
         }

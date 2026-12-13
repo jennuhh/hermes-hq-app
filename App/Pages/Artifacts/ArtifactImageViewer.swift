@@ -195,6 +195,8 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
     /// The press-and-hold menu for this page's image (nil until it shows).
     var imageMenu: ((ArtifactRecord) -> UIMenu?)?
     private var menuInteraction: ViewerImageMenu?
+    private var read: Task<Void, Never>?
+    isolated deinit { read?.cancel() }
 
     init(record: ArtifactRecord, index: Int, previews: ArtifactPreviews) {
         self.record = record
@@ -234,10 +236,10 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         failure.isHidden = true
         view.addSubview(failure)
         NSLayoutConstraint.activate([
-            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            spinner.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             failure.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            failure.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: dp(32)),
-            failure.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -dp(32)),
+            failure.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(32)),
+            failure.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(32)),
         ])
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         double.numberOfTapsRequired = 2
@@ -253,13 +255,14 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         menuInteraction = menu
         if case .image(let thumb) = previews.state(record) { show(thumb) }
         spinner.startAnimating()
-        Task { [weak self] in
-            guard let self else { return }
+        read = Task { [weak self, previews, record] in
             do {
-                let image = try await self.previews.fullImage(self.record)
+                let image = try await previews.fullImage(record)
+                guard let self, !Task.isCancelled else { return }
                 self.spinner.stopAnimating()
                 self.show(image)
             } catch {
+                guard let self, !Task.isCancelled else { return }
                 self.spinner.stopAnimating()
                 if self.imageView.image == nil {
                     self.failure.text = ArtifactFiles.failureText(error, image: true)
@@ -283,7 +286,7 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         view.addSubview(button)
         NSLayoutConstraint.activate([
             button.topAnchor.constraint(equalTo: failure.bottomAnchor, constant: dp(16)),
-            button.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            button.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
     }
@@ -293,16 +296,23 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         layoutImage()
     }
 
+    /// [duo] Inside horizontal safe areas on iOS so the photo centers clear of the Duo's 84 pt vertical column.
+    private func photoRoom() -> CGRect {
+        if DeviceWord.isMac { return PhotoViewerChrome.room(view) }
+        let safe = view.safeAreaInsets
+        return view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right))
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let room = PhotoViewerChrome.room(view)
+        let room = photoRoom()
         if scroll.frame != room { scroll.frame = room }
         layoutImage()
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        if DeviceWord.isMac { view.setNeedsLayout() }
+        view.setNeedsLayout()
     }
 
     private func layoutImage() {

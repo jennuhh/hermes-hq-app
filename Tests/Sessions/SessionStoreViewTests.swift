@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 /// [sessions-m9] The Sessions store's side of Filter and Sort (docs/spec/3x-sessions.md §3, §5.6, §9.4, §11): choices
@@ -29,6 +30,31 @@ import Testing
     }
 
     // MARK: Choices
+
+    @Test func displayLookupKeepsTheRootAndDistinguishingSuffixWhenNarrowed() throws {
+        let store = makeStore(BotsFakeGatewayClient(), autoStart: false)
+        defer { store.stop() }
+        store.projectsByProfile = [
+            "ivy": [SessionProject(id: "a", label: "Website", root: "/work/site", paths: ["/work/site"])],
+            "otto": [SessionProject(id: "b", label: "Website", root: "/home/site", paths: ["/home/site"])]
+        ]
+        #expect(store.projectEntries(bot: "ivy").first?.pathSuffix == "work/site")
+        #expect(store.projectEntries(bot: "otto").first?.pathSuffix == "home/site")
+        #expect(store.newChatEntries().first { $0.key == "/home/site" }?.pathSuffix == "home/site")
+        #expect(store.pillProjects().first { $0.key == "/work/site" }?.pathSuffix == "work/site")
+        func owner() -> String {
+            SessionProjects.key(cwd: "/repo/code", profile: "ivy", projectsByProfile: store.displayProjectsByProfile)
+        }
+        #expect(owner() == SessionProjects.homeKey)
+        store.prRepos = [try #require(SessionPRRepo(["project": "/work/site", "path": "/repo"]))]
+        #expect(owner() == "/work/site")
+        #expect(store.projectHolders(key: "/work/site").first?.project.paths == ["/work/site"])
+        store.projectsByProfile["ivy"]?.append(SessionProject(id: "c", label: "Repo", root: "/repo", paths: ["/repo"]))
+        #expect(owner() == "/repo")
+        store.projectsByProfile["ivy"]?.removeLast()
+        store.prRepos = nil
+        #expect(owner() == SessionProjects.homeKey)
+    }
 
     @Test func choicesAreKeptPerAccountAndTheChipIsNot() async throws {
         let dir = BotsTest.tempDirectory()
@@ -208,6 +234,50 @@ import Testing
         store.stop()
     }
 
+    @Test func botChatDrawersShareTheDeeperPageWithoutChangingFilters() async {
+        let client = BotsFakeGatewayClient()
+        client.onREST { _, _, query, _ in
+            let recent = Self.srow("recent", profile: "otto")
+            return Self.sidebar(Self.limit(query) == "300" ? [recent, Self.srow("older")] : [recent])
+        }
+        let store = makeStore(client)
+        defer { store.stop() }
+        #expect(await BotsTest.waitUntil { store.loadState == .ready })
+        #expect(store.sessions.map(\.id) == ["recent"])
+        let prefs = store.view
+        let first = NSObject(), second = NSObject()
+        store.setBotChatsDrawer(first, shown: true)
+        store.setBotChatsDrawer(first, shown: true)
+        store.setBotChatsDrawer(second, shown: true)
+        #expect(await BotsTest.waitUntil { !store.isRefreshing && store.sessions.contains { $0.id == "older" } })
+        #expect(reads(client, limit: "300") == 1)
+        #expect(store.view == prefs && store.botFilter == nil && store.statusChip == nil)
+        store.setBotChatsDrawer(first, shown: false)
+        store.setBotChatsDrawer(first, shown: false)
+        #expect(store.wantsDeepRead)
+        await store.refresh()
+        #expect(reads(client, limit: "300") == 2)
+        store.setBotChatsDrawer(second, shown: false)
+        #expect(!store.wantsDeepRead)
+        await store.refresh()
+        #expect(reads(client, limit: "50") == 2)
+        store.setBotFilter("ivy")
+        store.setBotChatsDrawer(first, shown: true)
+        store.setBotChatsDrawer(first, shown: false)
+        #expect(store.wantsDeepRead && store.botFilter == "ivy")
+        #expect(await BotsTest.waitUntil { !store.isRefreshing })
+        #expect(reads(client, limit: "300") == 3)
+    }
+
+    @Test func openClawDrawerDoesNotRequestADeeperPage() {
+        var account = GatewayAccount.botsTestAccount
+        account.engine = .openclaw
+        let store = SessionStore(client: BotsFakeGatewayClient(account: account), account: account,
+                                 cacheDirectory: BotsTest.tempDirectory(), timing: .fast, autoStart: false)
+        store.setBotChatsDrawer(NSObject(), shown: true)
+        #expect(!store.wantsDeepRead)
+    }
+
     // MARK: Mark All as Read (§5.6)
 
     @Test func markAllReadWritesFourAtATime() async throws {
@@ -349,6 +419,103 @@ import Testing
         await store.refresh()
         #expect(store.unreadCount == 0)                                                  // cleared on this device
         store.stop()
+    }
+
+    @Test func drawerMarksOnlyTheRequestedBotWithoutChangingFilters() async throws {
+        let client = BotsFakeGatewayClient()
+        client.onREST { method, _, _, _ in
+            guard method == "PATCH" else {
+                return Self.sidebar([Self.srow("one", profile: "ivy", unread: true), Self.srow("two", profile: "otto", unread: true)])
+            }
+            return try! (["ok": true, "unread": false] as JSONValue).encoded()
+        }
+        let store = makeStore(client)
+        defer { store.stop() }
+        #expect(await BotsTest.waitUntil { store.loadState == .ready })
+        let prefs = store.view
+        #expect(await store.markAllRead(profile: "ivy").isEmpty)
+        #expect(store.sessions.filter(\.unread).map(\.profile) == ["otto"])
+        let writes = client.restCalls.filter { $0.method == "PATCH" }
+        #expect(writes.map(\.path) == ["/api/sessions/one"])
+        #expect(writes.first?.query == [URLQueryItem(name: "profile", value: "ivy")])
+        #expect(await store.markAllRead(profile: "nobody").isEmpty)
+        #expect(store.unreadCount == 1)
+        #expect(await store.markAllRead().isEmpty)
+        #expect(store.unreadCount == 0)
+        #expect(store.view == prefs && store.botFilter == nil && store.statusChip == nil)
+    }
+
+    @Test func drawerPinsInsideTheProjectWithoutASessionsControllerAndRejectsStaleMenus() {
+        @MainActor final class Provider: SessionsServices { var sessionStore: SessionStore? }
+        let client = BotsFakeGatewayClient()
+        let store = makeStore(client, autoStart: false)
+        let next = makeStore(BotsFakeGatewayClient(), autoStart: false)
+        defer { store.stop(); next.stop() }
+        let provider = Provider()
+        provider.sessionStore = store
+        let host = UIViewController()
+        let services = TabRecordingServices()
+        services.bots = ["ivy", "otto"].map {
+            Bot(id: $0, name: $0, role: nil, preview: nil, lastActive: nil, isWorking: false, unread: false, pinned: false,
+                pinOrder: nil, sectionName: nil, hidden: false, canonicalSessionId: nil, head: nil)
+        }
+        let organizer = SessionsOrganizer(host: host, services: services, sessionsServices: provider,
+                                          drawerSurface: host.view, drawerOpen: { _ in })
+        let key = "/projects/site"
+        store.projectsByProfile = ["ivy": [SessionProject(id: "site", label: "Site", root: key, paths: [key])]]
+        store.setProjectBotChoice(key, "otto")
+        #expect(organizer.projectBotChoices(key: key).map(\.id) == ["ivy"])
+        #expect(organizer.projectDefaultBot(key: key) == "ivy")
+        #expect(store.projectBotChoice(key) == "otto")
+        let chat = store.shortcutSummary(SidebarSessionRow(id: "one", profile: "ivy", title: "Site", source: "desktop"))
+        let prefs = store.view
+        store.setProjectPinsLocal(key, true)
+        organizer.drawerProjectKey = key
+        organizer.pin(chat)
+        #expect(store.projectPinKeys[key]?.contains(SessionListPipeline.key(chat)) == true)
+        #expect(client.restCalls.isEmpty && store.view == prefs && store.botFilter == nil)
+        #expect(organizer.archiveWords(chat).menu == "Mark as Done")
+        organizer.drawerProjectKey = nil
+        #expect(organizer.archiveWords(chat).menu == "Archive")
+        provider.sessionStore = next
+        #expect(organizer.store == nil)
+    }
+
+    @Test func searchOnlyReadsNeverWriteAnotherBotsCopyOfTheSameChatID() async throws {
+        let client = BotsFakeGatewayClient()
+        client.onREST { method, _, _, _ in
+            if method == "PATCH" { return try! (["ok": true] as JSONValue).encoded() }
+            return Self.sidebar([Self.srow("shared", profile: "ivy", unread: true)])
+        }
+        let store = makeStore(client)
+        defer { store.stop() }
+        #expect(await BotsTest.waitUntil { store.loadState == .ready })
+        let raw = try #require(SidebarSessionRow(json: Self.srow("shared", profile: "otto", unread: true)))
+        let chat = store.shortcutSummary(raw)
+        #expect(store.listedRow(id: chat.id, profile: "otto") == nil)
+        store.markOpened(chat)
+        store.setUnread(chat, false)
+        #expect(store.listedRow(id: chat.id, profile: "ivy")?.unread == true)
+        store.markOpened(chat, resolved: raw)
+        var settled = false
+        store.setUnread(chat, true, resolved: raw) { settled = true }
+        #expect(await BotsTest.waitUntil { settled && client.restCalls.filter { $0.method == "PATCH" }.count == 2 })
+        let writes = client.restCalls.filter { $0.method == "PATCH" }
+        #expect(writes.allSatisfy { $0.query == [URLQueryItem(name: "profile", value: "otto")] })
+        #expect(store.listedRow(id: chat.id, profile: "ivy")?.unread == true)
+    }
+
+    @Test func drawerAndProjectPageUseTheSameStartRequirements() {
+        let store = makeStore(BotsFakeGatewayClient(), autoStart: false)
+        defer { store.stop() }
+        let key = "/projects/site"
+        #expect(ProjectSheets.canStartChat(store: store, key: key, hasBots: true))
+        #expect(!ProjectSheets.canStartChat(store: store, key: key, hasBots: false))
+        store.readOnlyGateway = true
+        #expect(!ProjectSheets.canStartChat(store: store, key: key, hasBots: true))
+        store.readOnlyGateway = false
+        store.setArchivedProject(key, true)
+        #expect(!ProjectSheets.canStartChat(store: store, key: key, hasBots: true))
     }
 
     // MARK: A row's status (§9.4)

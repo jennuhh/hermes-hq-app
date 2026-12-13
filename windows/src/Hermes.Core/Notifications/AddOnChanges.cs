@@ -452,6 +452,7 @@ public static class AddOnChanges
             ],
             [ProactivePluginName] =
             [
+                new("0.8.0-beta.4", "Respects the GBrain opt-in for check-ins and recognizes more search results"),
                 new("0.4.0-beta.2", "Cleans up chat hand-off messages so dates are only stated once"),
                 new("0.4.0-beta.1", "Posts proactive findings and morning briefs directly in the bot’s chat"),
                 new("0.3.0-beta.3", "Automatically removes a suggestion when its open item is closed"),
@@ -463,6 +464,7 @@ public static class AddOnChanges
             ],
             [GBrainPluginName] =
             [
+                new("0.1.0-beta.2", "Improves GBrain setup, search, the page reader and private fact saving"),
                 new("0.1.0-beta.1", "Adds the GBrain page in Hermes HQ with hybrid search, page reader, backlinks, fact recall, and bot tools"),
             ],
         };

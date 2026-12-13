@@ -451,6 +451,14 @@ struct MenusCommandsTests {
         #expect(SlashCatalog.pickAction(.init(command: "/model", description: "", skill: false), catalog: Self.fixtureCatalog()) == .models)
     }
 
+    @Test func queueInsertsOnceEvenWithoutGatewayMetadata() {
+        let catalog = CommandsCatalog(pairs: [("/q", "Alias"), ("/queue", "Queue")])
+        let rows = SlashCatalog.sections(catalog).flatMap(\.rows)
+        #expect(rows.map(\.command) == ["/queue"])
+        #expect(rows.first.map { SlashCatalog.pickAction($0, catalog: catalog) } == .insert)
+        #expect(SlashCatalog.resolve("/q", catalog: nil)?.surface == .action("queue"))
+    }
+
     @Test func catalogWithoutMetadataStillListsAndSends() {
         let catalog = CommandsCatalog(json: ["pairs": [["/usage", "Show usage"], ["/frob", "Frob things"]], "commands": []])
         #expect(catalog.commands == nil)
@@ -822,5 +830,94 @@ struct MenusNameChatTests {
         intro.name = true
         // A changed flag is a changed mode, so the placeholder redraws when the chat gets its name.
         #expect(before != .empty(name: "Ivy", head: nil, profile: "ivy", intro: intro))
+    }
+
+    @MainActor @Test func inlineNameChatMorphsValidatesAndCommits() throws {
+        let view = ChatPlaceholderView(frame: CGRect(x: 0, y: 0, width: 420, height: 500))
+        var committed: [String] = []
+        view.onCommitName = { committed.append($0) }
+        view.mode = .empty(name: "Ivy", head: nil, profile: "ivy", intro: .init(talk: true, info: true, name: true))
+        view.layoutIfNeeded()
+
+        func find(_ id: String, in root: UIView) -> UIView? {
+            if root.accessibilityIdentifier == id { return root }
+            return root.subviews.lazy.compactMap { find(id, in: $0) }.first
+        }
+
+        let button = try #require(find("chat.intro.name", in: view) as? UIButton)
+        let field = try #require(find("rename.field", in: view) as? UITextField)
+        let save = try #require(find("chat.intro.name.save", in: view) as? UIButton)
+        let cancel = try #require(find("chat.intro.name.cancel", in: view) as? UIButton)
+
+        #expect(!button.isHidden)
+        #expect(!view.isNamingChat)
+
+        view.beginNamingChat()
+        #expect(button.isHidden)
+        #expect(view.isNamingChat)
+        #expect(!save.isEnabled)
+
+        // Unnamed defaults ("New Chat", "Untitled Chat") stay un-savable.
+        field.text = "New Chat"
+        field.sendActions(for: .editingChanged)
+        #expect(!save.isEnabled)
+
+        // Cancel collapses back to the Name Chat button and clears the draft.
+        cancel.sendActions(for: .touchUpInside)
+        #expect(!view.isNamingChat)
+        #expect(!button.isHidden)
+        #expect(field.text == "")
+
+        // Re-open, type a real name, and submit via Return.
+        view.beginNamingChat()
+        field.text = "Trip planning"
+        field.sendActions(for: .editingChanged)
+        #expect(save.isEnabled)
+        _ = view.textFieldShouldReturn(field)
+        #expect(committed == ["Trip planning"])
+        #expect(!view.isNamingChat)
+    }
+
+    @Test func escapeCancelsInlineNamingAheadOfDrawerAndComposer() {
+        typealias State = EscapeAction.State
+        #expect(EscapeAction.decide(State(namingChat: true)) == .cancelNaming)
+        #expect(EscapeAction.decide(State(fieldFocused: true, drawer: true, namingChat: true)) == .cancelNaming)
+        #expect(EscapeAction.decide(State(find: true, namingChat: true)) == .closeFind)
+        #expect(EscapeAction.decide(State(presented: true, namingChat: true)) == .dismissPresented)
+    }
+
+    @MainActor @Test func compactTextPromptDialogValidatesAndSubmits() {
+        var submitted: [String] = []
+        let dialog = TextPromptDialogController(
+            title: "Rename Chat",
+            text: "Old name",
+            placeholder: "Untitled Chat",
+            action: "Save",
+            maxLength: 20,
+            requireChange: true,
+            identifier: "rename.field",
+            selectText: true,
+            problem: { $0 == "bad" ? "That name is taken." : nil },
+            done: { submitted.append($0) }
+        )
+        dialog.loadViewIfNeeded()
+
+        #expect(dialog.field.accessibilityIdentifier == "rename.field")
+        #expect(dialog.field.text == "Old name")
+        #expect(!dialog.confirmButton.isEnabled, "unchanged text keeps Save off when requireChange is true")
+
+        dialog.field.text = "bad"
+        dialog.field.sendActions(for: .editingChanged)
+        #expect(!dialog.confirmButton.isEnabled, "problem message keeps Save off")
+
+        dialog.field.text = "1234567890123456789012345"
+        dialog.field.sendActions(for: .editingChanged)
+        #expect(dialog.field.text?.count == 20, "maxLength trims input")
+        #expect(dialog.confirmButton.isEnabled)
+
+        dialog.field.text = "Hiring plan"
+        dialog.field.sendActions(for: .editingChanged)
+        _ = dialog.textFieldShouldReturn(dialog.field)
+        #expect(submitted == ["Hiring plan"])
     }
 }

@@ -165,16 +165,36 @@ nonisolated struct BargeMonitor: Sendable {
 /// The newest second of microphone audio, kept so a barge-in utterance starts from its first syllable.
 nonisolated struct PreRoll: Sendable {
     private var frames: [Int16] = []
+    private var oldest = 0
     let capacity: Int
-    init(sampleRate: Int = 16_000, seconds: Double = 1) { capacity = max(1, Int(Double(sampleRate) * seconds)) }
+    init(sampleRate: Int = 16_000, seconds: Double = 1) {
+        capacity = max(1, Int(Double(sampleRate) * seconds))
+        frames.reserveCapacity(capacity)
+    }
     mutating func append(_ samples: UnsafeBufferPointer<Int16>) {
-        frames.append(contentsOf: samples)
-        if frames.count > capacity { frames.removeFirst(frames.count - capacity) }
+        guard !samples.isEmpty, let source = samples.baseAddress else { return }
+        if samples.count >= capacity {
+            frames.removeAll(keepingCapacity: true)
+            frames.append(contentsOf: samples.suffix(capacity))
+            oldest = 0
+            return
+        }
+        let filling = min(samples.count, capacity - frames.count)
+        if filling > 0 { frames.append(contentsOf: samples.prefix(filling)) }
+        let remaining = samples.count - filling
+        guard remaining > 0 else { return }
+        let first = min(remaining, capacity - oldest)
+        frames.withUnsafeMutableBufferPointer { target in
+            target.baseAddress?.advanced(by: oldest).update(from: source + filling, count: first)
+            if remaining > first { target.baseAddress?.update(from: source + filling + first, count: remaining - first) }
+        }
+        oldest = (oldest + remaining) % capacity
     }
     mutating func append(_ samples: [Int16]) { samples.withUnsafeBufferPointer { append($0) } }
     mutating func take() -> [Int16] {
-        defer { frames.removeAll(keepingCapacity: true) }
-        return frames
+        defer { frames.removeAll(keepingCapacity: true); oldest = 0 }
+        guard oldest > 0 else { return frames }
+        return Array(frames[oldest...] + frames[..<oldest])
     }
     var count: Int { frames.count }
 }

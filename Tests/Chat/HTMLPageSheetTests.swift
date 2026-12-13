@@ -22,20 +22,32 @@ struct HTMLPageSheetTests {
         return (page, window)
     }
 
-    @Test func aPageSendReachesTheBotHidden() async throws {
+    @Test func pageLoadsAndAsksForConfirmationOnlyForAValidPrompt() async throws {
         var prompts: [String] = []
+        // Exercise the actual bridge after the off-main file read. The button click happens only if the
+        // oversized message was rejected intact. A valid request still needs the owner's confirmation.
         let html = """
         <html><body><button id=b data-hermes-send="Show only Facebook">F</button>
-        <script>window.addEventListener('load',function(){setTimeout(function(){document.getElementById('b').click();
-        setTimeout(function(){window.hermes.send('x'.repeat(600)).then(function(r){document.title=r.error||'ok'})},1300)},100)})</script></body></html>
+        <script>window.addEventListener('load', async function() {
+            const result = await window.hermes.send('x'.repeat(600));
+            document.title = result.error || 'accepted';
+            if (!result.ok && result.error === 'too_long') document.getElementById('b').click();
+        })</script></body></html>
         """
         let shown = try open(html) { prompts.append($0) }
         defer { shown.window.isHidden = true }
-        for _ in 0..<60 where prompts.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(prompts == ["Show only Facebook"])
-        try await Task.sleep(for: .seconds(2))
-        #expect(prompts.count == 1, "a 600-character prompt is refused, not cut")
-        _ = shown.page
+        for _ in 0..<60 {
+            if shown.page.presentedViewController is UIAlertController, shown.page.debugWebTitle == "too_long" { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(shown.page.debugWebTitle == "too_long", "a 600-character prompt is refused, not cut")
+        #expect(prompts.isEmpty, "a scripted click cannot authorize a hidden turn")
+        let alert = try #require(shown.page.presentedViewController as? UIAlertController)
+        #expect(alert.title == "Send Message to Otto?")
+        #expect(alert.message?.hasSuffix("\n\nShow only Facebook") == true)
+        #expect(alert.actions.map(\.title) == ["Cancel", "Send"])
+        #expect(alert.actions.contains { $0.style == .cancel })
+        #expect(alert.actions.contains { $0.style == .default && $0.title == "Send" })
     }
 
     @Test func pagesAreHTMLByName() {

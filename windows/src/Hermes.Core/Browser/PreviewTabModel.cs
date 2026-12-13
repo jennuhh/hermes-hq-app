@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using Hermes.Core.Gateways;
+using Hermes.Core.Transcripts;
 
 namespace Hermes.Core.Browser;
 
@@ -16,13 +17,16 @@ public abstract record PreviewTarget
     /// A page on the bot's own computer (localhost), which this PC can't reach.
     public sealed record Unreachable(string Address) : PreviewTarget;
 
-    public static PreviewTarget Parse(string raw)
+    public static PreviewTarget Parse(string raw, bool allowLoopback = false)
     {
         var value = raw.Trim().Trim('`').Trim();
-        if (value.StartsWith('/') || value.StartsWith('~')) return new File(value);
+        if (value.Length is 0 or > 8192 || value.Any(char.IsControl)) return new Unreachable(value);
+        if (value.StartsWith('/') || value.StartsWith('~') ||
+            (value.Length > 2 && char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] is '/' or '\\'))
+            return new File(value);
         if (value.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
             Uri.TryCreate(value, UriKind.Absolute, out var fileUri))
-            return new File(fileUri.AbsolutePath);
+            return LinkTargets.FilePath(fileUri) is { } path ? new File(path) : new Unreachable(value);
 
         var text = value;
         if (!text.Contains("://", StringComparison.Ordinal))
@@ -30,21 +34,16 @@ public abstract record PreviewTarget
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var url) ||
             (url.Scheme.ToLowerInvariant() is not ("http" or "https")) ||
-            string.IsNullOrEmpty(url.Host))
+            string.IsNullOrEmpty(url.Host) || url.UserInfo.Length != 0 || value.Contains('\\'))
             return new Unreachable(value);
 
-        return IsLoopback(url.Host) ? new Unreachable(value) : new Page(url);
+        return !allowLoopback && LinkTargets.IsLoopback(url.Host) ? new Unreachable(value) : new Page(url);
     }
 
     public static bool IsLoopback(string text)
     {
-        var lower = text.ToLowerInvariant();
-        var slash = lower.IndexOf('/');
-        var host = slash >= 0 ? lower[..slash] : lower;
-        var bare = host.StartsWith('[') ? host : (host.Split(':')[0]);
-        return bare is "localhost" or "127.0.0.1" or "0.0.0.0" or "[::1]" or "::1"
-            || bare.StartsWith("[::1]", StringComparison.Ordinal)
-            || bare.EndsWith(".localhost", StringComparison.Ordinal);
+        if (LinkTargets.IsLoopback(text)) return true;
+        return Uri.TryCreate("http://" + text, UriKind.Absolute, out var url) && LinkTargets.IsLoopback(url.Host);
     }
 
     public static string UnreachableNotice(string address, string bot) =>
@@ -89,9 +88,11 @@ public static class PreviewTabRules
     }
 
     public static bool SameUrl(Uri a, Uri b) =>
-        string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) &&
+        a.Scheme == b.Scheme && a.Port == b.Port &&
+        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        a.Query == b.Query && a.Fragment == b.Fragment &&
         string.Equals(a.AbsolutePath.Trim('/'), b.AbsolutePath.Trim('/'), StringComparison.Ordinal);
 
     public static bool Matches(Uri current, string address) =>
-        PreviewTarget.Parse(address) is PreviewTarget.Page other && SameUrl(other.Url, current);
+        PreviewTarget.Parse(address, allowLoopback: true) is PreviewTarget.Page other && SameUrl(other.Url, current);
 }

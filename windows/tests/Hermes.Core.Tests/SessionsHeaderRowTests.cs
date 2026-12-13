@@ -130,10 +130,29 @@ public class SessionsHeaderRowTests
         Assert.Equal(room - s - c - 3 * v.Spacing, place.MenuWidth, 6);
         Assert.True(place.MenuWidth < m);
         Assert.Equal(room, place.CountXs[0] + c, 6);
-        // Narrower still: the menu keeps its 64 and the row runs past the room (the Mac's minWidth), counts still whole.
+        // A second line keeps the scope and every status accessible if no drawing fits.
         var tight = SessionsHeaderRow.Place(200, s, m, [c], v.Spacing);
-        Assert.Equal(64, tight.MenuWidth);
-        Assert.True(tight.Width > 200);
+        Assert.True(tight.CountsBelow);
+        Assert.True(tight.MenuWidth >= SessionsHeaderRow.MenuMinWidth);
+        Assert.Equal(200, tight.Width);
+        Assert.Equal(200, tight.CountXs[0] + c);
+    }
+
+    [Fact]
+    public void AllThreeFiltersRemainVisibleInANarrowPane()
+    {
+        var width = Room(280);
+        var v = SessionsHeaderRow.Variants[^1];
+        var (s, m, _) = Parts(v);
+        var counts = Enum.GetValues<SessionStatusChip>().Select(c => SessionsHeaderRow.CountWidth(c, 21, false)).ToArray();
+        var placement = SessionsHeaderRow.Place(width, s, m, counts, v.Spacing);
+        Assert.Equal("1 needs you", SessionsHeaderRow.CountText(SessionStatusChip.NeedsYou, 1, true));
+        Assert.Equal("2 need you", SessionsHeaderRow.CountText(SessionStatusChip.NeedsYou, 2, true));
+        Assert.True(placement.CountsBelow);
+        Assert.Equal(width, placement.Width);
+        Assert.Equal(3, placement.CountXs.Count);
+        Assert.True(placement.CountXs[0] >= 0);
+        Assert.Equal(width, placement.CountXs[^1] + counts[^1]);
     }
 
     [Fact]

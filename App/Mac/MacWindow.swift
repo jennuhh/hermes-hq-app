@@ -44,8 +44,12 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
     private static var restoreGen = 0
     private static var frameSaveWork: DispatchWorkItem?
     private static var pendingFrame: CGRect?
+    #if DEBUG
     /// A tour sizes the window itself, and its sizes are nobody's choice.
     private static var touring: Bool { ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-HQDebugMacShots") } }
+    #else
+    private static var touring: Bool { false }
+    #endif
 
     /// Puts the main window where it was left, inside the screen it is on now (a second screen unplugged, a Dock that
     /// grew). For its first 1.5 s nothing is kept and the frame is held: the system places a new window itself once it

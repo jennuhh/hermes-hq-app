@@ -8,6 +8,169 @@ import Testing
 @Suite("OpenClaw Wave 5 Domain 3 (Workboard, Dashboards, Activity, Labs, Custodian, Logbook, Profile)")
 struct OpenClawWave5Tests {
 
+    @MainActor @Test("Sessions board edits keep routing rules, the fallback column and the active person filter")
+    func sessionsBoardRoundTrip() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawWorkboardModel(client: client, account: client.account, bots: [])
+        model.boards = OpenClawWorkboardSupport.parseBoards([["id": "review", "kind": "sessions"]])
+        model.selectedBoardId = "review"
+        model.sessionsPeopleFilter = "p1"
+        let rule: JSONValue = [["run": ["active"]], ["health": ["grinding"]]]
+        let snapshot: JSONValue = [
+            "board": ["id": "review"],
+            "columns": [
+                ["id": "done", "label": "Done", "description": "Finished", "fallback": true],
+                ["id": "active", "label": "Active", "description": "Ongoing", "match": rule, "color": "red"],
+            ],
+            "sessions": [["key": "agent:ivy:check", "displayName": "Release check", "columnId": "active"]],
+            "people": [["identity": ["type": "profile", "id": "p1"], "label": "Wren"]],
+        ]
+        client.on("workboard.sessionsBoard.read") { params, _ in
+            #expect(params["view"]?["involvingProfileId"] == "p1")
+            return snapshot
+        }
+        await model.loadSessionsBoard(boardId: "review")
+        #expect(model.sessionsPeople.first?.label == "Wren")
+        let active = try #require(model.sessionsColumns.last)
+        #expect(active.sessions.first?.title == "Release check")
+        #expect(active.sessions.first?.agentId == "ivy")
+        model.searchText = "unrelated"
+        #expect(model.visibleSessions(in: active).isEmpty)
+        model.searchText = ""
+        client.on("workboard.sessionsBoard.move") { _, _ in
+            ["columns": [["id": "done"]], "sessions": [["key": "agent:otto:unfiltered", "columnId": "done"]]]
+        }
+        await model.moveSession("agent:ivy:check", toColumn: "active")
+        #expect(model.sessionsColumns.flatMap(\.sessions).map(\.key) == ["agent:ivy:check"])
+        #expect(client.recordedCalls.last?.method == "workboard.sessionsBoard.read")
+        var reordered = Array(model.sessionsColumns.reversed())
+        let first = try #require(reordered.indices.first)
+        reordered[first].label = "In progress"
+        client.on("workboard.sessionsBoard.update") { _, _ in [:] }
+        await model.saveSessionsBoardColumns(reordered)
+        let call = try #require(client.recordedCalls.first { $0.method == "workboard.sessionsBoard.update" })
+        let cols = try #require(call.params["patch"]?["columns"]?.array)
+        #expect(cols.first?["label"] == "In progress")
+        #expect(cols.first?["match"] == rule)
+        #expect(cols.first?["color"] == "red")
+        #expect(cols.last?["fallback"] == true)
+        #expect(cols.first?["sessions"] == nil)
+    }
+
+    @MainActor @Test("Workboard status counts follow filters and a malformed refresh preserves the last usable board")
+    func workboardFilteredCountsAndRefresh() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawWorkboardModel(client: client, account: client.account, bots: [])
+        client.on("workboard.cards.list") { _, _ in
+            ["boards": [["id": "default"]], "cards": [
+                ["id": "a", "title": "Review build", "status": "todo", "agentId": "ivy"],
+                ["id": "b", "title": "Review images", "status": "todo", "agentId": "otto"],
+                ["id": "c", "title": "Read notes", "status": "done", "agentId": "ivy"],
+            ]]
+        }
+        await model.load()
+        model.selectedAgentFilter = "ivy"
+        model.searchText = "review"
+        #expect(model.countForStatus("todo") == 1)
+        #expect(model.countForStatus("done") == 0)
+        #expect(model.countForStatus("all") == model.filteredCards.count)
+        client.on("workboard.cards.list") { _, _ in [:] }
+        await model.load()
+        #expect(model.boardReadError != nil)
+        #expect(model.cards.count == 3)
+    }
+
+    @MainActor @Test("Activity uses the gateway's people, agent and activity time and distinguishes work in the queue")
+    func activitySessionMetadata() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawActivityModel(client: client, account: client.account)
+        client.on("sessions.list") { params, _ in
+            #expect(params["includeDerivedTitles"] == true)
+            #expect(params["archived"] == "all")
+            return ["sessions": [[
+                "key": "agent:wren:inbox", "displayName": "New requests", "hasActiveRun": true, "status": "queued",
+                "updatedAt": 1_733_500_000_000, "lastInteractionAt": 1_733_300_000_000, "lastActivityAt": 1_733_200_000_000,
+            ]], "people": [
+                ["identity": ["type": "profile", "id": "p1"], "label": "Ivy"],
+                ["profileId": "p2", "displayName": "Otto"],
+            ]]
+        }
+        await model.loadSessionsFeed()
+        let row = try #require(model.feedSessions.first)
+        #expect(model.feedPeople.map(\.id) == ["p1", "p2"])
+        #expect(row.title == "New requests")
+        #expect(row.agentId == "wren")
+        #expect(row.updatedAtMs == 1_733_300_000_000)
+        #expect(!row.isRunning)
+        #expect(!client.recordedCalls.contains { $0.method == "sessions.activitySummary.ensure" })
+        model.feedPeopleFilter = "p1"
+        await model.loadSessionsFeed()
+        #expect(client.recordedCalls.last?.params["involvingProfileId"] == "p1")
+        await model.loadActiveSessions()
+        #expect(model.activeSessions.first?.status == "queued")
+    }
+
+    @MainActor @Test("An image read can retry and its download does not inherit filters from another run")
+    func activityImageScope() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawActivityModel(client: client, account: client.account)
+        client.on("sessions.list") { _, _ in ["sessions": [["key": "agent:ivy:notes", "hasImages": true]]] }
+        await model.loadSessionsFeed()
+        let row = try #require(model.feedSessions.first)
+        client.on("artifacts.list") { _, _ in throw MenusError("Try again") }
+        await model.loadOlderImages(row)
+        #expect(!model.feedImagesDone.contains(row.id))
+        #expect(model.errorMessage != nil)
+        client.on("artifacts.list") { _, _ in ["artifacts": [["id": "img", "type": "image"]]] }
+        await model.loadOlderImages(row)
+        let image = try #require(model.feedImages[row.id]?.first)
+        #expect(model.errorMessage == nil)
+        model.selectedArtifactSessionKey = "agent:otto:other"
+        model.artifactRunIdFilter = "other-run"
+        await model.loadArtifacts()
+        client.on("artifacts.download") { _, _ in [:] }
+        await model.downloadArtifact(image)
+        let params = try #require(client.recordedCalls.last?.params)
+        #expect(params["sessionKey"] == "agent:ivy:notes")
+        #expect(params["agentId"] == "ivy")
+        #expect(params["runId"] == nil)
+    }
+
+    @MainActor @Test("Pulse includes both partial periods and a year of monthly buckets for All time")
+    func activityPulseIntervals() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let ranges: [(OpenClawActivityModel.FeedRange, Int)] = [(.day, 25), (.week, 8), (.month, 31), (.all, 12)]
+        for (range, buckets) in ranges {
+            let edges = OpenClawActivityModel.pulseEdges(range, now: now, calendar: calendar)
+            #expect(edges.count == buckets + 1)
+            #expect(zip(edges, edges.dropFirst()).allSatisfy { $0 < $1 })
+            #expect((edges.last ?? 0) > now.timeIntervalSince1970 * 1000)
+        }
+    }
+
+    @MainActor @Test("Live activity tracks one tool invocation and reports failures from the result")
+    func activityToolResults() async {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawActivityModel(client: client, account: client.account)
+        func event(_ stream: String, _ data: JSONValue) -> OpenClawServerEvent {
+            .init(name: "agent", payload: ["stream": .string(stream), "runId": "r1", "data": data], receivedAt: Date())
+        }
+        await model.handleLiveEvent(event("assistant", ["delta": "text"]))
+        #expect(model.liveEvents.isEmpty)
+        await model.handleLiveEvent(event("tool", ["phase": "start", "name": "read", "toolCallId": "a"]))
+        #expect(model.liveEvents.first?.status == "running")
+        await model.handleLiveEvent(event("tool", ["phase": "result", "toolCallId": "a", "result": ["isError": true]]))
+        #expect(model.liveEvents.count == 1)
+        #expect(model.liveEvents.first?.toolName == "read")
+        #expect(model.liveEvents.first?.status == "error")
+        await model.handleLiveEvent(event("tool", ["phase": "result", "toolCallId": "b", "result": ["exitCode": 1]]))
+        #expect(model.liveEvents.first?.status == "error")
+        await model.handleLiveEvent(event("tool", ["phase": "result", "toolCallId": "c", "result": ["exitCode": 0]]))
+        #expect(model.liveEvents.first?.status == "done")
+    }
+
     @Test("Workboard parses metadata paths, board archivedAt vs archived count, flat sessionsBoard, and unique board IDs")
     func workboardParsingAndContracts() {
         // Board archived is a COUNT (int); archive state is `archivedAt`.

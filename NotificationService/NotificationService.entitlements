@@ -2,12 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The app's own default Keychain access group, where it keeps the seal keys and bot faces (Shared/PushSeal.swift,
-	     PushFaces.swift): the extension only reads them. Team profiles allow every TEAMID.* group, so this needs no
-	     portal capability (the web app's NotificationService.entitlements, build 240). -->
+	<!-- Dedicated push Keychain access group (seal keys, bot faces, mutes, alert diagnostics only). The main app's
+	     primary group and .share group are deliberately excluded so this extension cannot read auth/SSH/API secrets. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).push</string>
 	</array>
 </dict>
 </plist>

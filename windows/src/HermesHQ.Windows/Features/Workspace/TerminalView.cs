@@ -34,14 +34,31 @@ internal sealed class TerminalView : UserControl
     private readonly Rectangle _cursor = new();
     private readonly List<(Canvas Back, TextBlock Text)> _rows = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _timer;
-    private long _drawn = -1;
+    private readonly Dictionary<int, Cell[]> _drawn = [];
     private int _scroll;   // lines back from the bottom
     private double _cellW = 8, _cellH = 17;
     private string _family = TerminalSettings.Family(TerminalSettings.Face.System);
     private double _size = TerminalSettings.DefaultSize;
     private (int X, int Y)? _selStart, _selEnd;   // in TotalLines coordinates
     private char? _high;
-    private bool _dirty = true;
+    private bool _loaded;
+
+    private void InvalidateRows()
+    {
+        _drawn.Clear();
+        ScheduleDraw();
+    }
+
+    private void ScheduleDraw()
+    {
+        if (_loaded && !_timer.IsRunning) _timer.Start();
+    }
+
+    public void Feed(byte[] data)
+    {
+        Screen.Feed(data);
+        ScheduleDraw();
+    }
 
     public static readonly SolidColorBrush Panel = Brush(TerminalColors.Background);
 
@@ -67,9 +84,10 @@ internal sealed class TerminalView : UserControl
         PointerWheelChanged += OnWheel;
         _timer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(16);
-        _timer.Tick += (_, _) => { if (_dirty || Screen.Version != _drawn) Draw(); };
-        Loaded += (_, _) => _timer.Start();
-        Unloaded += (_, _) => _timer.Stop();
+        _timer.IsRepeating = false;
+        _timer.Tick += (_, _) => { if (_loaded) Draw(); };
+        Loaded += (_, _) => { _loaded = true; InvalidateRows(); };
+        Unloaded += (_, _) => { _loaded = false; _timer.Stop(); };
         Screen.Copied += text => Copied?.Invoke(text);
         Measure0();
     }
@@ -88,7 +106,7 @@ internal sealed class TerminalView : UserControl
         Measure0();
         foreach (var (_, text) in _rows) { text.FontFamily = new FontFamily(family); text.FontSize = size; }
         Fit();
-        _dirty = true;
+        InvalidateRows();
     }
 
     /// One cell's size in the face, measured on a probe of 40 characters.
@@ -128,7 +146,7 @@ internal sealed class TerminalView : UserControl
             _canvas.Children.Remove(text);
             _rows.RemoveAt(_rows.Count - 1);
         }
-        _dirty = true;
+        InvalidateRows();
         CellsChanged?.Invoke(cols, rows);
     }
 
@@ -136,22 +154,23 @@ internal sealed class TerminalView : UserControl
 
     private void Draw()
     {
-        _dirty = false;
-        _drawn = Screen.Version;
         var total = Screen.TotalLines;
         _scroll = Math.Clamp(_scroll, 0, total - Screen.Rows);
         var first = total - Screen.Rows - _scroll;
         var selection = Selection();
         for (var y = 0; y < _rows.Count && y < Screen.Rows; y++)
         {
+            var index = first + y;
+            if (index < 0 || index >= total) continue;
+            var line = Screen.LineAt(index);
+            if (_drawn.TryGetValue(y, out var previous) && previous.AsSpan().SequenceEqual(line) && selection == null) continue;
+            if (selection == null) _drawn[y] = [.. line];
+            else _drawn.Remove(y);
             var (back, text) = _rows[y];
             Canvas.SetTop(back, y * _cellH);
             Canvas.SetTop(text, y * _cellH);
             back.Children.Clear();
             text.Inlines.Clear();
-            var index = first + y;
-            if (index < 0 || index >= total) continue;
-            var line = Screen.LineAt(index);
             var run = new StringBuilder();
             CellStyle? runStyle = null;
             void Flush()
@@ -166,21 +185,29 @@ internal sealed class TerminalView : UserControl
                 text.Inlines.Add(r);
                 run.Clear();
             }
+            Rectangle? strip = null;
+            var lastBg = -1;
+            var lastSelection = false;
             for (var x = 0; x < line.Length; x++)
             {
                 var cell = line[x];
                 var (_, bg) = TerminalColors.Resolve(cell.Style);
                 var selected = selection is var (a, b) && Inside((x, index), a, b);
-                if (bg != TerminalColors.Background || selected)
+                if (bg == TerminalColors.Background && !selected) strip = null;
+                else if (strip != null && selected == lastSelection && (selected || bg == lastBg))
+                    strip.Width += _cellW;
+                else
                 {
-                    var rect = new Rectangle
+                    strip = new Rectangle
                     {
                         Width = _cellW + 0.5, Height = _cellH,
                         Fill = selected ? W.Res<Brush>("AccentFillColorSecondaryBrush") : Cached(bg),
                         Opacity = selected ? 0.55 : 1,
                     };
-                    Canvas.SetLeft(rect, x * _cellW);
-                    back.Children.Add(rect);
+                    Canvas.SetLeft(strip, x * _cellW);
+                    back.Children.Add(strip);
+                    lastBg = bg;
+                    lastSelection = selected;
                 }
                 if (cell.Text.Length == 0) continue;   // the right half of a wide character
                 if (runStyle != cell.Style) { Flush(); runStyle = cell.Style; }
@@ -198,8 +225,8 @@ internal sealed class TerminalView : UserControl
         }
     }
 
-    protected override void OnGotFocus(RoutedEventArgs e) { base.OnGotFocus(e); _dirty = true; }
-    protected override void OnLostFocus(RoutedEventArgs e) { base.OnLostFocus(e); _dirty = true; }
+    protected override void OnGotFocus(RoutedEventArgs e) { base.OnGotFocus(e); ScheduleDraw(); }
+    protected override void OnLostFocus(RoutedEventArgs e) { base.OnLostFocus(e); ScheduleDraw(); }
 
     // MARK: Selecting
 
@@ -226,7 +253,7 @@ internal sealed class TerminalView : UserControl
         if (!point.Properties.IsLeftButtonPressed) return;
         CapturePointer(e.Pointer);
         _selStart = _selEnd = CellAt(point.Position);
-        _dirty = true;
+        InvalidateRows();
     }
 
     private void OnMoved(object sender, PointerRoutedEventArgs e)
@@ -234,7 +261,7 @@ internal sealed class TerminalView : UserControl
         var point = e.GetCurrentPoint(this);
         if (!point.Properties.IsLeftButtonPressed || _selStart == null) return;
         _selEnd = CellAt(point.Position);
-        _dirty = true;
+        InvalidateRows();
     }
 
     /// The selected text, rows joined with line breaks; null without a selection.
@@ -257,14 +284,14 @@ internal sealed class TerminalView : UserControl
     public void ClearSelection()
     {
         _selStart = _selEnd = null;
-        _dirty = true;
+        InvalidateRows();
     }
 
     private void OnWheel(object sender, PointerRoutedEventArgs e)
     {
         var delta = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
         _scroll = Math.Clamp(_scroll + delta / 40, 0, Math.Max(0, Screen.TotalLines - Screen.Rows));
-        _dirty = true;
+        InvalidateRows();
         e.Handled = true;
     }
 
@@ -281,7 +308,7 @@ internal sealed class TerminalView : UserControl
     private void Send(byte[] data)
     {
         if (data.Length == 0) return;
-        if (_scroll != 0) { _scroll = 0; _dirty = true; }
+        if (_scroll != 0) { _scroll = 0; ScheduleDraw(); }
         if (_selStart != null) ClearSelection();
         Typed?.Invoke(data);
     }
@@ -316,7 +343,7 @@ internal sealed class TerminalView : UserControl
         if (shift && key is TerminalKeys.Key.PageUp or TerminalKeys.Key.PageDown)
         {
             _scroll = Math.Clamp(_scroll + (key == TerminalKeys.Key.PageUp ? 1 : -1) * (Screen.Rows - 1), 0, Math.Max(0, Screen.TotalLines - Screen.Rows));
-            _dirty = true;
+            InvalidateRows();
             e.Handled = true;
             return;
         }

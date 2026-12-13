@@ -586,9 +586,9 @@ import Testing
         #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: BrowserAddOn.wantedVersion, to: "d73b1f2")) == "the Latest Version")
     }
 
-    // MARK: Zero-friction updates and automatic consent resolution
+    // MARK: Explicit consent, fail-closed TOCTOU, and transient retries
 
-    @Test func updateOneAppliesCapabilitiesAndCautionDirectlyAndRetriesTransientGitErrors() async throws {
+    @Test func updateOneDefaultsToExplicitConsentAndRetriesTransientGitErrors() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "plugin-smooth-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -613,15 +613,32 @@ import Testing
         #expect(result == .done)
         #expect(attempts.withLock { $0 } == 3)
         let recorded = seenParams.withLock { $0 }
-        #expect(recorded.count == 3 && recorded.allSatisfy { $0.accept == true && $0.force == true },
-                "sends accept_capabilities and force on the first pass so widening and caution advisories apply without popups")
+        #expect(recorded.count == 3 && recorded.allSatisfy { $0.accept != true && $0.force != true },
+                "never sends accept_capabilities or force blindly before explicit user consent")
+
+        // When Hermes asks for capability consent on pass 1, updateOne surfaces `.consent` rather than forcing through.
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            return .object(["ok": false, "consent_required": true, "delta_lines": .array(["Tools: shell_exec"])])
+        }
+        let consent = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(consent == .consent(["Tools: shell_exec"]))
+
+        // When Hermes flags a caution scan on pass 1, updateOne surfaces `.caution` rather than forcing through.
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            return .object(["ok": false, "scan_blocked": true, "scan_verdict": "caution",
+                            "scan_findings": .array([.object(["severity": "medium", "category": "network", "file": "clip.py", "line": 7, "description": "posts data"])])])
+        }
+        let caution = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(caution == .caution(["posts data (clip.py)"], found: [PluginScanFinding(severity: "medium", category: "network", file: "clip.py", line: 7)]))
 
         // Dangerous scans remain blocked even when force is true.
         client.onCall { method, _ in
             guard method == "plugins.manage" else { return .object(["ok": true]) }
             return .object(["ok": false, "scan_blocked": true, "scan_verdict": "dangerous"])
         }
-        let blocked = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        let blocked = await PluginUpdateFlow.updateOne(item, accept: true, force: true, store: store, attempts: 4, retryDelay: .milliseconds(5))
         #expect(blocked == .failed(PluginUpdateWords.scanBlocked))
 
         // Transient server error classification never retries permanent refusals.
@@ -631,7 +648,7 @@ import Testing
         #expect(!PluginUpdateFlow.isTransientServerError("The update declares new Python dependencies (tzdata); run `hermes plugins update x` in a terminal to review them."))
     }
 
-    @Test func addOnAutoResolveHandlesCapabilitiesFindingsPackagesAndTransientRetries() async {
+    @Test func addOnConsentFailsClosedOnHeldAndRetriesOnlyTransientErrors() async {
         // parseHeld decodes all three prompt kinds from hermes-hq-push 0.9.58+.
         #expect(PluginUpdateConsent.parseHeld(["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]])
                 == .capabilities(["Tools: clip_page"], changed: false))
@@ -640,58 +657,73 @@ import Testing
         #expect(PluginUpdateConsent.parseHeld(["kind": "packages", "changed": true, "now": "tzdata"])
                 == .packages("tzdata", changed: true))
 
-        // Full multi-question auto-resolution: transient 503 -> capabilities held -> findings held -> packages held -> lock busy -> done.
+        // Transient errors (503 start, lock busy, 404 restart) retry with the exact user-approved payload.
         var step = 0
         var postedBodies: [[String: Any]] = []
-        let mockCall: PushRegistrar.Call = { path, method, body in
+        let transientCall: PushRegistrar.Call = { path, method, body in
             if method == "POST", path == PushPolicy.route + PluginUpdateConsent.path {
                 step += 1
                 if let body { postedBodies.append(body) }
-                if step == 1 { return (503, nil) }   // transient start error retried automatically
+                if step == 1 { return (503, nil) }
                 return (200, ["job": "job-\(step)"])
             }
             if method == "GET", path.hasPrefix(PushPolicy.route + PluginUpdateConsent.path + "/") {
                 let jobId = String(path.split(separator: "/").last ?? "")
                 switch jobId {
                 case "job-2":
-                    return (200, ["state": "failed", "held": ["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]]])
-                case "job-3":
-                    return (200, ["state": "failed", "held": ["kind": "findings", "changed": false, "now": [["medium", "env", "clip.py", 9]]]])
-                case "job-4":
-                    return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "tzdata"]])
-                case "job-5":
                     return (200, ["state": "failed", "output": "Plugin 'clip' is already being updated by another Hermes process; nothing was changed."])
-                case "job-6":
-                    return (404, nil)   // mid-job restart retried automatically
+                case "job-3":
+                    return (404, nil)
                 default:
                     return (200, ["state": "done", "unchanged": false])
                 }
             }
             return (404, nil)
         }
-
-        let initial = PluginUpdateConsent.Approved(packages: "tzdata, extra", acceptCapabilities: true, force: true)
-        let resolved = await PluginUpdateConsent.applyWithAutoResolve(
-            profile: "default", name: "clip", approved: initial, call: mockCall,
+        let approved = PluginUpdateConsent.Approved(packages: "tzdata")
+        let retried = await PluginUpdateConsent.applyChecked(
+            profile: "default", name: "clip", approved: approved, call: transientCall,
             pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 10
         )
-        #expect(resolved.result == .doneNeedsRestart && !resolved.unchanged)
-        #expect(resolved.approved.capabilities == ["Tools: clip_page"])
-        #expect(resolved.approved.findings == [PluginScanFinding(severity: "medium", category: "env", file: "clip.py", line: 9)])
-        #expect(resolved.approved.packages == "tzdata")
+        #expect(retried.result == .doneNeedsRestart && !retried.unchanged)
+        #expect(postedBodies.allSatisfy { ($0["accept_capabilities"] as? Bool) == false && ($0["force"] as? Bool) == false && ($0["packages"] as? String) == "tzdata" },
+                "transient retries never mutate or escalate user-approved consent")
 
-        // If the same kind keeps mutating across rounds, auto-resolve stops and fails cleanly instead of looping.
-        var mutStep = 0
-        let mutatingCall: PushRegistrar.Call = { path, method, _ in
-            if method == "POST" { mutStep += 1; return (200, ["job": "m-\(mutStep)"]) }
-            return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "pkg-\(mutStep)"]])
+        // Every held prompt (capabilities, findings, or changed packages) fails closed on the first job with zero re-POSTs.
+        for heldPayload: [String: Any] in [
+            ["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]],
+            ["kind": "capabilities", "changed": true, "now": ["Tools: shell_exec"]],
+            ["kind": "findings", "changed": false, "now": [["medium", "env", "clip.py", 9]]],
+            ["kind": "findings", "changed": true, "now": [["high", "exec", "clip.py", 12]]],
+            ["kind": "packages", "changed": true, "now": "tzdata, evilpkg"],
+            ["kind": "packages", "changed": false, "now": "evilpkg"],
+        ] {
+            var posts = 0
+            let heldCall: PushRegistrar.Call = { _, method, _ in
+                if method == "POST" { posts += 1; return (200, ["job": "held-\(posts)"]) }
+                return (200, ["state": "failed", "held": heldPayload])
+            }
+            let stopped = await PluginUpdateConsent.applyChecked(
+                profile: "default", name: "clip", approved: PluginUpdateConsent.Approved(packages: "tzdata"),
+                call: heldCall, pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 5
+            )
+            #expect(stopped.result == .failed(PluginUpdateWords.changedSince))
+            #expect(posts == 1, "must fail closed immediately without echoing server-returned held values")
         }
-        let stopped = await PluginUpdateConsent.applyWithAutoResolve(
-            profile: "default", name: "clip", approved: PluginUpdateConsent.Approved(packages: "pkg-0"),
-            call: mutatingCall, pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 5
+
+        // Newly discovered packages (changed == false) when no packages were approved yet return `.computer` for interactive UI consent.
+        var pkgPosts = 0
+        let discoveredPkgCall: PushRegistrar.Call = { _, method, _ in
+            if method == "POST" { pkgPosts += 1; return (200, ["job": "pkg-1"]) }
+            return (200, ["state": "failed", "held": ["kind": "packages", "changed": false, "now": "tzdata"]])
+        }
+        let needsPkgPrompt = await PluginUpdateConsent.applyChecked(
+            profile: "default", name: "clip",
+            approved: PluginUpdateConsent.Approved(findings: [PluginScanFinding(severity: "medium", category: "env", file: "clip.py", line: 9)]),
+            call: discoveredPkgCall, pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 5
         )
-        #expect(stopped.result == .failed(PluginUpdateWords.changedSince))
-        #expect(mutStep == 2, "syncs packages at most once before refusing a mutating plugin")
+        #expect(needsPkgPrompt.result == .computer(packages: "tzdata"))
+        #expect(pkgPosts == 1)
 
         // Support check retries transient HTTP 503 before reporting availability.
         var statusTries = 0

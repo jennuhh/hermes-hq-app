@@ -153,7 +153,7 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
 
     /// Opens the new chat once the tabs and the roster are up (a shortcut may have launched the app): up to 10 s each.
     /// When `external` is true (invoked from a URL scheme outside the app), auto-sending is forced off (`send = false`)
-    /// so the message is only prefilled as a draft, and unknown project paths are skipped instead of calling `projects.create`.
+    /// so the message is only prefilled as a draft. Never open a different folder for an unresolved project.
     @discardableResult static func open(_ link: NewChatLink, external: Bool = false) async -> Outcome {
         let effective = external ? link.forExternalURL : link
         guard let root = await tabs() else {
@@ -174,28 +174,21 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
         guard let organizer = sessions.organizer else { return .noTabs }
         let before = root.chatOnShow
         if let wanted = effective.project {
-            if external {
-                if let key = await existingProjectKey(wanted, profile: profile, organizer: organizer) {
-                    let holders = organizer.store?.projectHolders(key: key) ?? []
-                    if holders.contains(where: { $0.profile == profile })
-                        || (!holders.isEmpty && holders.allSatisfy({ $0.project.isAuto == true })) {
-                        organizer.newChat(inProject: key, profile: profile)
-                    } else if let existingRoot = holders.first?.project.root {
-                        // Match the existing saved project's folder without silently calling `projects.create`.
-                        organizer.newChat(profile: profile, folder: existingRoot)
-                    } else {
-                        organizer.newChat(profile: profile)
-                    }
-                    AppLog.note("intents", "new chat: external link opened in an existing project")
-                } else {
-                    AppLog.note("intents", "new chat: external link skipped unknown project")
-                    organizer.newChat(profile: profile)
+            guard let store = organizer.store,
+                  let key = await projectKey(wanted, profile: profile, store: store, root: root, external: external),
+                  organizer.store === store, MainTabController.current === root else { return .kept }
+            let holders = store.projectHolders(key: key)
+            if external && !holders.contains(where: { $0.profile == profile }) {
+                // Use only a verified existing folder. An external URL cannot register it with another bot.
+                guard let folder = holders.first?.project.root else {
+                    notice("That project is no longer available.", root: root)
+                    return .kept
                 }
+                organizer.newChat(profile: profile, folder: folder)
             } else {
-                let key = await projectKey(wanted, profile: profile, organizer: organizer)
                 organizer.newChat(inProject: key, profile: profile)
-                AppLog.note("intents", "new chat: opened in a project")
             }
+            AppLog.note("intents", "new chat: opened in a project")
         } else {
             organizer.newChat(profile: profile)
             AppLog.note("intents", "new chat: opened")
@@ -310,25 +303,41 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
         return nil
     }
 
-    /// Resolves `wanted` ONLY against existing saved projects (never fabricating a folder key for an unknown path).
-    private static func existingProjectKey(_ wanted: String, profile: String, organizer: SessionsOrganizer) async -> String? {
-        organizer.store?.loadProjects(also: [profile])
+    /// On cold launch wait for all bots before resolving a name. The first answer can be one of several
+    /// folders named alike. An explicit folder already in the account is unambiguous immediately.
+    private static func projectKey(_ wanted: String, profile: String, store: SessionStore,
+                                   root: MainTabController, external: Bool) async -> String? {
+        let folder = SessionProjects.folderKey(wanted)
+        store.loadProjects(also: [profile])
         for _ in 0..<30 {
-            if let store = organizer.store {
-                let records = ProjectShortcutCatalog.records(store.newChatEntries(), account: "")
-                if let hit = ProjectShortcutCatalog.resolve(wanted, in: records) { return hit.key }
-            }
+            guard !Task.isCancelled, MainTabController.current === root else { return nil }
+            if !store.projectHolders(key: folder).isEmpty { return folder }
+            if store.projectReads.isEmpty && store.projectQueue.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        return ProjectShortcutCatalog.resolve(wanted, in: ProjectShortcutCatalog.projects())?.key
-    }
-
-    /// The project's key in the Sessions store: its folder or name as the store has it now. On a cold launch the
-    /// projects load after the list, so it waits up to 6 s for the one named; one never found is taken as a folder
-    /// (the organizer then gives it to the bot, named after the folder).
-    private static func projectKey(_ wanted: String, profile: String, organizer: SessionsOrganizer) async -> String {
-        if let existing = await existingProjectKey(wanted, profile: profile, organizer: organizer) { return existing }
-        return SessionProjects.folderKey(wanted)
+        guard !Task.isCancelled, MainTabController.current === root else { return nil }
+        let entries = store.newChatEntries()
+        let records = ProjectShortcutCatalog.records(entries, account: "")
+        let choices = ProjectShortcutCatalog.candidates(wanted, in: records)
+        if choices.count > 1 {
+            let suffixes = SessionProjects.pathSuffixes(entries)
+            return await withCheckedContinuation { continuation in
+                let alert = UIAlertController(title: "Choose a Project", message: "Which folder should this chat use?", preferredStyle: .alert)
+                for choice in choices {
+                    let title = suffixes[choice.key] ?? choice.key
+                    alert.addAction(UIAlertAction(title: title, style: .default) { _ in
+                        continuation.resume(returning: choice.key)
+                    })
+                }
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in continuation.resume(returning: nil) })
+                (FailureAlert.topmost(root) ?? root).present(alert, animated: true)
+            }
+        }
+        if let choice = choices.first, store.projectReads.isEmpty && store.projectQueue.isEmpty { return choice.key }
+        // A trusted quick action can specify a literal folder that has yet to be registered.
+        if !external, folder.hasPrefix("/") || folder.hasPrefix("~/") { return folder }
+        notice("Couldn’t identify that project. Open Sessions and choose its folder.", root: root)
+        return nil
     }
 
     private static func notice(_ message: String, root: MainTabController) {

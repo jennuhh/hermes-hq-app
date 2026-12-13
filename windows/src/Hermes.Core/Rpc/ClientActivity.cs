@@ -42,6 +42,11 @@ public sealed record ClientActivityReport(
     bool CanAlert = true,
     bool Away = false)
 {
+    /// [v1.0.2] Empty-session active heartbeats (`sessions: []`, `away: false`, `can_alert: true`) require
+    /// `ClientCapabilitiesResult.client_activity_connection == true`; older session-only gateways treat them as a
+    /// withdrawal that erases recent input.
+    public bool RequiresConnectionPresence => Sessions.Count == 0 && !Away && CanAlert;
+
     public JsonObject ToJson()
     {
         var bounded = new JsonArray();

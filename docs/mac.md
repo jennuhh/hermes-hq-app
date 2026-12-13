@@ -15,11 +15,12 @@ Mac window, scaled to Mac size. No separate code base; every iPhone and iPad cha
 - The window has no title text or toolbar row; the menu bar keeps the app's own commands (File › New Chat, View › tabs,
   Next / Previous Chat, Refresh, Settings… ⌘,) and drops the system's document, Format, toolbar and sidebar items;
   Help is "Hermes HQ Support", the website's support page (`App/Mac/MacWindow.swift`).
-- A double-click on the bars along the window's top zooms it, or minimises or does nothing, as System Settings ›
-  Desktop & Dock says (owner 2026-11-22). AppKit's title bar only answers the thin strip above the app's bars; the
-  band under it (a pane's bar, or a bar's height of a pane with none) goes through `MacTitleBarClick`, which skips
-  anything that takes a click of its own (buttons, search, the title's menu) and anything that scrolls. Main, Settings
-  and file windows (`App/Mac/MacTitleBarClick.swift`).
+- A double-click on the window's top chrome (`MacWorkspaceBar`, `MacSidebarHeader`, the top strip) or on a pane's top
+  navigation bar fills, zooms, minimises, or does nothing, as System Settings › Desktop & Dock says (owner 2026-11-22).
+  `MacTitleBarClick` owns the top chrome uniformly (suppressing AppKit's blind `NSTitledFrame` double-click recognizer
+  so buttons and workspace tabs never accidentally zoom the window, while preserving AppKit's top-edge vertical snap),
+  skips anything interactive or scrolling below the top chrome lip, and runs on the main, Tasks, and file windows
+  (`App/Mac/MacTitleBarClick.swift`).
 - The Mac draws no fade under a clear bar, so a page that leaves its bar to the system (Settings, Bot Profiles,
   Status & Maintenance…) gets a solid bar in its page's colour (`MacWindow.pageBar`, from `PushedPageTitles`' didShow); chats
   keep their clear bar, and the Desktop Look has its own. More's open-page mark is a lighter grey than the Mac's own
@@ -85,15 +86,13 @@ Mac window, scaled to Mac size. No separate code base; every iPhone and iPad cha
     a pushed page;
   - **sheets** (`SheetStyle`) keep the iPad's 620 pt width but are as tall as the window allows (window − 120, up to
     1100), not a fixed 700.
-- **Bots rail** (owner 2026-11-02, a mockup of bot heads down the window's edge): with the sidebar folded (its button
-  or ⌃⌘S), the Bots list folds into it. The sidebar's top is the bots as heads in the list's order (pinned, each
-  section, the rest, a faint line between groups; hidden bots left out; + for New Bot), its foot the other places as
-  icons and the fold button, and the chat takes the rest of the window. A head opens its bot's chat as its row does,
-  with the same unread dot, working arc, badges and right-click menu; its name shows under the pointer. Picking
-  Sessions, Kanban, Jobs or More brings that list back beside the rail; a head folds it away again. The layout is
-  `PaneLayout.double(sidebar: 0)` (`RootSplitController.listFolded`): the tab controller stays alive, hidden just
-  off the window, so routing, notifications and launch-reopen are unchanged (`App/Mac/MacBotsRail.swift`,
-  `MacSidebar.botsChanged`). `-HQDebugMacShots <name> -HQDebugMacShotsRail YES` photographs it.
+- **Bots rail** appears when **Bots in Sidebar** is on and the sidebar is folded (⌃⌘S). Bot icons follow the
+  list’s order, with pinned bots first. The other destinations and the sidebar button sit at the bottom.
+  Each icon shows the bot’s status and unread badge. Hover for its name or right-click for the bot’s menu.
+  Clicking a bot opens its chat in the remaining space. Clicking Chats brings the list back beside the rail.
+  While the list is folded, `PaneLayout.double(sidebar: 0)` keeps the tab controller alive just off the window
+  so routing, notifications and launch restoration still work. To capture this layout, use
+  `-HQMacBotsInSidebar YES -HQDebugMacShots <name> -HQDebugMacShotsRail YES`.
 - **Rail extras** (Mac audit #25, 2026-11-02): the heads are the list's own blocks (`BotsViewController.railSections`:
   tiles and Pinned as one group, each section, the rest, Group Chats and its sub-blocks; Hidden left out), so the
   manual order shows. A bot's head drags to a new place with the open sidebar's drop line: within its block it is
@@ -244,9 +243,9 @@ Owner, after the layout study (docs/studies/2026-11-03-mac-layout.md): "Yes I li
 Activity place / "I'd like to see it all built". Mac only; the iPhone and iPad keep their layout.
 
 - **Start page** (owner 2026-12-09: "loads on a page where a user can just start a task"): a cold launch opens on a new
-  chat in the Bots place, whose list is the sidebar, so the page has the whole card: the bot's face and name, and the
-  message box in the middle of the pane with the caret in it (`MainTabController.startLaunchPage`,
-  `ChatViewController.startPage`). The bot is ⌘N's (Settings › Chat › New Chat, Hermes while that asks every time); a
+  chat in the Bots place. The bot’s face and name appear above the focused message box in the middle of the pane
+  (`MainTabController.startLaunchPage`, `ChatViewController.startPage`). The bot is ⌘N's
+  (Settings › Chat › New Chat, Hermes while that asks every time). A
   click on the face or name lists the other bots. No chat is made on the gateway until the first message
   (`AppModel.startChat`, `LiveChatSession.opensOnFirstSend`, as a task's chat), so a launch leaves nothing behind; on that
   message the box settles to the foot and the page is a chat like any other. Until then it has no tab in the strip, the
@@ -256,40 +255,38 @@ Activity place / "I'd like to see it all built". Mac only; the iPhone and iPad k
   page instead of "No Chat Open" (`RootSplitController.closeDetail`); closing an untouched start page leaves the pane
   empty. A launch from an alert, a link or a shortcut opens what it names. `-HQDemoLists -HQDemoStartPage YES` shows it
   with no gateway. Not on the iPhone or iPad. ⌘N and the sidebar's New Chat are unchanged.
-- **Sidebar**: Search (⌘K) and New Chat at the top, then the places, then **Tools** (`MacSidebar.addTools`), then the
-  bots in their folding groups (`MacSidebarHeading`, folds kept in `HQMacSidebarFoldedGroups`). No Bots list column:
-  `RootSplitController.listFolded` is true while Bots is on show, open or folded.
-- **Bots in Sidebar** (owner 2026-11-18, the Mac UX review: "I don't like having the bots visible with the sessions
-  visible … now I have 2 paths to do a thing"; then "an option inside the app to have your bot faces in the sidebar or
-  have them in an icon where you open them up into the first panel where the sessions are now"). On, as it was and
-  unless turned off: the bots are in the sidebar. Off (`MacSidebar.botsInSidebar`, kept in `HQMacBotsInSidebar`): Bots
-  is a row among the places, where Settings › Sidebar orders it (above Sessions by default), the sidebar draws no bots
-  open or folded, and the Bots list is a list column beside the sidebar as Sessions' is (`listFolded` no longer counts
-  Bots), so one list shows at a time. Sessions keeps its Chats | Projects switch. The switch is in Settings › Sidebar
-  and in the sidebar's own menu (a right click between rows, the foot's +), only while Bots is a place. Check:
-  `-HQMacBotsInSidebar NO` with `-HQDebugMacShots <name>`.
-- **Pinned Bots Only** (owner 2026-11-22: "I'd like to have the ability to pin only certain bots to the sidebar on
-  Mac"). Off, as it was and unless turned on: every bot. On (`MacSidebar.pinnedOnly`, kept in `HQMacSidebarPinnedOnly`,
-  this Mac only): the sidebar, open or folded, lists the pinned bots and group chats, and any other only while it
-  wants the person (working, waiting for an answer, unread) or is the chat on show (`BotList.pinnedOnly`, applied to
-  `railSections` in `MacSidebar.botsChanged`); a group left with nothing has no heading. Hidden follows Show Hidden
-  Bots as before, and with nothing pinned every bot shows (an empty sidebar would read as no bots). The pins are the
-  list's own, shared with the iPhone's tiles: there is no second, Mac-only set. The bots left out are in ⌘K and the
-  Bots list. The switch is in Settings › Sidebar and in the sidebar's own menu, under Bots in Sidebar and only while
-  that is on. Check: `-HQMacSidebarPinnedOnly YES` with `-HQDemoLists -HQDebugMacShots <name>`.
+- **Sidebar** starts as a slim strip of icons. Chats and Bots open their lists in a separate column, one at a time.
+  Press ⌃⌘S to expand or fold the sidebar. Drag the expanded sidebar’s edge to resize it. Releasing the mouse
+  saves the width that fits in the window. Double-click the edge to restore the default width.
+- **Bots in Sidebar** is off by default. Change it in Settings › Appearance › Sidebar when Bots is a visible
+  destination. Right-click empty sidebar space and choose **Sidebar Settings…** to open that same page.
+  The switch moves the bot list into the sidebar for one-click access. When Bots is selected,
+  `RootSplitController.listFolded` hides the separate list. HQ remembers this Mac’s choice in `HQMacBotsInSidebar`.
+- **Pinned Bots Only** is available in Settings › Appearance › Sidebar and the sidebar’s right-click menu when
+  the sidebar shows bots. It filters the list to pinned bots and group chats, plus any that are working, waiting
+  for input, unread or open. With no pins the full list stays visible. The filter is local to this Mac
+  (`HQMacSidebarPinnedOnly`). The pins themselves are shared with the iPhone’s tiles. Filtered bots are
+  still available in search (⌘K). To check the filter with demo data, use
+  `-HQMacBotsInSidebar YES -HQMacSidebarPinnedOnly YES -HQDemoLists -HQDebugMacShots <name>`.
 - **Tools** = More's Workspace and Insights pages (`PagesTabs.toolSections`, `toolIDs`, `isTool`). Each is a page tab
   as one added from More is; `MainTabController.setViewControllers` places them after the Settings › Tabs places.
-  A tool's menu has Move to Places. Folded, Tools is one button whose menu clicks the hidden rows.
-- **Added pages under a line** (owner 2026-11-22, `[sidebar-divider]`: "add additional … page options on the left
-  sidebar … a little divider line … to separate them from the main icons"). Pages added from Add to Sidebar or
-  Settings › Tabs follow the main places (Bots, Sessions, Jobs, Kanban/Artifacts) under the faint line the bots' groups
-  use, open or folded (`MainTabController.setViewControllers` orders them, `MacSidebar.rebuild` draws the line,
-  `SidebarEditing.isAddedPage`). Move Up/Down and drags stay on their own side of it. ⌘1…⌘9 follow the sidebar's order.
-  Check: `-HQDebugMacShots <name> -HQDebugMacShotsDivider YES` against `scripts/fixtures/morepages-gateway.py`.
+  A tool's menu has Move to Sidebar. Folded, Tools is one button whose menu clicks the hidden rows.
+- **One list, with separators** (`[sidebar-separators]`). In Settings › Appearance › Sidebar, drag a place
+  or separator anywhere in the list. The same order appears in the open sidebar. To add a separator at the
+  bottom, choose Add to Sidebar › Layout › Separator from the sidebar’s context menu, or use the green + in
+  Sidebar settings. Move a separator by dragging or using Move Up and Move Down. Use Remove Separator or
+  the red − in Settings to delete it.
+  Each gateway keeps its own `TabOrder`. The Mac stores the key of the place before each separator in
+  `hqn.sidebarSeparators.<account.id>`. A gateway using the old global layout inherits its corresponding
+  separators. Removing a place keeps the separator in the gap. The first launch carries each gateway’s old
+  divider and visible order forward (`SidebarLayout.migrateIfNeeded`). The folded slim rail keeps Chats and
+  Bots together at the top. ⌘1…⌘9 follow the saved order and skip separators. To check it, run the demo with
+  `-HQDebugMacShots <name> -HQDebugMacShotsDivider YES` against `scripts/fixtures/morepages-gateway.py`.
 - **Add to Sidebar offers the Tools again** (owner 2026-11-22, `[sidebar-add-tools]`, the menu showing only setup
   pages: "There is a lot that I cannot add to the sidebar"; Mac calls Q11 had left them out). After the other pages,
-  under "From Tools", in the Tools' order; added, a Tool leaves Tools for the pages under the line (as its own Move to
-  Places does). Plugin pages (no Settings › Tabs place) and Bots (Bots in Sidebar decides) are not offered.
+  under "From Tools", in the Tools' order; added, a Tool leaves Tools for the places (as its own Move to Sidebar
+  does). Plugin pages (no Settings › Tabs place) and Bots (Bots in Sidebar decides) are not offered. Add to Sidebar opens
+  from the sidebar's context menu or the + at its foot, alongside New Bot, New Group Chat and New Section….
 - **More** has no sidebar row. It stays placed out of sight: ⌘K (Open Quickly) opens its results from More's stack.
   Its setup pages (Bot Profiles, Messaging, Webhooks, Import Sessions) are rows in the Settings window
   (`SettingsRootView.movedFromMore`, only with `model.ownWindow`).
@@ -369,11 +366,7 @@ search field always showing was turned down: "behind a click".)
   iPhone (`SessionsViewController.goHome`).
 - **Rows** (`SessionRowView.macTight`, `ProjectCard.rowPad`): in the iOS look at Standard density a one-line chat row
   and a project's row are 36 pt (about 32 on the screen; they were 44 and 39). Compact and the Desktop Look keep theirs.
-- **A list's margin** (`ListGutter.side`, owner 2026-11-22: "less padding to left and right"): 14 pt on the Mac (20
-  on the iPhone and iPad), one number for Sessions (the row under the bar, the captions, every chat row, the projects
-  and a project's page), the Bots list and its groups, Jobs, Tasks and the Desktop Look's gutter
-  (`DesktopRows.gutter`), so each list has one left edge and one right edge and the lists agree with each other. A
-  selection's box stands 8 pt in, 6 clear of the words.
+- **List margins.** In the Mac idiom, `MacCanvas` aligns titles, list content and reading panes at 20 pt. Selections start at 10 pt, tool pages at 16 pt. Use the active idiom’s tokens, including the conversion for older Catalyst windows. See the [interface guide](spec/design.md).
 - **A project's row on the Projects side** (`ProjectCardHeader.quiet`, owner 2026-11-22: "very visually messy"): the
   folder without its box, on the list's edge where "Projects" starts, in a column its glyph's width (`quietColumn`);
   no caret after the name (a click anywhere opens the page), and the ⋯ in the time's place only under the pointer (a

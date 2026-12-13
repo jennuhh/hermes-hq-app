@@ -7,13 +7,56 @@ import Foundation
 import UIKit
 
 // A retry must replay the exact approved intent, not reuse its id for edited fields.
-struct PhoneStartIntent: Equatable {
+nonisolated struct PhoneStartIntent: Equatable, Sendable {
     let session: String, destination: String, goal: String
     var voicemail: PhoneVoicemailChoice = .hangUp
     var name: String?
     var callingOwner: Bool = false
     var greeting: String? = nil
     var chatContext: String? = nil
+    var profile: String?
+    var botName: String?
+    var settings = PhoneSettingsDraft()
+    var sendResult = true
+    var setupRevision: Int? = nil
+
+    /// The same immutable values drive Review and the provider request. The snapshot contains
+    /// no key, and an explicit “Someone Else” always wins over a name or purpose heuristic.
+    static func review(setup: PhoneSetup, session: String, profile: String?, to: String, purpose: String,
+                       voicemail: PhoneVoicemailChoice, name: String?, botName: String?, callingOwner: Bool?,
+                       greeting: String?, chatContext: String?, sendResult: Bool, setupRevision: Int? = nil) throws -> Self {
+        let destination = phoneDestination(to, from: setup.fromNumber)
+        let goal = purpose.trimmingCharacters(in: .whitespacesAndNewlines)
+        let person = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let opening = (greeting ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let context = (chatContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard setup.ready else { throw samplehostError.refused("Finish setting up Phone Calls first.") }
+        guard phoneIsE164(destination) else { throw samplehostError.refused("Enter a valid phone number with its country code.") }
+        guard !goal.isEmpty, goal.count <= PhoneProposal.maxGoal else {
+            throw samplehostError.refused("Enter a purpose of up to \(PhoneProposal.maxGoal) characters.")
+        }
+        guard person.count <= PhoneProposal.maxName, !person.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+            throw samplehostError.refused("Use a name of up to \(PhoneProposal.maxName) characters on one line.")
+        }
+        guard opening.count <= PhoneProposal.maxGreeting else {
+            throw samplehostError.refused("Keep your opening line to \(PhoneProposal.maxGreeting) characters.")
+        }
+        let isSelf = callingOwner ?? PhoneAskOwner.infersCallingOwner(ownerName: setup.name, calleeName: person, purpose: goal)
+        return Self(session: session, destination: destination, goal: goal, voicemail: voicemail,
+                    name: person.isEmpty ? nil : person, callingOwner: isSelf,
+                    greeting: opening.isEmpty ? nil : opening, chatContext: context.isEmpty ? nil : context,
+                    profile: profile, botName: botName, settings: PhoneSettingsDraft(setup),
+                    sendResult: sendResult && setup.sendsResults, setupRevision: setupRevision)
+    }
+
+    func request(commandID: String) -> PhoneDialRequest {
+        PhoneDialRequest(to: destination, from: settings.number, connectionID: settings.connection, assistantID: settings.assistant,
+                         purpose: goal, commandID: commandID, ownerName: settings.ownerName, calleeName: name ?? "",
+                         botName: botName ?? "", callingOwner: callingOwner, greeting: greeting ?? "",
+                         chatContext: chatContext ?? "", recorded: settings.recordCalls, voicemail: voicemail)
+    }
+
+    var openingLine: String { PhoneAskOwner.greeting(for: request(commandID: "")) }
 }
 struct PhoneStartRetry {
     private(set) var pending: (intent: PhoneStartIntent, id: String)?
@@ -56,7 +99,25 @@ nonisolated struct PhoneQA: Codable, Equatable, Sendable {
 }
 
 /// Item 9: whether the call's result went into its chat. `pending`: waiting for that chat to be open.
-nonisolated enum PhoneResultState: String, Codable, Sendable { case none, pending, sent, off }
+nonisolated enum PhoneResultState: String, Codable, Sendable { case none, pending, sent, off, failed }
+
+/// In-flight command IDs only survive a retry of the very same payload.
+nonisolated struct PhoneMessageCommand: Equatable, Sendable {
+    let ids: [String]
+    let words: String
+    let id: String
+
+    init(ids: [String] = [], words: String, retry: Self?) {
+        self.ids = ids
+        self.words = words
+        if let retry, retry.ids == ids, retry.words == words { id = retry.id }
+        else { id = UUID().uuidString }
+    }
+}
+
+nonisolated enum PhoneFailedAction: Equatable, Sendable {
+    case answer(PhoneTranscript.Question, String), tell(String), hangUp
+}
 
 nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     nonisolated enum State: String, Codable, Sendable { case calling, live, ending, ended }
@@ -98,7 +159,9 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     var result: PhoneResultState = .none
     var resultFingerprint: String? = nil
     // While the app runs only.
-    var answerCommandIDs: [String: String] = [:]
+    var answerCommand: PhoneMessageCommand?
+    var messageCommand: PhoneMessageCommand?
+    var failedAction: PhoneFailedAction?
     var sendingAnswer: String? = nil
     var lastAnswer: String? = nil
     var issue: String? = nil
@@ -109,8 +172,16 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     var botName: String? = nil
     var callingOwner: Bool? = nil
     var openingGreeting: String? = nil
+    /// Only reuse the approved custom text. Regenerate the account name and recording disclosure on each redial.
+    var customGreeting: String? = nil
+
+    func repeatProposal(leave: Bool) -> PhoneProposal {
+        PhoneProposal(to: to, goal: purpose, voicemail: leave ? .leaveMessage : voicemailChoice, name: name,
+                      callingOwner: callingOwner == true, greeting: customGreeting)
+    }
     var summary: String? = nil
     var summaryFinished: Bool? = nil
+    var transcriptFinished: Bool? = nil
     var messageLeft: Bool {
         voicemailChoice == .leaveMessage && lines.contains { $0.speaker == .assistant && $0.followsVoicemail == true }
     }
@@ -124,9 +195,10 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
              voicemailChoice, suggested, state, conversationID, liveAt, answeredAt, endedAt, overAt, duration, ringSeconds,
              voicemail, outcome, settled, settledAt, localEnd, endNote, seenAlive, events, lines, transcriptChangedAt,
              question, answered, asked, result, resultFingerprint, pendingYou, pendingAnswers, name, botName,
-             callingOwner, openingGreeting, summary, summaryFinished
+             callingOwner, openingGreeting, customGreeting, summary, summaryFinished, transcriptFinished
     }
 
+    func belongs(to profile: String?) -> Bool { (self.profile ?? "") == (profile ?? "") }
     var active: Bool { state != .ended }
     var statusText: String {
         switch state {
@@ -136,6 +208,18 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         case .ended: return outcome.map { phoneOutcomeTitle($0, duration: duration) } ?? "Ended"
         }
     }
+    /// Match only the visible record and its summary. Search never indexes a transcript or contacts.
+    func matchesHistory(_ input: String) -> Bool {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return true }
+        if [name ?? "", purpose, summary ?? "", statusText].contains(where: { $0.localizedStandardContains(query) }) {
+            return true
+        }
+        guard query.allSatisfy({ $0.isNumber || $0.isWhitespace || "+().-".contains($0) }) else { return false }
+        let digits = query.filter(\.isNumber)
+        return !digits.isEmpty && to.contains(digits)
+    }
+
     /// Item 12, under a voicemail call that picked up within 3 seconds.
     var straightToVoicemailNote: String? { phoneStraightToVoicemailNote(voicemail: voicemail, ringSeconds: ringSeconds) }
     /// The transcript as shown: what the conversation returned, then what the owner just sent.
@@ -144,7 +228,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     }
     var theirLines: [String] { lines.filter { $0.speaker == .them }.map(\.text) }
     /// Watched until the outcome is settled and the result handled.
-    var done: Bool { state == .ended && settled && result != .none && summaryFinished != false }
+    var done: Bool { state == .ended && settled && result != .none && summaryFinished != false && transcriptFinished != false }
 }
 
 // MARK: - The controller
@@ -161,6 +245,37 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     }
     /// The controllers made this run.
     static var all: [PhoneCallController] { Array(byAccount.values) }
+
+    /// Sign Out / Remove Gateway: stops active pollers and watchdogs, evicts the cached controller, and removes
+    /// the account's persisted call history and samplehost Keychain key.
+    static func signOut(accountID: String, store: PhoneKeyStore = .app, history: PhoneHistoryStore = .app) {
+        if let existing = byAccount.removeValue(forKey: accountID) {
+            // The synchronous sign-out path must still erase the credentials immediately.
+            // Retain just the client long enough to ask samplehost to stop any billable leg.
+            let live = existing.calls.filter { $0.active && phoneHangupDeadline(placedAt: $0.placedAt) > existing.now() }
+            if !live.isEmpty, let api = existing.api {
+                for call in live {
+                    let id = call.id, command = call.hangupCommandID
+                    Task { try? await api.hangup(callControlID: id, commandID: command) }
+                }
+            }
+            existing.signedOut = true
+            existing.setupRevision += 1
+            existing.stopAndClear()
+            existing.history?.delete(for: accountID)
+            existing.store.delete(for: accountID)
+        }
+        history.delete(for: accountID)
+        store.delete(for: accountID)
+        PhoneBackgroundWatch.update()
+    }
+
+    #if DEBUG
+    /// Registers an existing controller instance for `accountID` (used by unit tests verifying sign-out eviction).
+    static func registerForTesting(_ controller: PhoneCallController) {
+        byAccount[controller.accountID] = controller
+    }
+    #endif
 
     let accountID: String
     let store: PhoneKeyStore
@@ -188,25 +303,33 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     var summaryResultWait: TimeInterval = 8
     var summaryDeadline: TimeInterval = 30
     private var placing = false
+    private(set) var changingSetup = false
+    private(set) var setupNeedsAttention = false
+    private(set) var setupRevision = 0
     /// The chat a result goes into, when it is open now: a sender for it (PhoneChatDelivery).
     var chatSender: (_ call: PhoneCallRecord) -> ((PhoneResultMessage) -> Void)? = { _ in nil }
     /// Posts a local alert (PhoneAlerts).
     var alert: (PhoneAlert) -> Void = { PhoneAlerts.post($0) }
     var appActive: () -> Bool = { UIApplication.shared.applicationState == .active }
     private(set) var calls: [PhoneCallRecord] = []
+    private(set) var historySaveFailed = false
     private var dialRetry = PhoneStartRetry()
     @ObservationIgnored private var watchdogs: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pollers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var sleepTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var refreshing: Set<String> = []
     @ObservationIgnored private var eventsReadAt: [String: Date] = [:]
-    @ObservationIgnored private var alerted: Set<String> = []
-    @ObservationIgnored private var quietlyAnswered: Set<String> = []
+    @ObservationIgnored private var alerted: [String: Set<String>] = [:]
     @ObservationIgnored private var sheets: [String: Int] = [:]
+    @ObservationIgnored private var signedOut = false
 
     init(accountID: String, store: PhoneKeyStore = .app, history: PhoneHistoryStore? = .app) {
         self.accountID = accountID; self.store = store; self.history = history
         calls = history?.load(for: accountID) ?? []
+        // A relaunch cannot resume an in-flight POST. Restore controls until status confirms the end.
+        for i in calls.indices where calls[i].state == .ending {
+            calls[i].state = calls[i].liveAt == nil && calls[i].answeredAt == nil ? .calling : .live
+        }
         chatSender = { [weak self] call in
             guard let self else { return nil }
             return PhoneChatDelivery.sender(account: self.accountID, call: call)
@@ -215,7 +338,85 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     }
 
     var setup: PhoneSetup? { store.load(for: accountID) }
-    var ready: Bool { setup?.ready == true }
+    func readSetup() throws -> PhoneSetup? { try store.read(for: accountID) }
+    var ready: Bool { !signedOut && !setupNeedsAttention && setup?.ready == true }
+
+    /// All settings windows and diagnostics for this account share this gate with Place Call.
+    /// An operation suspended during sign-out must never recreate the deleted Keychain item.
+    func changeSetup(from expected: PhoneSetup?, _ work: () async throws -> Void) async throws {
+        guard !changingSetup, !hasActiveCall else {
+            throw samplehostError.refused("Finish the current call or setup change first.")
+        }
+        try checkSetup(expected)
+        changingSetup = true
+        defer { changingSetup = false }
+        try await work()
+    }
+
+    func checkSetup(_ expected: PhoneSetup?) throws {
+        guard !signedOut, try readSetup() == expected else {
+            throw samplehostError.refused("Phone settings changed. Reopen Phone Calls and try again.")
+        }
+    }
+
+    func noteSetupProblem(_ problem: Bool, for expected: PhoneSetup) {
+        guard !signedOut, setup == expected else { return }
+        setupNeedsAttention = problem
+    }
+
+    func saveSetup(_ next: PhoneSetup, replacing expected: PhoneSetup?) throws {
+        try checkSetup(expected)
+        guard !hasActiveCall else { throw samplehostError.refused("Finish the current call first.") }
+        try store.save(next, for: accountID)
+        setupNeedsAttention = false
+        if !next.sendsResults { cancelPendingResults() }
+        if expected != next {
+            setupRevision += 1
+            dialRetry.completed()
+        }
+    }
+
+    /// Result sharing is a local preference. A person can revoke consent even if samplehost
+    /// is offline or a call is in progress. Re-enabling never requeues a previous result.
+    func setSharing(_ enabled: Bool, replacing expected: PhoneSetup) throws -> PhoneSetup {
+        try checkSetup(expected)
+        guard !changingSetup, !placing else { throw samplehostError.refused("Wait for the current change to finish.") }
+        var next = expected
+        next.sendResults = enabled
+        try store.save(next, for: accountID)
+        if next != expected { setupRevision += 1 }
+        if !enabled { cancelPendingResults() }
+        return next
+    }
+
+    /// The UI has confirmed local deletion. Never lose the ability to end a call in progress.
+    func disconnect(_ expected: PhoneSetup) throws {
+        try checkSetup(expected)
+        try eraseDisconnectedAccount()
+    }
+
+    /// Offer recovery only for damaged local data. Never clear a locked or newly recovered item.
+    func disconnectUnreadableSetup() throws {
+        do {
+            _ = try readSetup()
+            throw samplehostError.refused("Phone settings changed. Refresh before disconnecting.")
+        } catch PhoneKeyStoreError.unreadable {
+            try eraseDisconnectedAccount()
+        }
+    }
+
+    private func eraseDisconnectedAccount() throws {
+        guard !signedOut, !hasActiveCall, !changingSetup else {
+            throw samplehostError.refused("Finish the current call or setup change before disconnecting.")
+        }
+        guard store.delete(for: accountID) else {
+            throw samplehostError.refused("Couldn’t remove the key from this device. Try again.")
+        }
+        setupRevision += 1
+        stopAndClear()
+        forgetHistory()
+        setupNeedsAttention = false
+    }
     var hasActiveCall: Bool { placing || calls.contains(where: \.active) }
     /// Any call still watched (on, or its outcome or result not done yet).
     var watching: Bool { calls.contains { !$0.done } }
@@ -224,7 +425,21 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
 
     private var api: samplehostAPI? { setup.map { makeAPI($0.apiKey) } }
     private func index(_ id: String) -> Int? { calls.firstIndex { $0.id == id } }
-    private func save() { history?.save(calls, for: accountID) }
+    @discardableResult private func save() -> Bool {
+        guard !signedOut else { return false }
+        guard let history else { return true }
+        let ok = calls.isEmpty ? history.delete(for: accountID) : history.save(calls, for: accountID)
+        historySaveFailed = !ok
+        return ok
+    }
+
+    func retryHistorySave() {
+        guard historySaveFailed, save() else { return }
+        for call in calls where call.result == .pending {
+            guard let send = chatSender(call) else { continue }
+            deliverPending(matching: { $0.id == call.id }, send: send)
+        }
+    }
 
     /// Calls left from an earlier run: one still going (or not settled) is checked again and watched to its end.
     func resume() {
@@ -235,10 +450,10 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     }
 
     /// Re-keys calls filed under a temporary runtime session id once the chat receives its durable `storedSessionId`.
-    func migrateSession(from oldIDs: [String], to storedID: String) {
+    func migrateSession(from oldIDs: [String], to storedID: String, profile: String? = nil) {
         let targets = Set(oldIDs)
         var changed = false
-        for i in calls.indices where targets.contains(calls[i].sessionID) && calls[i].sessionID != storedID {
+        for i in calls.indices where calls[i].belongs(to: profile) && targets.contains(calls[i].sessionID) && calls[i].sessionID != storedID {
             calls[i].sessionID = storedID
             changed = true
         }
@@ -247,51 +462,66 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
 
     // MARK: Dial
 
-    /// Dials after the owner confirmed. First makes the assistant's recording match Settings (and auto-tunes suboptimal
-    /// voice settings; a recording mismatch blocks the call). Throws a readable failure; a retry of the same intent
-    /// reuses its command_id.
     @discardableResult
     func place(sessionID: String, profile: String? = nil, to: String, purpose: String,
                voicemail: PhoneVoicemailChoice = .hangUp, suggested: Bool = false, name: String? = nil,
-               botName: String? = nil, callingOwner: Bool = false, greeting: String? = nil,
+               botName: String? = nil, callingOwner: Bool? = nil, greeting: String? = nil,
                chatContext: String? = nil) async throws -> String {
-        guard let setup, setup.ready, let from = setup.fromNumber, let connection = setup.connectionID,
-              let assistant = setup.assistantID else {
-            throw samplehostError.provider("Phone Calls isn't set up. Connect samplehost in Settings first.")
+        guard let setup else { throw samplehostError.refused("Finish setting up Phone Calls first.") }
+        let intent = try PhoneStartIntent.review(setup: setup, session: sessionID, profile: profile, to: to, purpose: purpose,
+                                                 voicemail: voicemail, name: name, botName: botName, callingOwner: callingOwner,
+                                                 greeting: greeting, chatContext: chatContext, sendResult: setup.sendsResults)
+        return try await place(intent, suggested: suggested)
+    }
+
+    /// Never dial with settings that were changed in another window after the user reviewed the call.
+    @discardableResult
+    func place(_ intent: PhoneStartIntent, suggested: Bool) async throws -> String {
+        guard !changingSetup else { throw samplehostError.refused("Wait for Phone Calls settings to finish saving.") }
+        guard !signedOut, !setupNeedsAttention, let setup, setup.ready,
+              intent.setupRevision == nil || intent.setupRevision == setupRevision,
+              intent.settings == PhoneSettingsDraft(setup) else {
+            throw samplehostError.refused("Phone settings changed. Go back and review the call again.")
         }
+        guard !hasActiveCall else { throw samplehostError.refused("Another call is still going. Hang it up first.") }
+        let checked = try PhoneStartIntent.review(setup: setup, session: intent.session, profile: intent.profile,
+                                                  to: intent.destination, purpose: intent.goal, voicemail: intent.voicemail,
+                                                  name: intent.name, botName: intent.botName, callingOwner: intent.callingOwner,
+                                                  greeting: intent.greeting, chatContext: intent.chatContext, sendResult: intent.sendResult,
+                                                  setupRevision: intent.setupRevision)
+        guard checked == intent else { throw samplehostError.refused("Review the call again before dialing.") }
         let api = makeAPI(setup.apiKey)
-        guard !hasActiveCall else { throw samplehostError.provider("Another call is still going. Hang it up first.") }
         placing = true
         defer { placing = false }
-        let prepared = await Result.of { try await api.prepareAssistantForCall(assistantID: assistant, recording: setup.records) }
-        if case .failure(let error) = prepared {
-            throw samplehostError.refused("The call wasn't placed: couldn't make the assistant's recording match Settings. " + phoneMessage(error))
+        do {
+            try await api.prepareAssistantForCall(assistantID: intent.settings.assistant, recording: setup.records)
+        } catch {
+            throw samplehostError.refused("The call wasn't placed. Couldn’t verify the assistant and recording preference. " + phoneMessage(error))
         }
-        let effectiveSelf = callingOwner
-            || PhoneAskOwner.infersCallingOwner(ownerName: setup.name, calleeName: name ?? "", purpose: purpose)
-        let commandID = dialRetry.id(for: PhoneStartIntent(session: sessionID, destination: to, goal: purpose,
-                                                           voicemail: voicemail, name: name, callingOwner: effectiveSelf,
-                                                           greeting: greeting, chatContext: chatContext))
-        let request = PhoneDialRequest(to: to, from: from, connectionID: connection, assistantID: assistant,
-                                       purpose: purpose, commandID: commandID, ownerName: setup.name,
-                                       calleeName: name ?? "", botName: botName ?? "", callingOwner: effectiveSelf,
-                                       greeting: greeting ?? "", chatContext: chatContext ?? "",
-                                       recorded: setup.records, voicemail: voicemail)
-        let spokenGreeting = PhoneAskOwner.greeting(for: request)
+        try checkSetup(setup)
+        try Task.checkCancellation()
+        let request = intent.request(commandID: dialRetry.id(for: intent))
         let dialed = try await api.dial(request, now: now())
-        dialRetry.completed()
         let id = dialed.call_control_id
+        guard !signedOut else {
+            // A sign-out racing the POST must not leave a newly billed call unattended.
+            try? await api.hangup(callControlID: id, commandID: UUID().uuidString)
+            throw samplehostError.refused("Signed out.")
+        }
+        dialRetry.completed()
         if index(id) == nil {
-            var record = PhoneCallRecord(id: id, sessionID: sessionID, profile: profile, to: to, purpose: purpose,
-                                         placedAt: now(), hangupCommandID: UUID().uuidString)
+            var record = PhoneCallRecord(id: id, sessionID: intent.session, profile: intent.profile, to: intent.destination,
+                                         purpose: intent.goal, placedAt: now(), hangupCommandID: UUID().uuidString)
             record.legID = dialed.call_leg_id
             record.samplehostSessionID = dialed.call_session_id
             record.recorded = setup.records
-            record.name = name
-            record.botName = botName.flatMap { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
-            record.callingOwner = effectiveSelf
-            record.openingGreeting = spokenGreeting
-            record.voicemailChoice = voicemail
+            if !intent.sendResult || !setup.sendsResults { record.result = .off }
+            record.name = intent.name
+            record.botName = intent.botName.flatMap { let t = $0.trimmingCharacters(in: .whitespacesAndNewlines); return t.isEmpty ? nil : t }
+            record.callingOwner = intent.callingOwner
+            record.openingGreeting = intent.openingLine
+            record.customGreeting = intent.greeting
+            record.voicemailChoice = intent.voicemail
             record.suggested = suggested
             calls.append(record)
             save()
@@ -304,10 +534,10 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     // MARK: Watching
 
     private func startPolling(_ id: String) {
-        guard autoPoll, pollers[id] == nil else { return }
+        guard !signedOut, autoPoll, pollers[id] == nil else { return }
         pollers[id] = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, let call = self.call(id), !call.done else { break }
+                guard let self, let call = self.call(id), !call.done, self.setup != nil else { break }
                 await self.refresh(id)
                 guard let after = self.call(id), !after.done else { break }
                 let delay: Duration = after.active
@@ -341,7 +571,9 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         guard let api, let start = call(id), !start.done, refreshing.insert(id).inserted else { return }
         defer { refreshing.remove(id) }
 
-        let shouldReadConversation = !(start.state == .ended && start.settled)
+        // A hangup event can arrive before the final batch of speech. Keep reading during
+        // the quiet window even when the outcome is final or chat delivery was opted out.
+        let shouldReadConversation = start.active || !start.settled || start.transcriptFinished == false || start.result == .none
             || (start.summaryFinished == false && start.conversationID == nil)
         let shouldReadStatus = start.active || (start.state == .ended && start.duration == nil)
         let every = start.active ? eventsEvery : eventsAfterEndEvery
@@ -384,7 +616,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         let summaryResult = await summaryTask
 
         if let conversationResult {
-            await applyConversation(conversationResult.id, messages: conversationResult.messages, to: id, api: api)
+            applyConversation(conversationResult.id, messages: conversationResult.messages, to: id)
         }
 
         var justOver = false
@@ -439,6 +671,10 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
 
         judge(id)
         await hangupOrphanedAssistant(id, api)
+        if call(id)?.active == true {
+            alertIfUnseen(id)
+            await answerRepeat(id, api)
+        }
 
         if let summaryResult {
             applySummary(summaryResult, to: id)
@@ -458,7 +694,17 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
             .flatMap(\.occurredAt).map { now().timeIntervalSince($0) >= 15 } ?? false
         guard startFailed || staleConversationEnded else { return }
         let commandID = calls[i].hangupCommandID
-        _ = await Result.of { try await api.hangup(callControlID: id, commandID: commandID) }
+        let before = calls[i].state
+        calls[i].state = .ending
+        do {
+            try await api.hangup(callControlID: id, commandID: commandID)
+        } catch {
+            guard let j = index(id), calls[j].state == .ending else { return }
+            calls[j].state = before
+            calls[j].issue = "Couldn’t end the call. It may still be billed. " + phoneMessage(error)
+            calls[j].failedAction = .hangUp
+            return
+        }
         guard let j = index(id) else { return }
         if startFailed, calls[j].endNote == nil { calls[j].endNote = "Voice Assistant Couldn't Start" }
         markOver(id, local: nil)
@@ -503,7 +749,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     }
 
     private func applyConversation(_ found: Result<String?, Error>, messages read: Result<[samplehostMessage], Error>?,
-                                   to id: String, api: samplehostAPI) async {
+                                   to id: String) {
         guard case .success(let conversation?) = found else {
             if case .failure(let error) = found, let i = index(id) { calls[i].watchIssue = phoneMessage(error) }
             else if let i = index(id) { calls[i].watchIssue = nil }
@@ -521,7 +767,6 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         case .success(let messages):
             calls[i].watchIssue = nil
             apply(PhoneTranscript.read(messages, answered: calls[i].answered), to: id)
-            await answerRepeat(id, api)
         }
     }
 
@@ -548,7 +793,14 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         if call.pendingAnswers != nil { call.pendingAnswers = remainingAnswers }
         if transcript.lines != call.lines { call.lines = transcript.lines; call.transcriptChangedAt = now() }
         call.answered.formUnion(transcript.answeredInConversation)
-        if call.sendingAnswer == nil, call.active { call.question = transcript.question }
+        if call.sendingAnswer == nil, call.active, call.state != .ending {
+            call.question = transcript.question
+            if case let .answer(previous, _) = call.failedAction, previous.id != call.question?.id {
+                call.failedAction = nil
+                call.issue = nil
+                call.answerCommand = nil
+            }
+        }
         for asked in transcript.asked where !call.asked.contains(where: { PhoneTranscript.normalized($0.question) == PhoneTranscript.normalized(asked.text) }) {
             call.asked.append(PhoneQA(question: asked.text, answer: nil))
         }
@@ -568,7 +820,6 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         let changed = call != calls[i]
         calls[i] = call
         if changed { save() }
-        alertIfUnseen(id)
     }
 
     /// A question asked again after the owner already answered it (the model repeated itself, or the repeat arrived in
@@ -578,23 +829,22 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
               calls[i].sendingAnswer == nil,
               let answer = calls[i].asked.first(where: { PhoneTranscript.normalized($0.question) == PhoneTranscript.normalized(question.text) })?.answer
         else { return }
-        let ids = question.ids.filter { !calls[i].answered.contains($0) && !quietlyAnswered.contains($0) }
+        let ids = question.ids.filter { !calls[i].answered.contains($0) }
         calls[i].question = nil
         guard !ids.isEmpty else { return }
-        quietlyAnswered.formUnion(ids)
-        let sent = await Result.of {
+        let command = PhoneMessageCommand(ids: ids, words: answer, retry: calls[i].answerCommand)
+        calls[i].answerCommand = command
+        do {
             try await api.deliverAnswer(callControlID: id, toolCallIDs: ids, question: question.text, answer: answer,
-                                        commandID: UUID().uuidString, quiet: true)
-        }
-        guard let j = index(id) else {
-            if case .failure = sent { quietlyAnswered.subtract(ids) }
-            return
-        }
-        if case .success = sent {
+                                        commandID: command.id, quiet: true)
+            guard let j = index(id) else { return }
             calls[j].answered.formUnion(ids)
+            calls[j].answerCommand = nil
             save()
-        } else {
-            quietlyAnswered.subtract(ids)
+        } catch samplehostError.callEnded {
+            markOver(id, local: nil)
+        } catch {
+            // A later poll may return the same open question. Reuse this command ID.
         }
     }
 
@@ -634,20 +884,24 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     /// goes into the call's chat: now if that chat is open, else the next time it opens (`deliverPending`). Marked
     /// before it is sent, so it is sent at most once, also across relaunches.
     func finishResult(_ id: String) async {
-        guard let i = index(id), calls[i].state == .ended, calls[i].settled, calls[i].result == .none else { return }
-        guard setup?.sendsResults != false else { calls[i].result = .off; save(); return }
+        guard let i = index(id), calls[i].state == .ended, calls[i].settled else { return }
         let overAt = calls[i].overAt ?? calls[i].settledAt ?? now()
         let quietSince = max(calls[i].transcriptChangedAt ?? overAt, overAt)
-        guard now().timeIntervalSince(quietSince) >= resultQuiet || now().timeIntervalSince(overAt) >= resultDeadline else { return }
+        let finalRead = now().timeIntervalSince(overAt) >= resultDeadline
+        guard finalRead || (calls[i].watchIssue == nil && now().timeIntervalSince(quietSince) >= resultQuiet) else { return }
+        if calls[i].transcriptFinished == false {
+            calls[i].transcriptFinished = true
+            save()
+        }
+        guard calls[i].result == .none, let setup else { return }
+        guard setup.sendsResults else { cancelPendingResults(); return }
         if calls[i].summaryFinished == false, calls[i].conversationID != nil {
             let summaryWait = calls[i].insightState == .pending ? summaryResultWait : summaryEmptyWait
             if now().timeIntervalSince(overAt) < summaryWait { return }
         }
         let message = PhoneResultMessage(calls[i])
         if let send = chatSender(calls[i]) {
-            calls[i].result = .sent
-            calls[i].resultFingerprint = PhoneResultCard.fingerprint(message.text)
-            save()
+            guard recordDelivery(i, message: message) else { return }
             AppLog.note("phone", "call result sent to its chat")
             send(message)
         } else {
@@ -657,13 +911,43 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         }
     }
 
+    /// A previous on-disk copy can still be pending. Persist the decision before giving the result to chat.
+    private func recordDelivery(_ i: Int, message: PhoneResultMessage) -> Bool {
+        calls[i].result = .sent
+        calls[i].resultFingerprint = PhoneResultCard.fingerprint(message.text)
+        if save() { return true }
+        calls[i].result = .pending
+        calls[i].resultFingerprint = nil
+        return false
+    }
+
+    /// Chat refused or withdrew a submitted result. Leave the detail in history without auto-retrying.
+    func resultRejected(_ text: String, matching matches: (PhoneCallRecord) -> Bool) {
+        let fingerprint = PhoneResultCard.fingerprint(text)
+        guard !signedOut, let i = calls.lastIndex(where: {
+            $0.result == .sent && $0.resultFingerprint == fingerprint && matches($0)
+        }) else { return }
+        calls[i].result = .failed
+        save()
+    }
+
+    /// Disabling sharing also cancels unsent results. Turning it back on only affects future calls.
+    private func cancelPendingResults() {
+        var changed = false
+        for i in calls.indices where calls[i].result == .pending || calls[i].result == .none {
+            calls[i].result = .off
+            changed = true
+        }
+        if changed { save() }
+    }
+
     /// A chat came on screen (its open settled): results waiting for it go in now.
     func deliverPending(matching matches: (PhoneCallRecord) -> Bool, send: (PhoneResultMessage) -> Void) {
+        guard calls.contains(where: { $0.result == .pending }), let setup, !signedOut else { return }
+        guard setup.sendsResults else { cancelPendingResults(); return }
         for i in calls.indices where calls[i].result == .pending && matches(calls[i]) {
             let message = PhoneResultMessage(calls[i])
-            calls[i].result = .sent
-            calls[i].resultFingerprint = PhoneResultCard.fingerprint(message.text)
-            save()
+            guard recordDelivery(i, message: message) else { return }
             AppLog.note("phone", "waiting call result sent to its chat")
             send(message)
         }
@@ -671,24 +955,28 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
 
     // MARK: The sheet and alerts
 
-    func sheetAppeared(_ sessionID: String) {
-        sheets[sessionID, default: 0] += 1
-        for call in calls(for: sessionID) { if let q = call.question { alerted.formUnion(q.ids) } }
+    func sheetAppeared(_ callID: String) {
+        sheets[callID, default: 0] += 1
+        if let question = call(callID)?.question { alerted[callID, default: []].formUnion(question.ids) }
     }
-    func sheetDisappeared(_ sessionID: String) {
-        sheets[sessionID] = max(0, (sheets[sessionID] ?? 0) - 1)
-        for call in calls(for: sessionID) where !call.done { wake(call.id) }
+
+    func sheetDisappeared(_ callID: String) {
+        let count = (sheets[callID] ?? 0) - 1
+        sheets[callID] = count > 0 ? count : nil
+        wake(callID)
     }
-    func sheetOnScreen(_ sessionID: String) -> Bool { (sheets[sessionID] ?? 0) > 0 && appActive() }
+
+    func sheetOnScreen(_ callID: String) -> Bool { (sheets[callID] ?? 0) > 0 && appActive() }
 
     /// A new question while that call's sheet isn't on screen: a local alert (PhoneAlerts), once per question.
     private func alertIfUnseen(_ id: String) {
-        guard let call = call(id), let question = call.question, !question.ids.allSatisfy(alerted.contains) else { return }
-        alerted.formUnion(question.ids)
+        guard let call = call(id), call.state != .ending, let question = call.question,
+              !question.ids.allSatisfy({ alerted[id]?.contains($0) == true }) else { return }
+        alerted[id, default: []].formUnion(question.ids)
         // A repeat of a question already answered goes back on its own (answerRepeat): nothing to ask.
         let key = PhoneTranscript.normalized(question.text)
         guard !call.asked.contains(where: { PhoneTranscript.normalized($0.question) == key && $0.answer != nil }) else { return }
-        guard !sheetOnScreen(call.sessionID) else { return }
+        guard !sheetOnScreen(id) else { return }
         alert(.question(account: accountID, session: call.sessionID, profile: call.profile, call: id, text: question.text))
     }
 
@@ -702,11 +990,11 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
               calls[i].sendingAnswer == nil, calls[i].question?.id == question.id,
               !calls[i].answered.contains(question.id) else { return }
         let ids = (calls[i].question?.ids ?? question.ids).filter { !calls[i].answered.contains($0) }
-        let commandID = calls[i].answerCommandIDs[question.id] ?? UUID().uuidString
-        calls[i].answerCommandIDs[question.id] = commandID
+        let command = PhoneMessageCommand(ids: ids, words: answer, retry: calls[i].answerCommand)
+        calls[i].answerCommand = command
         calls[i].sendingAnswer = question.id
         let sent = await Result.of {
-            try await api.deliverAnswer(callControlID: id, toolCallIDs: ids, question: question.text, answer: answer, commandID: commandID)
+            try await api.deliverAnswer(callControlID: id, toolCallIDs: ids, question: question.text, answer: answer, commandID: command.id)
         }
         guard let j = index(id) else { return }
         calls[j].sendingAnswer = nil
@@ -715,7 +1003,8 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
             calls[j].answered.formUnion(ids)
             calls[j].question = nil
             calls[j].lastAnswer = answer
-            calls[j].issue = nil
+            calls[j].answerCommand = nil
+            if case .answer = calls[j].failedAction { calls[j].issue = nil; calls[j].failedAction = nil }
             calls[j].pendingAnswers = (calls[j].pendingAnswers ?? []) + [calls[j].pendingYou.count]
             calls[j].pendingYou.append(answer)
             let key = PhoneTranscript.normalized(question.text)
@@ -726,7 +1015,11 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
             }
             save()
         case .failure(let error):
-            if case samplehostError.callEnded = error { markOver(id, local: nil) } else { calls[j].issue = phoneMessage(error) }
+            if case samplehostError.callEnded = error { markOver(id, local: nil) }
+            else if calls[j].question?.id == question.id {
+                calls[j].issue = "Answer didn’t send. " + phoneMessage(error)
+                calls[j].failedAction = .answer(question, answer)
+            }
         }
     }
 
@@ -737,13 +1030,16 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         guard let api, let i = index(id), calls[i].active, calls[i].state != .ending, !words.isEmpty,
               !calls[i].sendingMessage else { return false }
         calls[i].sendingMessage = true
-        calls[i].issue = nil
+        let command = PhoneMessageCommand(words: words, retry: calls[i].messageCommand)
+        calls[i].messageCommand = command
         calls[i].pendingYou.append(words)
-        let sent = await Result.of { try await api.sendOwnerMessage(callControlID: id, text: words, commandID: UUID().uuidString) }
+        let sent = await Result.of { try await api.sendOwnerMessage(callControlID: id, text: words, commandID: command.id) }
         guard let j = index(id) else { return false }
         calls[j].sendingMessage = false
         switch sent {
         case .success:
+            calls[j].messageCommand = nil
+            if case .tell = calls[j].failedAction { calls[j].issue = nil; calls[j].failedAction = nil }
             calls[j].transcriptChangedAt = now()
             save()
             return true
@@ -754,7 +1050,11 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
                 calls[j].pendingYou.remove(at: k)
                 calls[j].pendingAnswers = calls[j].pendingAnswers?.map { $0 > k ? $0 - 1 : $0 }
             }
-            if case samplehostError.callEnded = error { markOver(id, local: nil) } else { calls[j].issue = phoneMessage(error) }
+            if case samplehostError.callEnded = error { markOver(id, local: nil) }
+            else if calls[j].active {
+                calls[j].issue = "Message didn’t send. " + phoneMessage(error)
+                calls[j].failedAction = .tell(words)
+            }
             return false
         }
     }
@@ -772,18 +1072,27 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         case .failure(let error):
             guard calls[j].state == .ending else { return }
             calls[j].state = before
-            calls[j].issue = phoneMessage(error)
+            calls[j].issue = "Couldn’t end the call. It may still be billed. " + phoneMessage(error)
+            calls[j].failedAction = .hangUp
         }
+    }
+
+    /// Stops all active watchdogs, pollers, and sleep timers and clears in-memory call state without network calls.
+    func stopAndClear() {
+        for task in watchdogs.values { task.cancel() }
+        for task in sleepTasks.values { task.cancel() }
+        for task in pollers.values { task.cancel() }
+        watchdogs = [:]; sleepTasks = [:]; pollers = [:]
+        refreshing = []; eventsReadAt = [:]; alerted = [:]; sheets = [:]
+        placing = false
+        dialRetry.completed()
+        calls = []
     }
 
     /// Hangs up every live call (Disconnect), then forgets them.
     func endAll() async {
         for call in calls where call.active { await hangup(call.id) }
-        for task in watchdogs.values { task.cancel() }
-        for task in sleepTasks.values { task.cancel() }
-        for task in pollers.values { task.cancel() }
-        watchdogs = [:]; sleepTasks = [:]; pollers = [:]
-        calls = []
+        if !hasActiveCall { stopAndClear() }
     }
 
     /// Settings › Clear call history: every ended call goes (one still on stays).
@@ -793,7 +1102,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
             pollers.removeValue(forKey: call.id)?.cancel()
         }
         calls.removeAll { !$0.active }
-        if calls.isEmpty { history?.delete(for: accountID) } else { save() }
+        save()
     }
 
     func deleteCall(_ id: String) {
@@ -802,12 +1111,12 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         pollers.removeValue(forKey: id)?.cancel()
         eventsReadAt[id] = nil
         calls.remove(at: i)
-        if calls.isEmpty { history?.delete(for: accountID) } else { save() }
+        save()
     }
 
     /// Settings › Disconnect: the account's saved calls go with its key.
     func forgetHistory() {
-        history?.delete(for: accountID)
+        historySaveFailed = history?.delete(for: accountID) == false
     }
 
     /// The call is over: as samplehost says (`local` nil) or because the app hung up. Its outcome is read after this.
@@ -817,9 +1126,15 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         if calls[i].overAt == nil {
             calls[i].overAt = now()
             calls[i].summaryFinished = false
+            calls[i].transcriptFinished = false
         }
         if let local, calls[i].localEnd == nil { calls[i].localEnd = local; calls[i].endNote = local.note }
         calls[i].question = nil
+        calls[i].issue = nil
+        calls[i].failedAction = nil
+        calls[i].messageCommand = nil
+        calls[i].answerCommand = nil
+        alerted[id] = nil
         watchdogs.removeValue(forKey: id)?.cancel()
         save()
         wake(id)
@@ -827,6 +1142,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
 
     /// The app-side backup for `time_limit_secs`: hangs up at `phoneHangupDeadline` while the app runs.
     private func startWatchdog(_ id: String) {
+        guard !signedOut else { return }
         watchdogs[id]?.cancel()
         watchdogs[id] = Task { [weak self] in
             while !Task.isCancelled {

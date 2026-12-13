@@ -253,12 +253,57 @@ nonisolated enum ConnectionTargetState: String, Sendable {
     case notConnected = "not_connected"
 }
 
+/// [v1.0.2] Action verb on a `ConnectionOperationTarget` (`ConnectionTargetAction`).
+nonisolated enum ConnectionTargetAction: String, Sendable {
+    case authorize, connect, disable, enable, install, reconnect, remove
+}
+
+/// [v1.0.2] Scrubbed MCP launch preview (`ConnectionTargetLaunch`, including `previous_target` diff on updates).
+nonisolated struct ConnectionTargetLaunch: Sendable, Equatable {
+    var kind: String
+    var target: String
+    var env: [String] = []
+    var cwd: String? = nil
+    var previousTarget: String? = nil
+
+    var hasTargetDiff: Bool {
+        guard let previousTarget, !previousTarget.isEmpty else { return false }
+        return previousTarget != target
+    }
+
+    static func decode(_ value: JSONValue?) -> ConnectionTargetLaunch? {
+        guard let obj = value?.object,
+              let kind = ManagedWire.text(obj["kind"]),
+              let target = ManagedWire.text(obj["target"]) else { return nil }
+        return ConnectionTargetLaunch(
+            kind: kind,
+            target: target,
+            env: (obj["env"]?.array ?? []).compactMap { ManagedWire.text($0) },
+            cwd: ManagedWire.text(obj["cwd"]),
+            previousTarget: ManagedWire.text(obj["previous_target"])
+        )
+    }
+}
+
 nonisolated struct ConnectionTarget: Sendable, Equatable {
     var name: String
     var state: ConnectionTargetState
     var detail: String
     var connectURL: String?
     var connectionId: String
+    // [v1.0.2] MCP / connector operation card fields (`ConnectionOperationTarget`).
+    var action: ConnectionTargetAction? = nil
+    var launch: ConnectionTargetLaunch? = nil
+    var tools: [String] = []
+    var toolCount: Int? = nil
+    var toolsListing: String? = nil
+    var serverInstructions: String? = nil
+    var isUpdate: Bool = false
+    var isDisabled: Bool = false
+    var isRemoved: Bool = false
+    var hint: String? = nil
+
+    var effectiveToolCount: Int { toolCount ?? tools.count }
 }
 
 nonisolated struct ConnectionOperation: Sendable, Equatable {
@@ -291,6 +336,12 @@ nonisolated struct ConnectionOperation: Sendable, Equatable {
             let reissued = target.state == .initiated && held.state != .initiated
             if row.connectURL == nil, !reissued, target.state == .initiated { row.connectURL = held.connectURL }
             if row.connectionId.isEmpty { row.connectionId = held.connectionId }
+            if row.action == nil { row.action = held.action }
+            if row.launch == nil { row.launch = held.launch }
+            if row.tools.isEmpty && !held.tools.isEmpty { row.tools = held.tools }
+            if row.toolCount == nil { row.toolCount = held.toolCount }
+            if row.toolsListing == nil { row.toolsListing = held.toolsListing }
+            if row.serverInstructions == nil { row.serverInstructions = held.serverInstructions }
             return row
         }
         return next
@@ -387,7 +438,17 @@ nonisolated enum ManagedWire {
             guard let name = text(row["name"]) else { return nil }
             return ConnectionTarget(name: name, state: ConnectionTargetState(rawValue: text(row["state"]) ?? "") ?? .pending,
                                     detail: text(row["detail"]) ?? "", connectURL: text(row["connect_url"]),
-                                    connectionId: text(row["connection_id"]) ?? "")
+                                    connectionId: text(row["connection_id"]) ?? "",
+                                    action: text(row["action"]).flatMap(ConnectionTargetAction.init(rawValue:)),
+                                    launch: ConnectionTargetLaunch.decode(row["launch"]),
+                                    tools: (row["tools"]?.array ?? []).compactMap { text($0) },
+                                    toolCount: row["tool_count"]?.int,
+                                    toolsListing: text(row["tools_listing"]),
+                                    serverInstructions: text(row["server_instructions"]),
+                                    isUpdate: row["update"]?.bool ?? false,
+                                    isDisabled: row["disabled"]?.bool ?? false,
+                                    isRemoved: row["removed"]?.bool ?? false,
+                                    hint: text(row["hint"]))
         }
         return ConnectionOperation(opId: opId, connectors: connectors.isEmpty ? targets.map(\.name) : connectors, seq: value["seq"]?.int ?? 0,
                                    deadlineAt: value["deadline_at"]?.double ?? 0,

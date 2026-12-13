@@ -88,7 +88,12 @@ extension ChatViewController {
     }
 
     func deleteQueued(_ id: String) {
-        guard let queue = session as? ChatQueueing, let item = queue.queuedMessages.first(where: { $0.id == id }) else { return }
+        guard let queue = session as? ChatQueueing, queue.canDiscardQueued(id) else { return }
+        if queue.serverQueuedMessages.contains(where: { $0.id == id }) {
+            queue.discardQueued(id)
+            return
+        }
+        guard let item = queue.queuedMessages.first(where: { $0.id == id }) else { return }
         let discard = { [weak self, weak queue] in
             if queue?.queueEditingId == id { self?.cancelQueueEdit() }
             queue?.discardQueued(id)

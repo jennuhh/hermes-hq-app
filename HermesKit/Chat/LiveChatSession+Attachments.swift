@@ -82,9 +82,18 @@ extension LiveChatSession {
         AppLog.trace("send", "send \(AppLog.tag(localId)): waiting for \(attachments.count) uploads (\(attachments.map { "\($0.kind)" }.joined(separator: ",")))")
         // Stop wakes these waits (`stop()` → `interruptWaits`), so a send still uploading withdraws at once.
         inFlightAttachments[localId] = ids
-        defer { inFlightAttachments[localId] = nil }
+        let mediaIDs = attachments.filter { $0.kind != .link }.map(\.id)
+        defer {
+            inFlightAttachments[localId] = nil
+            center.setSendStage(nil, for: mediaIDs)
+        }
         var staged: [String: StagedFile] = [:]
         for a in attachments {
+            if a.kind == .image, ModelMutation.isAuthority(client),
+               case .waiting? = center.items[a.id]?.upload { continue }
+            if center.items[a.id]?.isUploaded != true, let index = mediaIDs.firstIndex(of: a.id) {
+                center.setSendStage("Uploading \(index + 1) of \(mediaIDs.count)", for: mediaIDs)
+            }
             let uploaded = await center.awaitUploaded(a.id, retryFailed: true)
             // Stop first: an interrupted wait is a withdrawn send, never a refusal.
             if stopEpoch != epoch { center.sendEnded(ids); return .stopped }
@@ -98,10 +107,47 @@ extension LiveChatSession {
                 return .refused(error.reason)
             }
         }
+        if account.isOpenClaw {
+            let policy = (client as? any OpenClawNativeRPC)?.openClawHandshake ?? .empty
+            var remaining = OpenClawChatAttachments.budget(policy)
+            var sent = AttachedSend()
+            sent.viaAuthority = true  // bytes travel with this send, no remote state to detach or recreate
+            for attachment in attachments {
+                let item = center.items[attachment.id] ?? attachment
+                if item.kind == .link {
+                    sent.fileRefs.append(item.name)
+                    sent.storedPaths[item.id] = item.name
+                    continue
+                }
+                guard let url = center.staging.url(for: item), let lease = center.staging.lease(item.id) else {
+                    center.sendEnded(ids)
+                    return .refused("Couldn’t read “\(item.name)”. Attach it again.")
+                }
+                defer { lease.end() }
+                do {
+                    let wire = try await OpenClawChatAttachments.encode(item, at: url, policy: policy, remaining: remaining)
+                    if stopEpoch != epoch || liveAttachmentCenter !== center || Task.isCancelled || !lease.canPublish {
+                        center.sendEnded(ids)
+                        return .stopped
+                    }
+                    remaining -= wire["sizeBytes"]?.int ?? 0
+                    sent.submitAttachments.append(wire)
+                    let key = OpenClawChatAttachments.cacheKey(item)
+                    sent.storedPaths[item.id] = key
+                    if item.kind == .image { sent.photos.append((item.id, key)) }
+                } catch {
+                    center.sendEnded(ids)
+                    if stopEpoch != epoch || liveAttachmentCenter !== center || Task.isCancelled || !lease.canPublish { return .stopped }
+                    return .refused(error.localizedDescription)
+                }
+            }
+            return .ready(sent)
+        }
         AppLog.trace("send", "send \(AppLog.tag(localId)): uploads ready, \(AppLog.ms(since: attachStart)) ms")
         var resumed = false
         while true {
             if runtimeSessionId == nil {
+                center.setSendStage("Connecting…", for: mediaIDs)
                 do { try await resumeNow() } catch {
                     center.sendEnded(ids)
                     if stopEpoch != epoch { return .stopped }
@@ -112,22 +158,36 @@ extension LiveChatSession {
             var sent = AttachedSend()
             sent.viaAuthority = ModelMutation.isAuthority(client)   // [authority]
             var stale = false
+            // No negotiated atomic batch in the gateway contract. Serial attaches preserve
+            // tray order and give us the exact prefix to detach on refusal.
             for a in attachments {
                 if stopEpoch != epoch {
                     await detachPhotos(sent)
                     center.sendEnded(ids)
                     return .stopped
                 }
-                guard let file = staged[a.id] else { continue }
                 if a.kind == .link {                  // nothing to attach: its `@url:` line is the first line of the prompt (L390)
                     if let ref = a.refText { sent.fileRefs.append(ref) }
                     continue
                 }
+                if let index = mediaIDs.firstIndex(of: a.id) {
+                    center.setSendStage("Attaching \(index + 1) of \(mediaIDs.count)", for: mediaIDs)
+                }
                 let result: Result<AttachmentSender.Attached, AttachmentSender.AttachFailure>
                 if a.kind == .image, sent.viaAuthority {
                     // [authority] The phone's own copy goes up as bytes (tester log 2026-11-14: every photo "Session not found").
-                    let local = center.staging.url(for: center.items[a.id] ?? a)
-                    let data: Data? = await Task.detached(priority: .userInitiated) { local.flatMap { try? Data(contentsOf: $0) } }.value
+                    guard let local = center.staging.url(for: center.items[a.id] ?? a),
+                          let lease = center.staging.lease(a.id) else {
+                        center.sendEnded(ids)
+                        return .refused("This attachment is no longer on this phone.")
+                    }
+                    let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: local) }.value
+                    let canPublish = lease.canPublish
+                    lease.end()
+                    guard stopEpoch == epoch, !Task.isCancelled, liveAttachmentCenter === center, canPublish else {
+                        center.sendEnded(ids)
+                        return .stopped
+                    }
                     guard let data, !data.isEmpty else {
                         AppLog.note("send", "send \(AppLog.tag(localId)): photo \(AppLog.tag(a.id)) has no copy on this phone, send refused")
                         center.sendEnded(ids)
@@ -140,10 +200,34 @@ extension LiveChatSession {
                     case .failure(let failure):
                         result = .failure(failure)
                     }
-                } else if a.kind == .image {
-                    result = await AttachmentSender.attachImage(client: client, session: rid, path: file.path, name: a.name, profile: profileParam)
                 } else {
-                    result = await AttachmentSender.attachFile(client: client, session: rid, path: file.path, name: a.name, profile: profileParam)
+                    // A resume may have switched an authority connection back to classic.
+                    // Demand a real path then, never silently drop that attachment.
+                    if staged[a.id] == nil {
+                        let upload = await center.awaitUploaded(a.id, retryFailed: true)
+                        if stopEpoch != epoch || Task.isCancelled {
+                            await detachPhotos(sent)
+                            center.sendEnded(ids)
+                            return .stopped
+                        }
+                        switch upload {
+                        case .success(let file): staged[a.id] = file
+                        case .failure(let failure):
+                            await detachPhotos(sent)
+                            center.sendEnded(ids)
+                            return .refused(failure.reason)
+                        }
+                    }
+                    guard let file = staged[a.id] else {
+                        await detachPhotos(sent)
+                        center.sendEnded(ids)
+                        return .refused("This attachment is no longer on this phone.")
+                    }
+                    if a.kind == .image {
+                        result = await AttachmentSender.attachImage(client: client, session: rid, path: file.path, name: a.name, profile: profileParam)
+                    } else {
+                        result = await AttachmentSender.attachFile(client: client, session: rid, path: file.path, name: a.name, profile: profileParam)
+                    }
                 }
                 switch result {
                 case .success(let done):
@@ -153,11 +237,11 @@ extension LiveChatSession {
                         let stored = done.storedPath
                         sent.photos.append((a.id, stored))
                         sent.storedPaths[a.id] = stored
-                        if stored != file.path { setUploadedPath(localId, draftId: a.id, path: stored) }
+                        if stored != staged[a.id]?.path { setUploadedPath(localId, draftId: a.id, path: stored) }
                     } else {
                         if let ref = done.refText { sent.fileRefs.append(ref) }
                         sent.storedPaths[a.id] = done.refText.flatMap(AttachmentSender.refPath) ?? done.storedPath
-                        if AttachmentStager.stagedCopyReleased(uploaded: done.uploaded, storedPath: done.storedPath, folder: file.folder) {
+                        if let file = staged[a.id], AttachmentStager.stagedCopyReleased(uploaded: done.uploaded, storedPath: done.storedPath, folder: file.folder) {
                             sent.releasedFolders.append(file.folder)
                         }
                     }
@@ -198,7 +282,11 @@ extension LiveChatSession {
         if sent.viaAuthority { return nil }   // [authority] the photos ride on the submit itself: nothing was queued
         guard let rid = runtimeSessionId else { return "Couldn’t reach this chat." }
         var attached: [(id: String, path: String)] = []
-        for photo in sent.photos {
+        let ids = sent.photos.map(\.id)
+        let center = liveAttachmentCenter
+        defer { center?.setSendStage(nil, for: ids) }
+        for (index, photo) in sent.photos.enumerated() {
+            center?.setSendStage("Attaching \(index + 1) of \(ids.count)", for: ids)
             let name = MediaKinds.name(ofPath: photo.path, image: true)
             let result = await AttachmentSender.attachImage(client: client, session: rid, path: photo.path, name: name, profile: profileParam)
             if case .failure = result { AppLog.note("send", "reattach of photo \(AppLog.tag(photo.id)) on new rt \(AppLog.tag(rid)) failed; \(attached.count) reattached, send refused") }

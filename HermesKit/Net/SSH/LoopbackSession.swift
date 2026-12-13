@@ -30,10 +30,13 @@ nonisolated enum LoopbackSession {
 
     /// Reads the page at the gateway's root for its token. nil: Hermes answered without one (its gate is on).
     /// Throws when nothing answered, or what answered isn't a page at all.
-    static func read(base: URL, transport: HTTPTransport, timeout: TimeInterval = 15) async throws -> String? {
+    static func read(base: URL, transport: HTTPTransport, sshRoute: SSHTunnelRoute? = nil, timeout: TimeInterval = 15) async throws -> String? {
         var request = URLRequest(url: try GatewayAddress.endpoint(base: base, path: "/"), timeoutInterval: timeout)
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         request.httpShouldHandleCookies = false
+        if let sshRoute {
+            request = try sshRoute.tunnels.authorizeRequest(request, forSavedPort: sshRoute.savedLocalPort)
+        }
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await transport.data(for: request, pool: .bulk, ceiling: 4 << 20) }
         catch { throw GatewayFailure.from(error) }

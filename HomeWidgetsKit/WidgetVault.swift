@@ -23,9 +23,11 @@ nonisolated enum WidgetVault {
 
     static func service(_ name: String) -> String { (testPrefix ?? prefix) + name }
 
-    private static func query(_ service: String, _ account: String?) -> [String: Any] {
-        var item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+    private static func query(_ service: String, _ account: String?, group: String? = KeychainGroups.group(for: .widgets)) -> [String: Any] {
+        var item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                   kSecAttrSynchronizable as String: false]
         if let account { item[kSecAttrAccount as String] = account }
+        if let group { item[kSecAttrAccessGroup as String] = group }
         return item
     }
 
@@ -34,12 +36,21 @@ nonisolated enum WidgetVault {
     static func write(_ data: Data, service: String, account: String) -> Bool {
         let item = query(service, account)
         let status = SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var add = item
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let saved: Bool
+        if status == errSecSuccess {
+            saved = true
+        } else if status == errSecItemNotFound {
+            var add = item
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            saved = SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        } else {
+            saved = false
+        }
+        if saved, let legacy = KeychainGroups.legacyAppGroup(migratingTo: .widgets) {
+            SecItemDelete(query(service, account, group: legacy) as CFDictionary)
+        }
+        return saved
     }
 
     static func read(service: String, account: String) -> Data? {
@@ -47,26 +58,77 @@ nonisolated enum WidgetVault {
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        if SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
+            return data
+        }
+        guard let legacy = KeychainGroups.legacyAppGroup(migratingTo: .widgets) else { return nil }
+        var legacyItem = query(service, account, group: legacy)
+        legacyItem[kSecReturnData as String] = true
+        legacyItem[kSecMatchLimit as String] = kSecMatchLimitOne
+        var legacyOut: CFTypeRef?
+        guard SecItemCopyMatching(legacyItem as CFDictionary, &legacyOut) == errSecSuccess,
+              let data = legacyOut as? Data else { return nil }
+        var add = query(service, account)
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(add as CFDictionary, nil)
+        if added == errSecSuccess || added == errSecDuplicateItem {
+            SecItemDelete(query(service, account, group: legacy) as CFDictionary)
+        }
+        return data
     }
 
     /// The accounts (item names) kept under `service`.
     static func accounts(service: String) -> [String] {
-        var all = query(service, nil)
-        all[kSecReturnAttributes as String] = true
-        all[kSecMatchLimit as String] = kSecMatchLimitAll
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(all as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+        var names = Set<String>()
+        func collect(in group: String?) {
+            var all = query(service, nil, group: group)
+            all[kSecReturnAttributes as String] = true
+            all[kSecMatchLimit as String] = kSecMatchLimitAll
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(all as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
+            for item in items {
+                if let account = item[kSecAttrAccount as String] as? String { names.insert(account) }
+            }
+        }
+        collect(in: KeychainGroups.group(for: .widgets))
+        if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .widgets) {
+            collect(in: legacy)
+        }
+        return Array(names)
     }
 
     static func delete(service: String, account: String) {
         SecItemDelete(query(service, account) as CFDictionary)
+        if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .widgets) {
+            SecItemDelete(query(service, account, group: legacy) as CFDictionary)
+        }
     }
 
     static func deleteAll(service: String) {
         SecItemDelete(query(service, nil) as CFDictionary)
+        if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .widgets) {
+            SecItemDelete(query(service, nil, group: legacy) as CFDictionary)
+        }
+    }
+
+    // MARK: Lock-screen preview preference (mirrored from NotificationPrefs.previews)
+
+    static let previewsService = "previews"
+    static let previewsAccount = "show"
+
+    /// Mirrors `NotificationPrefs.previews` (Settings › Notifications › Show Previews) into the `.widgets`
+    /// Keychain group so widgets and Live Activities can honor it without App Group `UserDefaults`.
+    static func showPreviews() -> Bool {
+        guard let data = read(service: service(previewsService), account: previewsAccount), data.count == 1 else {
+            return true
+        }
+        return data[0] != 0
+    }
+
+    @discardableResult
+    static func setShowPreviews(_ on: Bool) -> Bool {
+        write(Data([on ? 1 : 0]), service: service(previewsService), account: previewsAccount)
     }
 
     // MARK: Codable items

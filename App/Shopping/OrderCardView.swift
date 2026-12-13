@@ -58,13 +58,16 @@ nonisolated enum OrderCardLayout {
         return value < 0 ? "−" + text : text
     }
 
-    /// "Ship to", "Pay with", "Arrives": the lines under the total that the bot gave.
+    /// "Ship to", "Pay with", "Arrives", and (when present) "Approve at": the lines under the total.
     static func details(_ o: ShoppingCards.Order) -> [(label: String, value: String)] {
         var out: [(String, String)] = []
         let ship = [o.shipName, o.shipAddress].filter { !$0.isEmpty }.joined(separator: ", ")
         if !ship.isEmpty { out.append(("Ship to", ship)) }
         if !o.payWith.isEmpty { out.append(("Pay with", o.payWith)) }
         if !o.arrives.isEmpty { out.append(("Arrives", o.arrives)) }
+        if let target = o.approveURL.flatMap(PaymentApproval.displayTarget) {
+            out.append(("Approve at", target))
+        }
         return out
     }
 

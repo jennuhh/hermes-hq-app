@@ -1,5 +1,5 @@
-// The More tab's root (docs/spec/1x-pages.md §1.2): grouped rows, each a 29 pt rounded-square icon tile, a Body title
-// and a chevron; a row pushes its page on More's own stack (the tab bar stays). Only rows that work are listed; other
+// The More tab's root (docs/spec/1x-pages.md §1.2). Rows and iPhone tiles share one snapshot and
+// push their pages on More's own stack (the tab bar stays). Only rows that work are listed; other
 // streams add theirs with `PagesTabs.registerMoreSection`.
 
 import UIKit
@@ -8,8 +8,10 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     private let sections: () -> [MoreSection]
     private var current: [(section: MoreSection, rows: [MoreRow])] = []
     private var collectionView: UICollectionView!
+    private var presentations: [MoreLauncher.Section] = []
+    private var details: [String: String] = [:]
+    private var layoutButton: UIBarButtonItem?
     private var dataSource: UICollectionViewDiffableDataSource<String, String>!
-    /// [morepages] More search behind the bar's magnifier (docs/spec/3x-morepages.md §18): App/Pages/More/MoreSearchUI.swift.
     private var searchUI: MoreSearchUI?
     private var notificationTokens: [NSObjectProtocol] = []
 
@@ -17,7 +19,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
     }
     /// ⌘F on More, and ⌘K (Open Quickly) from anywhere: the bar's search opened with the caret in it.
-    func openSearchFromKeyboard() { searchUI?.capsule?.openSearch() }
+    func openSearchFromKeyboard() { searchUI?.openSearch() }
     /// [mac] Open Quickly's finder and opener (`MacOpenQuickly`): More's own search, so a result opens as it does here.
     var quickSearch: MoreSearchUI? { searchUI }
 
@@ -42,12 +44,20 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         config.backgroundColor = .clear
         // [compact] iOS's own list, with the section gaps closer (as the SwiftUI pages' compact section spacing).
         let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
+            if let self, self.presentations.indices.contains(index),
+               let section = MoreLauncher.layout(self.presentations[index], width: environment.container.effectiveContentSize.width) {
+                self.addLinksIfLast(to: section, index: index)
+                return ScrollBarLane.keep(section)
+            }
             // [soft-cards] Owner 2026-11-13: "Stuff is just not consistent." On Soft Cards the groups stood 22, 5 and 5 pt
             // apart: a group's name is set over its top inset, so a named group's card began right under the one
             // above, and an unnamed group kept an empty header's room. On cards every group is one `sectionSpacing`
             // under the last, a name stands straight over its rows, and a group with no name has no header at all.
             let onCards = BackdropCards.on(self)
-            func named(_ at: Int) -> Bool { self.map { at >= 0 && at < $0.current.count && $0.current[at].section.header != nil } ?? false }
+            @MainActor func named(_ at: Int) -> Bool {
+                guard let self, current.indices.contains(at) else { return false }
+                return current[at].section.header != nil
+            }
             var config = config
             if onCards, !named(index) { config.headerMode = .none }
             let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
@@ -69,11 +79,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
                 section.contentInsets.trailing = environment.container.effectiveContentInsets.trailing + 16 * MacIdiom.design
             }
             // Owner 2026-11-09: the website and GitHub buttons under the last group.
-            if let self, index == self.current.count - 1 {
-                let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(60))
-                section.boundarySupplementaryItems.append(NSCollectionLayoutBoundarySupplementaryItem(
-                    layoutSize: size, elementKind: MoreLinksFooter.kind, alignment: .bottom))
-            }
+            self?.addLinksIfLast(to: section, index: index)
             return ScrollBarLane.keep(section)
         }
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
@@ -93,7 +99,10 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         typealias RowCell = UICollectionViewListCell
         #endif
         let cell = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
-            guard let row = self?.row(id) else { return }
+            guard let self, let row = self.row(id) else { return }
+            cell.accessibilityCustomActions = self.pinActions(row)
+            cell.accessibilityLabel = nil
+            cell.accessibilityValue = nil
             // [desktoplook2] filled panes inside an outlined box, the press as the desktop's inset box
             if Theme.isDesktop {
                 cell.configurationUpdateHandler = { cell, state in cell.backgroundConfiguration = DesktopLayout.rowBackground(state, filled: true) }
@@ -113,7 +122,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
                 cell.accessibilityIdentifier = "more-row-\(row.id)"
                 return
             }
-            let status = row.status?()
+            let status = self.status(row)
             cell.contentConfiguration = Self.rowContent(row, status: status)
             // [mac] Stress test 2026-10-28 #51: More is a source list on the Mac, its rows have no › chevron.
             cell.accessories = DeviceWord.isMac ? [] : [.disclosureIndicator()]
@@ -130,17 +139,66 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, path in
             header.contentConfiguration = Self.headerContent(self.flatMap { path.section < $0.current.count ? $0.current[path.section].section.header : nil })
         }
-        dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { cv, path, id in
-            cv.dequeueConfiguredReusableCell(using: cell, for: path, item: id)
+        let tool = UICollectionView.CellRegistration<MoreToolCell, String> { [weak self] cell, path, id in
+            guard let self, let row = self.row(id), self.presentations.indices.contains(path.section) else { return }
+            let wide = self.presentations[path.section].wideRow(path.item)
+            cell.configure(row, wide: wide, status: self.status(row), menu: MorePinning.menu(for: row, in: self))
+            cell.accessibilityCustomActions = self.pinActions(row)
+        }
+        let account = UICollectionView.CellRegistration<MoreAccountCell, String> { [weak self] cell, _, id in
+            guard let self, let row = self.row(id), let services = (self.tabBarController as? MainTabController)?.services else { return }
+            cell.configure(row, services: services)
+            cell.accessibilityCustomActions = self.pinActions(row)
+        }
+        let toolsHeader = UICollectionView.SupplementaryRegistration<MoreToolsHeader>(elementKind: MoreToolsHeader.kind) {
+            [weak self] header, _, path in
+            guard let self, self.current.indices.contains(path.section) else { return }
+            let group = self.current[path.section]
+            let pinHint = group.section.id == "workspace" && InAppTips.isOn &&
+                group.rows.contains { MorePinning.canPin($0, in: self) }
+            header.configure(group.section.header, pinHint: pinHint)
+        }
+        dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { [weak self] cv, path, id in
+            if let self, self.presentations.indices.contains(path.section) {
+                switch self.presentations[path.section] {
+                case .tools: return cv.dequeueConfiguredReusableCell(using: tool, for: path, item: id)
+                case .account: return cv.dequeueConfiguredReusableCell(using: account, for: path, item: id)
+                case .list: break
+                }
+            }
+            return cv.dequeueConfiguredReusableCell(using: cell, for: path, item: id)
         }
         let links = UICollectionView.SupplementaryRegistration<MoreLinksFooter>(elementKind: MoreLinksFooter.kind) { footer, _, _ in
             footer.update()
         }
         dataSource.supplementaryViewProvider = { cv, kind, path in
-            kind == MoreLinksFooter.kind ? cv.dequeueConfiguredReusableSupplementary(using: links, for: path)
+            if kind == MoreToolsHeader.kind { return cv.dequeueConfiguredReusableSupplementary(using: toolsHeader, for: path) }
+            return kind == MoreLinksFooter.kind ? cv.dequeueConfiguredReusableSupplementary(using: links, for: path)
                 : cv.dequeueConfiguredReusableSupplementary(using: header, for: path)
         }
         installObservers()
+    }
+
+    private func addLinksIfLast(to section: NSCollectionLayoutSection, index: Int) {
+        guard index == current.count - 1 else { return }
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(60))
+        section.boundarySupplementaryItems.append(NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: size, elementKind: MoreLinksFooter.kind, alignment: .bottom))
+    }
+
+    private func status(_ row: MoreRow) -> MoreRowStatus? {
+        if let status = row.status?() { return status }
+        guard row.badge == nil, let text = details[row.id] else { return nil }
+        return MoreRowStatus(text: text, isIssue: false, spoken: text)
+    }
+
+    private func pinActions(_ row: MoreRow) -> [UIAccessibilityCustomAction]? {
+        guard MorePinning.canPin(row, in: self) else { return nil }
+        return [UIAccessibilityCustomAction(name: "Pin to Tab Bar") { [weak self] _ in
+            guard let self else { return false }
+            MorePinning.pin(row, in: self)
+            return true
+        }]
     }
 
     /// A group's name as More draws it.
@@ -229,8 +287,39 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         notificationTokens.append(NotificationCenter.default.addObserver(forName: AddOnReminder.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }   // [addon-reminder] Settings' badge
         })
+        searchUI = MoreSearchUI(host: self, menu: collectionView, sections: sections)   // [morepages] §18
+        #if !targetEnvironment(macCatalyst)
+        // Open the same editor as Settings › Appearance › Tabs, with Back leading directly to More.
+        let editTabs = UIBarButtonItem(title: "Edit Tabs", primaryAction: UIAction { [weak self] _ in
+            guard let self, let services = (self.tabBarController as? MainTabController)?.services ?? MorePages.context?.services else { return }
+            SettingsNavigator.openRoot("tab-order", router: SettingsRouter(services: services, navigation: self.navigationController))
+        })
+        editTabs.accessibilityIdentifier = "more.edit-tabs"
+        if MoreLauncher.phone {
+            let picker = UIBarButtonItem(image: nil, primaryAction: UIAction { [weak self] _ in
+                UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: MoreLauncher.listKey), forKey: MoreLauncher.listKey)
+                Haptics.play(.selection)
+                self?.reload()
+            })
+            picker.accessibilityIdentifier = "more.layout"
+            layoutButton = picker
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (host: MoreViewController, _) in
+                host.reload()
+            }
+            for name in MoreTileDetails.changeNotifications + [Backdrop.didChange, TabOrder.didChange] {
+                notificationTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    // Let the tab controller finish rebuilding before reading the displayed tabs for search.
+                    DispatchQueue.main.async {
+                        guard let self, self.viewIfLoaded?.window != nil else { return }
+                        self.reload()
+                    }
+                })
+            }
+        }
+        // UIKit places the first item at the trailing edge. Keep the magnifier in its usual spot.
+        navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [layoutButton, editTabs].compactMap { $0 }
+        #endif
         reload()
-        searchUI = MoreSearchUI(host: self, sections: sections)   // [morepages] §18
         #if targetEnvironment(macCatalyst)
         // [mac] Stress test 2026-10-28 round 6: in the iOS look the list's bar is opaque with no hairline in any state
         // (#57), so at laptop width the gateway card slid under it and looked cut off. A hairline shows under the bar
@@ -302,13 +391,34 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         // (`MacSidebar.showSettingsDot`). Search and ⌘K still find Settings: they read the sections, not this list.
         current = current.map { ($0.section, $0.rows.filter { $0.id != PagesTabs.settingsRowID }) }.filter { !$0.rows.isEmpty }
         #endif
+        let main = tabBarController as? MainTabController
+        let phone = MoreLauncher.phone
+        details = phone ? MoreTileDetails.snapshot(pages: main?.pages) : [:]
+        let canUseTiles = phone && !Theme.isDesktop && !BackdropCards.on(self) &&
+            !traitCollection.preferredContentSizeCategory.isAccessibilityCategory && MoreLauncher.titleFont.pointSize <= 20
+        let grid = canUseTiles && !UserDefaults.standard.bool(forKey: MoreLauncher.listKey)
+        layoutButton?.isHidden = !canUseTiles
+        layoutButton?.image = UIImage(systemName: grid ? "list.bullet" : "square.grid.2x2")
+        layoutButton?.accessibilityLabel = grid ? "Show List" : "Show Grid"
+        let compactAccount = canUseTiles && main != nil && MoreLauncher.titleFont.pointSize <= 18 && view.bounds.width >= 370
+        let next = current.map { MoreLauncher.presentation(id: $0.section.id, rows: $0.rows, grid: grid, compactAccount: compactAccount) }
+        let layoutChanged = phone && next != presentations
+        presentations = next
         var snapshot = NSDiffableDataSourceSnapshot<String, String>()
         for (section, rows) in current {
             snapshot.appendSections([section.id])
             snapshot.appendItems(rows.map { section.id + "/" + $0.id }, toSection: section.id)
         }
-        snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource.apply(snapshot, animatingDifferences: false)
+        if layoutChanged {
+            // Reconfigure cannot change a cell's class. A size change or a newly pinned tool can
+            // also change which item spans the last line, even when its identifier stays the same.
+            dataSource.applySnapshotUsingReloadData(snapshot)
+            collectionView.collectionViewLayout.invalidateLayout()
+        } else {
+            snapshot.reconfigureItems(snapshot.itemIdentifiers)
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
+        searchUI?.refreshIfNeeded()
         if paneKeepsSelection { markOnShow(onShow, keepsSelection: true) }   // [m9/ipad]
     }
 
@@ -425,6 +535,13 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
+    #else
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let id = dataSource.itemIdentifier(for: indexPaths[0]), let row = row(id),
+              let menu = MorePinning.menu(for: row, in: self) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
     #endif
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {

@@ -67,10 +67,10 @@ public class ThemeTests
     }
 
     [Fact]
-    public void FourteenSkinsInTheMacsOrderAndWords()
+    public void SkinsInTheMacsOrderAndWords()
     {
         Assert.Equal(["nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
-            "codex", "notion", "vercel", "night-owl", "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios", "pastel-prism"],
+            "codex", "notion", "vercel", "night-owl", "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "factory-dark", "ios", "pastel-prism"],
             SkinCatalog.All.Select(s => s.Id));
         Assert.Equal("Deep blue-violet with cool accents", SkinCatalog.Find("midnight")!.Description);
         Assert.Equal("Apple System", SkinCatalog.Find("ios")!.Label);
@@ -511,6 +511,9 @@ public class SettingsTests
     {
         var index = SettingsSearch.Index;
         Assert.Equal(["Theme"], SettingsSearch.Results("rose pine", index).Select(e => e.Label));
+        Assert.Equal("theme", Assert.Single(SettingsSearch.Results("Haze", index)).Target);
+        Assert.Equal("theme", Assert.Single(SettingsSearch.Results("Factory Dark", index)).Target);
+        Assert.Equal("theme", Assert.Single(SettingsSearch.Results("Factory Light", index)).Target);
         Assert.Contains(SettingsSearch.Results("contrast", index), e => e.Label == "High Contrast");
         var folder = SettingsSearch.Results("folder", index);
         Assert.Equal(SettingsWords.SessionsPageTitle, folder[0].Label);

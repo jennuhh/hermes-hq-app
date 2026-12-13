@@ -294,6 +294,20 @@ public class CapabilitiesTests
         Assert.False(PluginRepo.RefValid("main") || PluginRepo.RefValid(new string('g', 40)));
     }
 
+    [Fact]
+    public void CautionScanBlockMatcherDistinguishesCautionFromDangerous()
+    {
+        var caution = new GatewayException("rpc", "Security scan blocked plugin install: Requires confirmation (caution verdict, 78 findings)\nVerdict: CAUTION", rpcCode: 5026);
+        var dangerous = new GatewayException("rpc", "Security scan blocked plugin install: Blocked (dangerous verdict, 2 findings)\nVerdict: DANGEROUS", rpcCode: 5026);
+        var other5026 = new GatewayException("rpc", "install failed: clone error", rpcCode: 5026);
+        var otherCode = new GatewayException("rpc", "caution verdict", rpcCode: 4090);
+
+        Assert.True(CapabilitiesWords.IsCautionScanBlock(caution));
+        Assert.False(CapabilitiesWords.IsCautionScanBlock(dangerous));
+        Assert.False(CapabilitiesWords.IsCautionScanBlock(other5026));
+        Assert.False(CapabilitiesWords.IsCautionScanBlock(otherCode));
+    }
+
     // ---------------------------------------------------------------- Add a Connector
 
     [Fact]

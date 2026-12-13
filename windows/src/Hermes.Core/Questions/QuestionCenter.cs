@@ -10,8 +10,7 @@ namespace Hermes.Core.Questions;
 /// behind one lock and listeners are told after it is released, on whichever thread made the change (the UI marshals).
 /// Typed answers never leave memory (Q15): drafts are dropped on answer, cancel and sign-out, and nothing is logged.
 ///
-/// Not ported yet: late logins (a vault.save_login the bot stopped waiting for, saved later with vault.add) and the
-/// preview tab's preview.read (declined like the other window-owned methods).
+/// The open chat answers preview requests for visible, shared tabs. Late logins are still unsupported.
 public sealed class QuestionCenter : IDisposable
 {
     public sealed record Timing
@@ -119,6 +118,9 @@ public sealed class QuestionCenter : IDisposable
 
     /// [v1.0.0] When true, `device.*` server requests are handled by `DeviceBridge` rather than rejected with -32601.
     public bool HandlesDeviceBridge { get; set; }
+
+    /// Bound by the visible chat. A hidden or unshared page returns null, so another client can answer.
+    public Func<ServerRequest, Task<string?>>? PreviewHandler { get; set; }
 
     /// A session's needs-input changed (Bots row, spec 1x §3.6): its runtime id, profile, stored id and kind (null =
     /// nothing waits). Told again for the same runtime when its stored id becomes known while it waits.
@@ -397,7 +399,14 @@ public sealed class QuestionCenter : IDisposable
         if (AlreadyAnswered(r.Id, r.Epoch)) return;
         if (WindowOwned.Contains(r.Method))
         {
-            // Q3: no pane here. A decline is one client's vote; with no decline support, stay silent.
+            if (r.Method is "preview.read" or "preview.act" && !r.Replayed && session.Length > 0 && PreviewHandler is { } preview)
+            {
+                // Reserve this request before crossing to the UI thread. Replayed actions must never click twice.
+                NoteAnswered(r.Id);
+                _ = AnswerPreviewAsync(r with { SessionId = session }, preview);
+                return;
+            }
+            // A decline is one client's vote. With no decline support, stay silent.
             if (_transport.DeclinesNotShown) SendError(r.Id, NotShownCode, NotShownMessage);
             return;
         }
@@ -948,6 +957,21 @@ public sealed class QuestionCenter : IDisposable
         _recentlyAnswered.RemoveAll(a => a.At < cutoff);
     }
 
+    private async Task AnswerPreviewAsync(ServerRequest request, Func<ServerRequest, Task<string?>> preview)
+    {
+        string? value;
+        try { value = await preview(request).WaitAsync(TimeSpan.FromSeconds(10), _life.Token).ConfigureAwait(false); }
+        catch (Exception) { value = null; }
+        lock (_gate)
+        {
+            if (_shutDown) return;
+            if (PreviewHandler != preview) value = null;
+            if (value != null) SendResult(request.Id, new JsonObject { ["value"] = value });
+            else if (_transport.DeclinesNotShown) SendError(request.Id, NotShownCode, NotShownMessage);
+            else ForgetAnswered(request.Id);
+        }
+    }
+
     /// An automatic answer (a refusal, an empty clarify, a decline), fire and forget. A failed send forgets the id so
     /// its re-delivery is answered again. Called under the lock.
     private void SendResult(string id, JsonNode result)
@@ -1441,6 +1465,7 @@ public sealed class QuestionCenter : IDisposable
         {
             if (_shutDown) return;
             _shutDown = true;
+            PreviewHandler = null;
             foreach (var cts in _approvalWatch.Values) cts.Cancel();
             _approvalWatch.Clear();
             foreach (var cts in _clarifyWatch.Values) cts.Cancel();

@@ -14,7 +14,7 @@ using static HermesHQ.Features.Kanban.PageKit;
 namespace HermesHQ.Features.PhoneCalls;
 
 /// Dedicated Phone Call window (`PhoneCallScreen.swift` + `PhoneCallView.swift` port):
-/// New Call form -> Review step -> Ringing -> Live (transcript + `ask_owner` prompt + Mute/Hold/Hangup + whisper dock)
+/// New Call form -> Review step -> Ringing -> Live (transcript + `ask_owner` prompt + Hang Up + message field)
 /// -> Summary & Transcript view.
 public sealed class PhoneCallWindow : Window
 {
@@ -23,12 +23,16 @@ public sealed class PhoneCallWindow : Window
     private readonly PhoneCallController _controller;
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(2500) };
 
     private string? _viewingCallId;
-    private bool _reviewStep;
+    private PhoneStartIntent? _reviewed;
+    private bool _callingOwner;
+    private bool _sendResult = true;
+    private string _greeting = "";
+    private string? _replyQuestion;
+    private TextBox? _replyBox;
+    private Button? _sendWhisper;
     private bool _showTranscript;
-    private bool _polling;
     private bool _closed;
     private TextBlock? _activeStatusText;
     private string _replyDraft = "";
@@ -104,13 +108,11 @@ public sealed class PhoneCallWindow : Window
 
         _controller.Changed += OnControllerChanged;
         _tickTimer.Tick += (_, _) => UpdateActiveElapsed();
-        _pollTimer.Tick += (_, _) => _ = PollOnceAsync();
         Closed += (_, _) =>
         {
             _closed = true;
             Features.Settings.ThemeService.Changed -= OnThemeChanged;
             _tickTimer.Stop();
-            _pollTimer.Stop();
             _controller.Changed -= OnControllerChanged;
         };
 
@@ -121,10 +123,11 @@ public sealed class PhoneCallWindow : Window
     {
         _formError = null;
         _showTranscript = false;
+        _reviewed = null;
+        _scroller?.ChangeView(null, 0, null, true);
         if (callId != null)
         {
             _viewingCallId = callId;
-            _reviewStep = false;
         }
         else if (prefill != null)
         {
@@ -135,12 +138,14 @@ public sealed class PhoneCallWindow : Window
             _voicemail = prefill.Voicemail;
             _chatProfile = prefill.ChatProfile;
             _chatSessionId = prefill.ChatSessionId;
-            _reviewStep = startInReview && !string.IsNullOrWhiteSpace(_toText) && !string.IsNullOrWhiteSpace(_goalText);
+            _callingOwner = prefill.CallingOwner;
+            _sendResult = prefill.SendResult;
+            _greeting = prefill.Greeting ?? "";
+            if (startInReview && _controller.IsReady) ReviewDraft();
         }
         else if (_controller.ActiveCall != null)
         {
             _viewingCallId = _controller.ActiveCall.Id;
-            _reviewStep = false;
         }
         Render();
     }
@@ -171,24 +176,15 @@ public sealed class PhoneCallWindow : Window
         };
     }
 
-    private async Task PollOnceAsync()
-    {
-        if (_polling || _controller.ActiveCall is not { IsActive: true }) return;
-        _polling = true;
-        try { await _controller.RefreshActiveAsync(); }
-        catch (Exception ex) { AppLog.Note("phone", $"poll skipped: {ex.GetType().Name}"); }
-        finally { _polling = false; }
-    }
-
     private ScrollViewer? _scroller;
     private Grid? _whisperDock;
     private TextBox? _whisperBox;
     private string? _lastActiveSignature;
 
-    private static string ActiveCallSignature(PhoneCallRecord call)
+    private string ActiveCallSignature(PhoneCallRecord call)
     {
         var last = call.Lines.Count > 0 ? call.Lines[^1] : null;
-        return $"{call.Id}|{call.State}|{(call.IsMuted ? '1' : '0')}|{(call.VoicemailDetected ? '1' : '0')}|{call.PendingQuestion?.ToolCallId}|{call.Lines.Count}|{last?.Id}|{last?.Text}|{call.Error}";
+        return $"{call.Id}|{call.State}|{(call.IsMuted ? '1' : '0')}|{(call.VoicemailDetected ? '1' : '0')}|{call.PendingQuestion?.ToolCallId}|{call.Lines.Count}|{last?.Id}|{last?.Text}|{call.Error}|{call.WatchIssue}|{_controller.Sending}";
     }
 
     private void Render()
@@ -200,7 +196,6 @@ public sealed class PhoneCallWindow : Window
         {
             _viewingCallId = active.Id;
             if (!_tickTimer.IsEnabled) _tickTimer.Start();
-            if (!_pollTimer.IsEnabled) _pollTimer.Start();
             var sig = ActiveCallSignature(active);
             if (sig == _lastActiveSignature && _body.Children.Count > 0)
             {
@@ -208,11 +203,28 @@ public sealed class PhoneCallWindow : Window
                 return;
             }
             var prevOffset = _scroller?.VerticalOffset ?? 0;
+            var atBottom = prevOffset >= (_scroller?.ScrollableHeight ?? 0) - 12;
+            var question = active.PendingQuestion?.ToolCallId;
+            var changedQuestion = _replyQuestion != question;
+            if (changedQuestion) { _replyDraft = ""; _replyQuestion = question; }
+            var restoreFocus = !changedQuestion && _replyBox is { FocusState: not FocusState.Unfocused };
+            var cursor = _replyBox?.SelectionStart ?? 0;
+            _replyBox = null;
             _lastActiveSignature = sig;
             _activeStatusText = null;
             _body.Children.Clear();
             RenderActiveCall(active);
-            if (prevOffset > 0) _scroller?.ChangeView(null, prevOffset, null, disableAnimation: true);
+            if (restoreFocus && _replyBox != null)
+            {
+                _replyBox.Focus(FocusState.Programmatic);
+                _replyBox.SelectionStart = Math.Min(cursor, _replyBox.Text.Length);
+            }
+            _ui.TryEnqueue(() =>
+            {
+                if (_closed || _scroller == null || _lastActiveSignature != sig) return;
+                var target = changedQuestion && question != null ? 0 : atBottom && question == null ? _scroller.ScrollableHeight : prevOffset;
+                _scroller.ChangeView(null, target, null, disableAnimation: true);
+            });
             return;
         }
 
@@ -222,10 +234,12 @@ public sealed class PhoneCallWindow : Window
         _footer.Child = null;
         _footer.Visibility = Visibility.Collapsed;
         _whisperDock = null;
-        _whisperBox = null;
+        _whisperBox = _replyBox = null;
+        _sendWhisper = null;
+        _replyQuestion = null;
+        _whisperDraft = _replyDraft = "";
 
         _tickTimer.Stop();
-        _pollTimer.Stop();
 
         if (_viewingCallId != null && _controller.FindCall(_viewingCallId) is { IsDone: true } finished)
         {
@@ -233,7 +247,12 @@ public sealed class PhoneCallWindow : Window
             return;
         }
 
-        if (_reviewStep) RenderReviewForm();
+        if (_reviewed is { } reviewed && reviewed.ReviewedRevision != _controller.SetupRevision)
+        {
+            _reviewed = null;
+            _formError = "Phone settings changed. Review the call again before dialing.";
+        }
+        if (_reviewed is { } intent) RenderReviewForm(intent);
         else RenderComposeForm();
     }
 
@@ -249,30 +268,29 @@ public sealed class PhoneCallWindow : Window
             _body.Children.Add(Card(setupNotice, 12));
         }
 
-        _body.Children.Add(Header("Phone Number"));
-        var toBox = new TextBox { Text = _toText, PlaceholderText = "+1 555 010 0123" };
-        toBox.TextChanged += (_, _) => _toText = toBox.Text;
-        AutomationProperties.SetAutomationId(toBox, "phone.form.to");
-        _body.Children.Add(toBox);
-
-        _body.Children.Add(Header("Name (Optional)"));
-        var nameBox = new TextBox { Text = _nameText, PlaceholderText = "Dentist office, clinic, etc." };
-        nameBox.TextChanged += (_, _) => _nameText = nameBox.Text;
-        AutomationProperties.SetAutomationId(nameBox, "phone.form.name");
-        _body.Children.Add(nameBox);
-
-        _body.Children.Add(Header("Goal for This Call"));
-        var goalBox = new TextBox
+        if (_formError != null) _body.Children.Add(Text(_formError, 14, color: Critical));
+        var who = new ComboBox { Header = "Who are you calling?", HorizontalAlignment = HorizontalAlignment.Stretch };
+        who.Items.Add("Someone else");
+        who.Items.Add("Myself");
+        who.SelectedIndex = _callingOwner ? 1 : 0;
+        who.SelectionChanged += (_, _) => _callingOwner = who.SelectedIndex == 1;
+        AutomationProperties.SetAutomationId(who, "phone.form.who");
+        _body.Children.Add(who);
+        void Field(string label, string id, string value, string hint, Action<string> write, bool multiline = false)
         {
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            Text = _goalText,
-            PlaceholderText = "Check next Tuesday morning availability and book an appointment.",
-            MinHeight = 88,
-        };
-        goalBox.TextChanged += (_, _) => _goalText = goalBox.Text;
-        AutomationProperties.SetAutomationId(goalBox, "phone.form.goal");
-        _body.Children.Add(goalBox);
+            var field = new TextBox
+            {
+                Header = label, Text = value, PlaceholderText = hint, AcceptsReturn = multiline,
+                TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, MinHeight = multiline ? 78 : 32,
+            };
+            AutomationProperties.SetAutomationId(field, "phone.form." + id);
+            field.TextChanged += (_, _) => write(field.Text);
+            _body.Children.Add(field);
+        }
+        Field("Phone number with country code", "to", _toText, "+1 212 555 0142", s => _toText = s);
+        Field("Name (optional)", "name", _nameText, "Dentist’s office", s => _nameText = s);
+        Field("Purpose and what to ask", "goal", _goalText, "Ask about appointments on Tuesday morning.", s => _goalText = s, true);
+        Field("Opening line (optional)", "greeting", _greeting, "Use an automatic introduction", s => _greeting = s);
 
         _body.Children.Add(Header("If Voicemail Answers"));
         var vmStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
@@ -284,57 +302,71 @@ public sealed class PhoneCallWindow : Window
         vmStack.Children.Add(leave);
         _body.Children.Add(vmStack);
 
-        if (!string.IsNullOrEmpty(_formError))
-            _body.Children.Add(Text(_formError, 13, color: Critical));
-
         var reviewBtn = Push("Review Call", () =>
         {
-            if (PhoneFormatting.NormalizeDestination(_toText) == null)
-            {
-                _formError = "Enter a valid phone number (for example, +1 555 010 0123).";
-                Render();
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(_goalText))
-            {
-                _formError = "Describe what the call should accomplish.";
-                Render();
-                return;
-            }
-            _formError = null;
-            _reviewStep = true;
+            ReviewDraft();
+            _scroller?.ChangeView(null, 0, null, true);
             Render();
         }, accent: true);
+        reviewBtn.IsEnabled = _controller.IsReady && !_controller.ChangingSetup;
+        AutomationProperties.SetAutomationId(reviewBtn, "phone.form.review");
         reviewBtn.HorizontalAlignment = HorizontalAlignment.Right;
         _footer.Child = reviewBtn;
         _footer.Visibility = Visibility.Visible;
     }
 
-    private void RenderReviewForm()
+    private void ReviewDraft()
+    {
+        _formError = null;
+        try
+        {
+            _reviewed = _controller.Review(new PhoneStartIntent(_toText, _goalText, _nameText, _voicemail,
+                _chatProfile, _chatSessionId, _callingOwner, _greeting, _sendResult));
+        }
+        catch (Exception ex)
+        {
+            _reviewed = null;
+            _formError = PhoneMessages.Format(ex);
+        }
+    }
+
+    private void RenderReviewForm(PhoneStartIntent intent)
     {
         _headerTitle.Text = "Review Call";
-        var normalized = PhoneFormatting.NormalizeDestination(_toText) ?? _toText;
+        var setup = intent.ReviewedSetup!;
+        if (_formError != null) _body.Children.Add(Text(_formError, 14, color: Critical));
         var summary = new StackPanel { Spacing = 8 };
-        summary.Children.Add(Text(string.IsNullOrWhiteSpace(_nameText) ? PhoneFormatting.FormatShown(normalized) : _nameText.Trim(), 18, bold: true));
-        summary.Children.Add(Text(PhoneFormatting.FormatShown(normalized), 13, color: Secondary));
-        summary.Children.Add(Header("Goal"));
-        summary.Children.Add(Text(_goalText.Trim(), 14));
-        summary.Children.Add(Header("Options"));
-        summary.Children.Add(Text(
-            $"Voicemail: {(_voicemail == PhoneVoicemailChoice.LeaveMessage ? "Leave a message" : "Hang up")} · Recording: {(_controller.Setup.RecordCalls ? "On" : "Off")}",
-            12, color: Secondary));
+        var number = PhoneFormatting.FormatShown(intent.To);
+        summary.Children.Add(Text(intent.TargetName ?? (intent.CallingOwner ? "Myself" : number), 18, bold: true));
+        if (intent.TargetName != null || intent.CallingOwner) summary.Children.Add(Text(number, 15));
+        summary.Children.Add(Text($"From {PhoneFormatting.FormatShown(setup.FromNumber)}", 13, color: Secondary));
+        summary.Children.Add(Header("Purpose"));
+        summary.Children.Add(Text(intent.Goal));
+        summary.Children.Add(Header("Opening Line"));
+        summary.Children.Add(Text(intent.OpeningLine));
+        summary.Children.Add(Header("If Voicemail Answers"));
+        summary.Children.Add(Text(intent.Voicemail == PhoneVoicemailChoice.LeaveMessage ? "Leave a message" : "Hang up"));
+        summary.Children.Add(Text(setup.RecordCalls ? "Recording on" : "Recording off", bold: true));
         _body.Children.Add(Card(summary, 14));
-
-        if (!string.IsNullOrEmpty(_formError))
-            _body.Children.Add(Text(_formError, 13, color: Critical));
+        if (setup.SendResultsToChat && !string.IsNullOrWhiteSpace(intent.ChatSessionId) && !string.IsNullOrWhiteSpace(intent.ChatProfile))
+        {
+            var send = new CheckBox { Content = "Send results to the original chat", IsChecked = intent.SendResult };
+            AutomationProperties.SetAutomationId(send, "phone.review.results");
+            send.Checked += (_, _) => { _sendResult = true; _reviewed = intent with { SendResult = true }; };
+            send.Unchecked += (_, _) => { _sendResult = false; _reviewed = intent with { SendResult = false }; };
+            _body.Children.Add(send);
+            _body.Children.Add(Text("Includes the number, purpose, outcome, summary and your answers.", 13, color: Secondary));
+        }
+        else _body.Children.Add(Text("Results stay out of chat.", 13, color: Secondary));
+        _body.Children.Add(Text("samplehost receives the call details and bills your account. Stay in HQ to answer questions. Calls end after 30 minutes.", 13, color: Secondary));
 
         var actions = new Grid();
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        actions.Children.Add(Quiet("Edit", () => { _reviewStep = false; Render(); }));
+        actions.Children.Add(Quiet("Edit", () => { _reviewed = null; _formError = null; Render(); }));
         var callBtn = Push("Place Call", () => _ = DialFromReviewAsync(), accent: true);
-        callBtn.IsEnabled = _controller.IsReady;
+        callBtn.IsEnabled = _controller.IsReady && !_controller.ChangingSetup;
         AutomationProperties.SetAutomationId(callBtn, "phone.review.call");
         Grid.SetColumn(callBtn, 2);
         actions.Children.Add(callBtn);
@@ -347,16 +379,43 @@ public sealed class PhoneCallWindow : Window
         _formError = null;
         try
         {
-            var intent = new PhoneStartIntent(_toText, _goalText, string.IsNullOrWhiteSpace(_nameText) ? null : _nameText.Trim(), _voicemail, _chatProfile, _chatSessionId);
+            if (_reviewed is not { } intent || _controller.ActiveCall is { IsActive: true }) return;
             var call = await _controller.DialAsync(intent);
             _viewingCallId = call.Id;
-            _reviewStep = false;
+            _reviewed = null;
             Render();
         }
         catch (Exception ex)
         {
             _formError = PhoneMessages.Format(ex, PhoneCallsFeature.KeyStore.ReadKey(_controller.AccountId));
+            _scroller?.ChangeView(null, 0, null, true);
             Render();
+        }
+    }
+
+    private async Task EndCallAsync(PhoneCallRecord call)
+    {
+        if (call.IsLive && !await ConfirmAsync(_root.XamlRoot, "End this call?",
+            "This disconnects the assistant and the person on the line.", "Hang Up", "Keep Calling")) return;
+        if (!_closed && _controller.ActiveCall is { IsActive: true } current && current.Id == call.Id)
+            await _controller.HangupAsync(PhoneLocalEnd.YouHungUp);
+    }
+
+    private async Task ReplyAsync(PhoneQuestion question, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (await _controller.AnswerQuestionAsync(question.ToolCallId, text) && _replyQuestion == question.ToolCallId)
+            _replyDraft = "";
+    }
+
+    private async Task WhisperAsync()
+    {
+        var draft = _whisperDraft;
+        if (string.IsNullOrWhiteSpace(draft)) return;
+        if (await _controller.TellAssistantAsync(draft) && _whisperDraft == draft)
+        {
+            _whisperDraft = "";
+            if (_whisperBox != null) _whisperBox.Text = "";
         }
     }
 
@@ -374,18 +433,29 @@ public sealed class PhoneCallWindow : Window
         statusRow.Children.Add(_activeStatusText);
         hero.Children.Add(statusRow);
         hero.Children.Add(Text(PhoneFormatting.FormatShown(call.To), 12, color: Secondary));
-        hero.Children.Add(Text(call.Goal, 13, color: Secondary));
+        var goal = Text(call.Goal, 13, color: Secondary);
+        if (call.Goal.Length > 180)
+        {
+            var expanded = new Expander { Header = "Purpose", Content = goal, HorizontalAlignment = HorizontalAlignment.Stretch };
+            hero.Children.Add(expanded);
+        }
+        else hero.Children.Add(goal);
+        if (call.Error != null) hero.Children.Add(Text(call.Error, 14, color: Critical));
+        if (call.WatchIssue != null)
+            hero.Children.Add(Text("Call updates are delayed. " + call.WatchIssue + " HQ will retry automatically.", 13, color: Caution));
 
         // Live call controls: Mute, Hold, Hang Up
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-        if (call.IsLive)
+        if (call.IsLive && _controller.SupportsMediaControls)
         {
             var muteBtn = Push(call.IsMuted ? "Unmute" : "Mute", () => _ = _controller.ToggleMuteAsync());
             var holdBtn = Push(call.IsOnHold ? "Resume" : "Hold", () => _ = _controller.ToggleHoldAsync());
             controls.Children.Add(muteBtn);
             controls.Children.Add(holdBtn);
         }
-        var hangupBtn = Push("Hang Up", () => _ = _controller.HangupAsync(PhoneLocalEnd.YouHungUp));
+        var hangupBtn = Push(call.State == PhoneCallState.Ending ? "Ending…" : call.IsLive ? "Hang Up" : "Cancel Call",
+            () => _ = EndCallAsync(call));
+        hangupBtn.IsEnabled = call.State != PhoneCallState.Ending;
         hangupBtn.Foreground = Critical;
         AutomationProperties.SetAutomationId(hangupBtn, "phone.live.hangup");
         controls.Children.Add(hangupBtn);
@@ -393,7 +463,7 @@ public sealed class PhoneCallWindow : Window
         _body.Children.Add(Card(hero, 14));
 
         // `ask_owner` question card when assistant pauses for input
-        if (call.PendingQuestion is { } q)
+        if (call.IsLive && call.PendingQuestion is { } q)
         {
             var qStack = new StackPanel { Spacing = 8 };
             qStack.Children.Add(Text("Assistant needs your answer", 12, bold: true, color: Critical));
@@ -401,11 +471,14 @@ public sealed class PhoneCallWindow : Window
 
             if (q.Choices.Count > 0)
             {
-                var choicesRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var choicesRow = new StackPanel { Spacing = 6 };
                 foreach (var choice in q.Choices)
                 {
                     var c = choice;
-                    choicesRow.Children.Add(Push(c, () => _ = _controller.AnswerQuestionAsync(q.ToolCallId, c), accent: true));
+                    var choiceButton = Push(c, () => _ = ReplyAsync(q, c), accent: true);
+                    choiceButton.Content = Text(c);
+                    choiceButton.IsEnabled = !_controller.Sending;
+                    choicesRow.Children.Add(choiceButton);
                 }
                 qStack.Children.Add(choicesRow);
             }
@@ -413,16 +486,13 @@ public sealed class PhoneCallWindow : Window
             var replyGrid = new Grid { ColumnSpacing = 8 };
             replyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             replyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var replyBox = new TextBox { PlaceholderText = "Type an answer…", Text = _replyDraft };
-            replyBox.TextChanged += (_, _) => _replyDraft = replyBox.Text;
+            var replyBox = _replyBox = new TextBox { PlaceholderText = "Type an answer…", Text = _replyDraft };
+            AutomationProperties.SetName(replyBox, "Your answer");
+            replyBox.TextChanged += (_, _) => { if (_replyBox == replyBox) _replyDraft = replyBox.Text; };
             replyGrid.Children.Add(replyBox);
-            var sendAns = Push("Reply", () =>
-            {
-                var answer = replyBox.Text;
-                _replyDraft = "";
-                replyBox.Text = "";
-                _ = _controller.AnswerQuestionAsync(q.ToolCallId, answer);
-            }, accent: true);
+            var sendAns = Push("Reply", () => _ = ReplyAsync(q, replyBox.Text), accent: true);
+            sendAns.IsEnabled = !_controller.Sending && !string.IsNullOrWhiteSpace(replyBox.Text);
+            replyBox.TextChanged += (_, _) => sendAns.IsEnabled = !_controller.Sending && !string.IsNullOrWhiteSpace(replyBox.Text);
             Grid.SetColumn(sendAns, 1);
             replyGrid.Children.Add(sendAns);
             qStack.Children.Add(replyGrid);
@@ -452,22 +522,21 @@ public sealed class PhoneCallWindow : Window
                 var dock = new Grid { ColumnSpacing = 8 };
                 dock.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 dock.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                _whisperBox = new TextBox { PlaceholderText = "Tell the assistant something…", Text = _whisperDraft };
-                _whisperBox.TextChanged += (_, _) => _whisperDraft = _whisperBox.Text;
-                dock.Children.Add(_whisperBox);
-                var sendBtn = Push("Send", () =>
+                var box = _whisperBox = new TextBox { PlaceholderText = "Tell the assistant something…", Text = _whisperDraft };
+                AutomationProperties.SetName(box, "Tell the assistant");
+                var sendBtn = _sendWhisper = Push("Send", () => _ = WhisperAsync());
+                box.TextChanged += (_, _) =>
                 {
-                    if (_whisperBox == null) return;
-                    var txt = _whisperBox.Text.Trim();
-                    if (txt.Length == 0) return;
-                    _whisperDraft = "";
-                    _whisperBox.Text = "";
-                    _ = _controller.TellAssistantAsync(txt);
-                });
+                    if (_whisperBox != box) return;
+                    _whisperDraft = box.Text;
+                    sendBtn.IsEnabled = !_controller.Sending && !string.IsNullOrWhiteSpace(box.Text);
+                };
+                dock.Children.Add(box);
                 Grid.SetColumn(sendBtn, 1);
                 dock.Children.Add(sendBtn);
                 _whisperDock = dock;
             }
+            if (_sendWhisper != null) _sendWhisper.IsEnabled = !_controller.Sending && !string.IsNullOrWhiteSpace(_whisperDraft);
             if (!ReferenceEquals(_footer.Child, _whisperDock)) _footer.Child = _whisperDock;
             _footer.Visibility = Visibility.Visible;
         }
@@ -481,6 +550,7 @@ public sealed class PhoneCallWindow : Window
     private void RenderSummary(PhoneCallRecord call)
     {
         var now = DateTimeOffset.UtcNow;
+        if (_controller.HistorySaveFailed) _body.Children.Add(PhoneCallsFeature.HistoryWarning(_controller));
         _headerTitle.Text = _showTranscript ? "Transcript" : call.DisplayTarget;
 
         if (_showTranscript)
@@ -525,21 +595,23 @@ public sealed class PhoneCallWindow : Window
         }
         _body.Children.Add(Card(factsStack, 12));
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var actions = new StackPanel { Spacing = 8 };
         if (call.Lines.Count > 0)
             actions.Children.Add(Push($"Transcript ({call.Lines.Count})", () => { _showTranscript = true; Render(); }));
         actions.Children.Add(Push("Call Again", () =>
         {
-            ApplyStart(new PhoneStartIntent(call.To, call.Goal, call.TargetName, call.Voicemail, call.ChatProfile, call.ChatSessionId), null, startInReview: true);
+            ApplyStart(new PhoneStartIntent(call.To, call.Goal, call.TargetName, call.Voicemail, call.ChatProfile, call.ChatSessionId,
+                call.CallingOwner, call.Greeting, call.ResultDelivery != PhoneResultDeliveryState.Skipped), null, startInReview: true);
         }, accent: true));
         if (call.Outcome?.Kind == PhoneOutcomeKind.Voicemail && call.Voicemail == PhoneVoicemailChoice.HangUp)
         {
             actions.Children.Add(Push("Leave a Message", () =>
             {
-                ApplyStart(new PhoneStartIntent(call.To, call.Goal, call.TargetName, PhoneVoicemailChoice.LeaveMessage, call.ChatProfile, call.ChatSessionId), null, startInReview: true);
+                ApplyStart(new PhoneStartIntent(call.To, call.Goal, call.TargetName, PhoneVoicemailChoice.LeaveMessage, call.ChatProfile, call.ChatSessionId,
+                call.CallingOwner, call.Greeting, call.ResultDelivery != PhoneResultDeliveryState.Skipped), null, startInReview: true);
             }));
         }
-        actions.Children.Add(Quiet("Copy Share", () =>
+        actions.Children.Add(Quiet("Copy Summary & Transcript", () =>
         {
             var key = PhoneCallsFeature.KeyStore.ReadKey(_controller.AccountId);
             Copy(PhoneCallPresentation.ShareText(call, key));

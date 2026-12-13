@@ -12,9 +12,9 @@ import UIKit
 enum OpenClawConfigScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawConfigModel(client: client, account: account)
-        let page = MorePageController(title: "Gateway Config", identifier: "openclaw.config.page", OpenClawConfigView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.config, identifier: "openclaw.config.page", OpenClawConfigView(model: model))
         page.retained = [model]
-        page.keyRefresh = { [weak model] in Task { await model?.load() } }
+        page.keyRefresh = { [weak model] in Task { await model?.requestReload() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
         return page
     }
@@ -92,6 +92,8 @@ final class OpenClawConfigModel {
     var activeSectionKey: String?
 
     // Lifecycle & live conflict
+    var hasSnapshot = false
+    var confirmReload = false
     var loading = false
     var saving = false
     var remoteChangedWhileDirty = false
@@ -111,6 +113,9 @@ final class OpenClawConfigModel {
     }
 
     var isDirty: Bool { rawText != originalText }
+    var busy: Bool { loading || saving }
+    var canWriteForm: Bool { isAdmin && valid && !isDirty && !busy && baseHash?.isEmpty == false }
+    var canWriteRaw: Bool { isAdmin && !busy && hasSnapshot && (!exists || baseHash?.isEmpty == false) }
 
     var hasUnappliedChanges: Bool {
         guard let rev = configRevisionHash, !rev.isEmpty,
@@ -174,15 +179,37 @@ final class OpenClawConfigModel {
 
     // MARK: Loading
 
+    /// Appearance and live updates must never replace a draft. Only a user-initiated reload can discard it.
     func load() async {
+        guard !busy, !isDirty else { return }
+        await refreshSnapshot()
+    }
+
+    func requestReload(discardDraft: Bool = false) async {
+        guard !busy else { return }
+        if isDirty && !discardDraft {
+            confirmReload = true
+            return
+        }
+        noticeMessage = nil
+        await refreshSnapshot()
+    }
+
+    private func refreshSnapshot() async {
+        let draftBeforeFetch = rawText
         loading = true
         errorMessage = nil
-        schemaError = nil
         defer { loading = false }
 
         do {
             let snap = try await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(15))
+            // A delayed text-input callback can arrive while the request is in flight.
+            guard draftBeforeFetch == rawText else {
+                remoteChangedWhileDirty = true
+                return
+            }
             let res = snap.rawResponse
+            hasSnapshot = true
             path = res["path"]?.string ?? ""
             valid = snap.valid
             exists = res["exists"]?.bool ?? false
@@ -218,11 +245,14 @@ final class OpenClawConfigModel {
 
         do {
             let schemaRes = try await client.openClawNativeRequest("config.schema", params: .object([:]), timeout: .seconds(15))
+            schemaError = nil
             rootSchema = schemaRes["schema"] ?? .object([:])
             uiHints = schemaRes["uiHints"]?.object ?? [:]
             rebuildSections()
         } catch {
             schemaError = OpenClawErrors.message(for: error)
+            // Keep cached section labels and refresh their previews from the new config.
+            rebuildSections()
         }
     }
 
@@ -272,6 +302,7 @@ final class OpenClawConfigModel {
         replacePaths: [String] = [],
         note: String
     ) async -> Bool {
+        guard !busy, !isDirty, isAdmin else { return false }
         guard valid else {
             errorMessage = "Gateway config currently has validation issues; switch to Raw to repair and save."
             return false
@@ -296,12 +327,12 @@ final class OpenClawConfigModel {
             )
             if let newHash = res["hash"]?.string { baseHash = newHash }
             noticeMessage = res["restarted"]?.bool == true ? "Saved & gateway reloaded." : "Saved \(segments.joined(separator: "."))."
-            await load()
+            await refreshSnapshot()
             return true
         } catch {
             if (error as? RPCError)?.data?["persistedConfig"]?.bool == true {
                 noticeMessage = "Saved to disk, but the gateway could not apply immediately: \(OpenClawErrors.message(for: error))"
-                await load()
+                await refreshSnapshot()
                 return true
             }
             errorMessage = OpenClawErrors.message(for: error)
@@ -311,13 +342,15 @@ final class OpenClawConfigModel {
 
     /// Saves Raw JSON5 via `config.set` (disk only, no restart) or `config.apply` (save + restart/reload).
     func saveRaw(apply: Bool) async {
+        guard canWriteRaw else { return }
         saving = true
         errorMessage = nil
         noticeMessage = nil
         defer { saving = false }
 
         let prevHash = baseHash
-        var params: [String: JSONValue] = ["raw": .string(rawText)]
+        let submitted = rawText
+        var params: [String: JSONValue] = ["raw": .string(submitted)]
         if exists, let prevHash, !prevHash.isEmpty {
             params["baseHash"] = .string(prevHash)
         }
@@ -325,26 +358,26 @@ final class OpenClawConfigModel {
         do {
             let res = try await client.openClawNativeRequest(method, params: .object(params), timeout: .seconds(30))
             if let newHash = res["hash"]?.string { baseHash = newHash }
-            originalText = rawText
+            originalText = submitted
             remoteChangedWhileDirty = false
             noticeMessage = apply ? "Configuration saved and applied." : "Configuration saved to disk."
-            await load()
+            if !isDirty { await refreshSnapshot() }
         } catch let err as RPCError where apply && err.isConnectionLost {
             // `config.apply` restarts the gateway; wait and verify the new hash landed instead of blindly retrying!
             if await waitForApplyReconnect(previousHash: prevHash) {
-                originalText = rawText
+                originalText = submitted
                 remoteChangedWhileDirty = false
                 noticeMessage = "Configuration applied (gateway restarted)."
-                await load()
+                if !isDirty { await refreshSnapshot() }
             } else {
                 errorMessage = "Gateway disconnected during apply; refresh to verify whether changes were applied."
             }
         } catch {
             if (error as? RPCError)?.data?["persistedConfig"]?.bool == true {
-                originalText = rawText
+                originalText = submitted
                 remoteChangedWhileDirty = false
                 noticeMessage = "Saved to disk, but live reload did not finish: \(OpenClawErrors.message(for: error))"
-                await load()
+                if !isDirty { await refreshSnapshot() }
                 return
             }
             errorMessage = OpenClawErrors.message(for: error)
@@ -457,24 +490,40 @@ nonisolated enum OpenClawConfigWebLayout {
 struct OpenClawConfigView: View {
     @Bindable var model: OpenClawConfigModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var openGroups: Set<String> = ["core"]
     @State private var showSearch = false
     @State private var validityDismissed = false
     @State private var pendingOpen = false
+    @State private var confirmDiscard = false
 
     private var wide: Bool { sizeClass == .regular }
-    private var canSaveRaw: Bool { model.isDirty && !model.saving && !model.loading && model.isAdmin }
+    private var canSaveRaw: Bool { model.isDirty && model.canWriteRaw }
 
     var body: some View {
-        OCPage("Gateway Config", subtitle: "Every config section, plus the raw file editor.") {
-            if wide { headActions }
+        OCPage(subtitle: wide ? "Browse settings or edit the JSON5 file." : nil) {
+            if wide && model.hasSnapshot { headActions }
         } content: {
-            if wide { statTiles } else { compactModeRow }
-            banners
-            if model.mode == .form { formBody } else { rawBody }
+            if model.hasSnapshot {
+                if wide { statTiles } else { compactModeRow }
+                banners
+                if model.mode == .form { formBody } else { rawBody }
+            } else if let error = model.errorMessage {
+                OCEmpty("Couldn’t load configuration", message: error, systemImage: "exclamationmark.triangle") {
+                    Button("Try Again") { Task { await model.requestReload() } }.ocButton(.primary)
+                }
+            } else {
+                MoreSkeleton(rows: 5, label: "Loading configuration…")
+            }
         }
-        .refreshable { await model.load() }
-        .toolbar { if !wide { compactToolbar } }
+        .refreshable { await model.requestReload() }
+        .alert("Discard raw edits and reload?", isPresented: $model.confirmReload) {
+            Button("Discard and Reload", role: .destructive) { Task { await model.requestReload(discardDraft: true) } }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("This replaces your unsaved changes with the latest configuration from the gateway.")
+        }
+        .toolbar { if !wide && model.hasSnapshot { compactToolbar } }
         .onOpenClawEvents(client: model.client, matching: ["config.changed"]) { _ in
             await model.handleRemoteConfigChanged()
         }
@@ -497,12 +546,12 @@ struct OpenClawConfigView: View {
 
     private var reloadButton: some View {
         Button {
-            Task { await model.load() }
+            Task { await model.requestReload() }
         } label: {
             Image(systemName: "arrow.clockwise")
         }
         .ocButton(.secondary, iconOnly: true)
-        .disabled(model.loading)
+        .disabled(model.busy)
         .accessibilityLabel("Reload latest from gateway")
         .accessibilityIdentifier("openclaw.config.reload")
     }
@@ -516,28 +565,38 @@ struct OpenClawConfigView: View {
         reloadButton
     }
 
+    private func toggleSearch() {
+        showSearch.toggle()
+        if !showSearch { model.searchQuery = "" }
+    }
+
     @ToolbarContentBuilder private var compactToolbar: some ToolbarContent {
-        // One item a button, as a UIKit page's bar items: the same round buttons and spacing (review 2026-12-09).
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                showSearch.toggle()
-                if !showSearch { model.searchQuery = "" }
-            } label: {
-                Image(systemName: "magnifyingglass")
+        if model.mode == .form && !typeSize.isAccessibilitySize {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: toggleSearch) {
+                    Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                }
+                .accessibilityLabel(showSearch ? "Close search" : "Search sections")
+                .ocBarGlyph()
             }
-            .accessibilityLabel("Search sections")
-            .ocBarGlyph()
+            .ocBarItem()
         }
-        .ocBarItem()
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Toggle("Show advanced sections", isOn: $model.showAdvanced)
+                if model.mode == .form {
+                    if typeSize.isAccessibilitySize {
+                        Button(action: toggleSearch) {
+                            Label(showSearch ? "Close search" : "Search sections", systemImage: showSearch ? "xmark" : "magnifyingglass")
+                        }
+                    }
+                    Toggle("Show advanced sections", isOn: $model.showAdvanced)
+                }
                 Button {
-                    Task { await model.load() }
+                    Task { await model.requestReload() }
                 } label: {
                     Label("Reload latest from gateway", systemImage: "arrow.clockwise")
                 }
-                .disabled(model.loading)
+                .disabled(model.busy)
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -572,7 +631,7 @@ struct OpenClawConfigView: View {
                     }
                 }
             }
-            if showSearch && model.mode == .form {
+            if (showSearch || !model.searchQuery.isEmpty) && model.mode == .form {
                 OCSearchField("Search sections…", text: $model.searchQuery)
             }
         }
@@ -599,6 +658,14 @@ struct OpenClawConfigView: View {
         if !model.isAdmin {
             OCNotice("Read-only: editing gateway config needs the operator.admin scope.", systemImage: "lock")
         }
+        if model.exists && model.baseHash == nil && model.isAdmin {
+            OCNotice("The gateway didn’t return a configuration hash. Reload before saving.", tone: .warn)
+        }
+        if model.mode == .form && model.isDirty {
+            OpenClawConfigBanner(text: "Save or discard your raw edits before changing settings here.", tone: .warn) {
+                Button("Review edits") { model.mode = .raw }.ocButton()
+            }
+        }
         if let notice = model.noticeMessage {
             OCNotice(notice, tone: .ok)
         }
@@ -621,7 +688,7 @@ struct OpenClawConfigView: View {
         if model.remoteChangedWhileDirty && !(wide && model.mode == .raw) {
             changedElsewhereBanner
         }
-        if model.hasUnappliedChanges && model.isAdmin {
+        if model.hasUnappliedChanges && model.isAdmin && !model.isDirty {
             OpenClawConfigBanner(
                 text: "Pending unapplied changes. Config on disk differs from the running gateway.",
                 tone: .warn, systemImage: "arrow.triangle.2.circlepath"
@@ -635,7 +702,7 @@ struct OpenClawConfigView: View {
                     Task { await model.saveRaw(apply: true) }
                 }
                 .ocButton(.outline)
-                .disabled(model.saving)
+                .disabled(!model.canWriteRaw)
                 .accessibilityIdentifier("openclaw.config.apply")
             }
         }
@@ -661,16 +728,17 @@ struct OpenClawConfigView: View {
             tone: .warn, systemImage: "arrow.triangle.2.circlepath"
         ) {
             Button("Reload latest from gateway") {
-                Task { await model.load() }
+                Task { await model.requestReload() }
             }
             .ocButton()
+            .disabled(model.busy)
         }
     }
 
     // MARK: Form
 
     @ViewBuilder private var formBody: some View {
-        if model.schemaError != nil {
+        if model.schemaError != nil && model.sections.isEmpty {
             EmptyView()
         } else if model.sections.isEmpty {
             if model.loading {
@@ -710,7 +778,11 @@ struct OpenClawConfigView: View {
     @ViewBuilder private var groupCards: some View {
         let groups = model.groupedSections
         if groups.isEmpty {
-            OCCard { OCEmpty("No matching sections", message: "Try another word.") }
+            OCCard {
+                OCEmpty("No matching sections", message: "Try a different section name or setting.", systemImage: "magnifyingglass") {
+                    Button("Clear Search") { model.searchQuery = "" }.ocButton()
+                }
+            }
         } else {
             ForEach(groups) { group in
                 groupCard(group)
@@ -862,6 +934,7 @@ struct OpenClawConfigView: View {
                 .padding(.vertical, dp(6))
                 .frame(minHeight: dp(wide ? 420 : 340))
                 .ocCardBack(.control, fill: OCColor.inset)
+                .disabled(!model.isAdmin || model.busy)
                 .accessibilityIdentifier("openclaw.config.raw")
             OCHint("Redacted secrets appear as \(OpenClawConfigSchemaSupport.redactedSentinel). Leave that text as it is to keep the stored secret.")
             pendingChangesFold
@@ -943,12 +1016,16 @@ struct OpenClawConfigView: View {
 
     @ViewBuilder private var discardButton: some View {
         if model.isDirty {
-            Button("Discard") {
-                model.rawText = model.originalText
-                model.remoteChangedWhileDirty = false
-            }
+            Button("Discard") { confirmDiscard = true }
             .ocButton(.ghost)
-            .disabled(model.saving)
+            .disabled(model.busy)
+            .alert("Discard unsaved edits?", isPresented: $confirmDiscard) {
+                Button("Discard Edits", role: .destructive) {
+                    model.rawText = model.originalText
+                    if model.remoteChangedWhileDirty { Task { await model.load() } }
+                }
+                Button("Keep Editing", role: .cancel) {}
+            }
             .accessibilityIdentifier("openclaw.config.discard")
         }
     }

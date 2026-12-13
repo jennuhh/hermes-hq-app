@@ -298,6 +298,7 @@ public static class NotificationsFeature
 
     private static void OnRpcReconnected(bool restarted)
     {
+        _ = restarted;
         if (_client is { } client)
         {
             SyncCardCapabilities(client);

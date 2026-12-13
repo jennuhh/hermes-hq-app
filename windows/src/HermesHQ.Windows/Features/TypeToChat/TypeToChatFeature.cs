@@ -105,6 +105,8 @@ public static class TypeToChatFeature
         {
             switch (at)
             {
+                case WebView2 or Features.Workspace.TerminalView:
+                    return Rules.Focus.TextInput;
                 case TextBox or RichEditBox or PasswordBox or AutoSuggestBox or NumberBox or RichTextBlock or TextBlock:
                     return Rules.Focus.TextInput;
                 case ComboBox:

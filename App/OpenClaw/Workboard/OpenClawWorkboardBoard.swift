@@ -310,12 +310,18 @@ struct WorkboardCardsBoard: View {
     var body: some View {
         let cards = model.filteredCards
         if model.loading && model.cards.isEmpty {
-            ProgressView("Loading workboard…")
-                .font(Font.hq(.footnote))
+            HQDelayedProgressView(label: "Loading workboard…")
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, dp(32))
-        } else if cards.isEmpty && (model.countForStatus("all") > 0 || !model.activeFilters.isEmpty || model.selectedStatus != "all") {
-            OCEmpty("No cards match this view", message: "Try fewer filters or a different search.")
+        } else if model.boardReadError != nil && model.cards.isEmpty {
+            EmptyView()
+        } else if cards.isEmpty && (!model.activeFilters.isEmpty || model.selectedStatus != "all") {
+            OCEmpty("No cards match this view", systemImage: "magnifyingglass") {
+                Button("Show all cards") {
+                    model.clearFilters()
+                    model.selectedStatus = "all"
+                }.ocButton()
+            }
         } else if cards.isEmpty {
             OCEmpty("No cards yet", message: "Queue work for an agent session.", systemImage: "rectangle.stack") {
                 if model.canWrite {
@@ -623,39 +629,49 @@ struct WorkboardSessionsBoard: View {
     var wide: Bool
     var boardWidth: CGFloat
 
-    private func shown(_ column: OpenClawWorkboardModel.SessionsColumn) -> [OpenClawWorkboardModel.SessionTile] {
-        let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return column.sessions }
-        return column.sessions.filter {
-            "\($0.title) \($0.agentId) \($0.headline ?? "")".lowercased().contains(query)
-        }
-    }
-
     var body: some View {
         if let warning = model.sessionsWarning {
             OCNotice(warning, tone: .warn)
         }
+        if let error = model.sessionsReadError {
+            OCNotice(error, tone: .bad) {
+                Button("Try again") {
+                    Task { await model.loadSessionsBoard(boardId: model.selectedBoardId) }
+                }.ocButton()
+            }
+        }
         if model.sessionsLoading && model.sessionsColumns.isEmpty {
-            ProgressView("Loading sessions…")
-                .font(Font.hq(.footnote))
+            HQDelayedProgressView(label: "Loading sessions…")
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, dp(32))
+        } else if model.sessionsReadError != nil && model.sessionsColumns.isEmpty {
+            EmptyView()
         } else if model.sessionsColumns.isEmpty {
             OCEmpty("No columns on this board", message: "Add columns to sort this board's sessions.", systemImage: "rectangle.split.3x1") {
                 if model.canWrite {
                     Button("Edit columns") { model.showSessionsColumnsSheet = true }.ocButton()
                 }
             }
+        } else if !model.activeFilters.isEmpty && model.sessionsColumns.allSatisfy({ model.visibleSessions(in: $0).isEmpty }) {
+            OCEmpty("No matching sessions", systemImage: "magnifyingglass") {
+                Button("Clear filters") { model.clearFilters() }.ocButton()
+            }
         } else if wide && model.layout == .columns {
-            columns
+            if model.emptyColumns == .hide && model.sessionsColumns.allSatisfy({ $0.sessions.isEmpty }) {
+                OCEmpty("All columns are empty", systemImage: "rectangle.split.3x1") {
+                    Button("Show empty columns") { model.emptyColumns = .show }.ocButton()
+                }
+            } else {
+                columns
+            }
         } else {
             groups
         }
     }
 
     private var columns: some View {
-        let all = model.sessionsColumns.filter { model.emptyColumns != .hide || !shown($0).isEmpty }
-        let folded = model.emptyColumns == .collapse ? Set(all.filter { shown($0).isEmpty }.map(\.id)) : []
+        let all = model.sessionsColumns.filter { model.emptyColumns != .hide || !model.visibleSessions(in: $0).isEmpty }
+        let folded = model.emptyColumns == .collapse ? Set(all.filter { model.visibleSessions(in: $0).isEmpty }.map(\.id)) : []
         let width = workboardColumnWidth(pane: boardWidth, open: all.count - folded.count, folded: folded.count)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: dp(8)) {
@@ -663,7 +679,7 @@ struct WorkboardSessionsBoard: View {
                     if folded.contains(column.id) {
                         WorkboardCollapsedColumn(title: column.label, count: 0) { model.handleDrop($0, onColumn: column.id) }
                     } else {
-                        let tiles = shown(column)
+                        let tiles = model.visibleSessions(in: column)
                         WorkboardColumn(title: column.label, count: tiles.count,
                                         emptyText: column.description.isEmpty ? "Drop work here" : column.description,
                                         onAdd: nil, onDrop: { model.handleDrop($0, onColumn: column.id) }) {
@@ -682,7 +698,7 @@ struct WorkboardSessionsBoard: View {
     private var groups: some View {
         LazyVStack(alignment: .leading, spacing: dp(8)) {
             ForEach(model.sessionsColumns) { column in
-                let tiles = shown(column)
+                let tiles = model.visibleSessions(in: column)
                 WorkboardGroupHead(title: column.label, count: tiles.count)
                 if tiles.isEmpty {
                     OCHint(column.description.isEmpty ? "No sessions in this column" : column.description)

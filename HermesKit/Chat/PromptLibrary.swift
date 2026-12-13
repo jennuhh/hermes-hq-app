@@ -1,5 +1,7 @@
 // ⋯ › Prompts: a library of prompts kept on this device, for every bot and chat. A tap puts one in the message box;
-// your own message's hold menu saves it here (Save as Prompt). Stored as JSON in the app's defaults.
+// your own message's hold menu saves it here (Save as Prompt). Stored as JSON in UserDefaults (`hq.prompts.library`)
+// intentionally so `SettingsSync` (`SyncedSettingKeys.library`) syncs saved prompts across the owner's devices, and
+// wiped on last-account sign-out via `removeAll()`.
 
 import Foundation
 import Observation

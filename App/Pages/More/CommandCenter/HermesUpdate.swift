@@ -209,9 +209,18 @@ import UserNotifications
     private(set) var activeWork: HermesUpdateActiveWork = .empty
     /// [v1.0.0] Server-assigned action id returned by `POST /api/hermes/update` or status polls.
     private(set) var actionId: String?
+    /// [v1.0.2] Source update channel (`stable` | `canary` | `main`) and whether the host allows switching it.
+    private(set) var channel: String?
+    private(set) var branch: String?
+    private(set) var channelSelectable = false
+    private(set) var changingChannel = false
+    private(set) var channelError: String?
+    /// [v1.0.2] Monotonic check/channel sequence so stale check replies never overwrite a newer channel save.
+    @ObservationIgnored private var checkGeneration = 0
 
     var canCancelUpdate: Bool { kind == .gateway && phase == .working && progress.canCancel && !progress.cancelling }
     var canEscalateForce: Bool { kind == .gateway && phase == .working && progress.waitingForIdle && !progress.cancelling }
+    var canSelectChannel: Bool { kind == .gateway && channelSelectable && phase != .working && !changingChannel }
 
     @ObservationIgnored let api: HermesUpdateAPI?
     @ObservationIgnored fileprivate var cloudRead: (() async -> String?)?
@@ -265,42 +274,76 @@ import UserNotifications
         }
         steps = [Step(id: .check, title: Self.title(.check), state: .active, started: Date())]
         guard let api else { return }
+        checkGeneration += 1
+        let generation = checkGeneration
+        channelError = nil
         Task {
             let check: HermesUpdateCheck
             do { check = try await api.check(force: true) } catch {
+                guard generation == checkGeneration else { return }
                 api.endpoint.finish()
                 end(.failed(reason: Self.unreachable(name, PagesREST.reason(error))))
                 return
             }
-            HermesUpdateCenter.shared.note(check, for: key)
-            from = check.currentVersion
-            if from == nil { from = await api.version() }
-            to = check.sourceVersion ?? check.rollbackTo
-            commits = check.commits
-            if check.couldNotCheck {
-                api.endpoint.finish()
-                end(.failed(reason: check.message ?? "Hermes couldn’t reach its update source. Try again later."))
-            } else if !check.updateAvailable {
-                api.endpoint.finish()
-                end(.upToDate(version: from))
-            } else if !check.canApply {
-                api.endpoint.finish()
-                end(.cantUpdateHere(method: HermesInstallWords.method(check.installMethod) ?? check.message ?? Self.notInPlace, command: check.command))
-            } else {
-                activeWork = (try? await api.activeWork()) ?? .empty
-                let started = steps.first?.started
-                steps = HermesUpdateStepID.gateway.map { Step(id: $0, title: Self.title($0), detail: Self.plan($0, name: name)) }
-                steps[0].state = .done
-                steps[0].started = started
-                steps[0].finished = Date()
-                steps[0].detail = nil
-                if let held = check.rollbackTo { note = "This moves \(name) back to release \(held)." }
-                else if activeWork.isBusy {
-                    let count = max(activeWork.count, activeWork.items.count)
-                    note = "\(count) active \(count == 1 ? "task is" : "tasks are") running — Hermes will wait for them unless forced."
-                }
-                phase = .asking
+            guard generation == checkGeneration else { return }
+            await applyCheckResult(check, api: api, generation: generation)
+        }
+    }
+
+    /// [v1.0.2] Switches the gateway's source update channel (`POST /api/hermes/update/channel`), bumps the
+    /// check generation so in-flight checks cannot overwrite it, and refreshes update state from the forced check reply.
+    func selectChannel(_ target: HermesUpdateChannel) async {
+        guard kind == .gateway, phase != .working, !changingChannel, let api else { return }
+        changingChannel = true
+        channelError = nil
+        checkGeneration += 1
+        let generation = checkGeneration
+        defer { changingChannel = false }
+        do {
+            let check = try await api.setChannel(target)
+            guard generation == checkGeneration else { return }
+            await applyCheckResult(check, api: api, generation: generation)
+        } catch {
+            guard generation == checkGeneration else { return }
+            channelError = PagesREST.reason(error)
+        }
+    }
+
+    private func applyCheckResult(_ check: HermesUpdateCheck, api: HermesUpdateAPI, generation: Int) async {
+        HermesUpdateCenter.shared.note(check, for: key)
+        channel = check.channel
+        branch = check.branch
+        channelSelectable = check.channelSelectable
+        from = check.currentVersion
+        if from == nil { from = await api.version() }
+        guard generation == checkGeneration else { return }
+        to = check.sourceVersion ?? check.rollbackTo
+        commits = check.commits
+        note = nil
+        if check.couldNotCheck {
+            api.endpoint.finish()
+            end(.failed(reason: check.message ?? "Hermes couldn’t reach its update source. Try again later."))
+        } else if !check.updateAvailable {
+            api.endpoint.finish()
+            end(.upToDate(version: from))
+        } else if !check.canApply {
+            api.endpoint.finish()
+            end(.cantUpdateHere(method: HermesInstallWords.method(check.installMethod) ?? check.message ?? Self.notInPlace, command: check.command))
+        } else {
+            activeWork = (try? await api.activeWork()) ?? .empty
+            guard generation == checkGeneration else { return }
+            let started = steps.first?.started
+            steps = HermesUpdateStepID.gateway.map { Step(id: $0, title: Self.title($0), detail: Self.plan($0, name: name)) }
+            steps[0].state = .done
+            steps[0].started = started
+            steps[0].finished = Date()
+            steps[0].detail = nil
+            if let held = check.rollbackTo { note = "This moves \(name) back to release \(held)." }
+            else if activeWork.isBusy {
+                let count = max(activeWork.count, activeWork.items.count)
+                note = "\(count) active \(count == 1 ? "task is" : "tasks are") running — Hermes will wait for them unless forced."
             }
+            phase = .asking
         }
     }
 
@@ -984,6 +1027,9 @@ struct HermesUpdateView: View {
                     .hqSheetRows()
                     .hqUpdateSheetRowFit()
                 }
+                if update.kind == .gateway, update.channelSelectable, update.phase != .working {
+                    channelSection
+                }
                 if update.showsSteps {
                     Section {
                         ForEach(update.steps) { HermesUpdateStepRow(step: $0) }
@@ -1081,6 +1127,53 @@ struct HermesUpdateView: View {
         .padding(.top, DeviceWord.isMac && !UpdateSheetFit.on ? dp(16) : 6)   // [Mac UI check 2026-11-13] less in a short window
         .padding(.bottom, DeviceWord.isMac && !UpdateSheetFit.on ? dp(12) : 6)
         .contentTransition(.opacity)
+    }
+
+    private var channelSection: some View {
+        let currentTitle = HermesUpdateChannel.parse(update.channel)?.title ?? (update.channel?.capitalized ?? "Stable")
+        return Section {
+            HStack {
+                Text("Update Channel")
+                    .font(Font.hq(.body))
+                    .foregroundStyle(Color.hqLabel)
+                Spacer()
+                if update.changingChannel {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Menu {
+                        ForEach(HermesUpdateChannel.allCases) { option in
+                            Button {
+                                Task { await update.selectChannel(option) }
+                            } label: {
+                                if HermesUpdateChannel.parse(update.channel) == option {
+                                    Label(option.title, systemImage: "checkmark")
+                                } else {
+                                    Text(option.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: dp(4)) {
+                            Text(currentTitle)
+                                .font(Font.hq(.subheadline, weight: .medium))
+                                .foregroundStyle(Color.hqTintText)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(Font.hq(.caption2))
+                                .foregroundStyle(Color.hqLabel3)
+                        }
+                    }
+                    .accessibilityIdentifier("hermes-update.channel")
+                }
+            }
+        } footer: {
+            if let channelError = update.channelError {
+                Text(channelError)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqRed)
+            }
+        }
+        .hqSheetRows()
+        .hqUpdateSheetRowFit()
     }
 
     private var whatsNew: some View {

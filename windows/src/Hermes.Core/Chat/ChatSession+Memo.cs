@@ -124,7 +124,10 @@ public sealed partial class ChatSession : IMemoChatSession
         string typed,
         bool queued = false,
         IReadOnlyList<DraftAttachment>? attachments = null,
-        AttachmentCenter? center = null)
+        AttachmentCenter? center = null) => SendMemoCoreAsync(memo, typed, queued, attachments, center, queueId: null);
+
+    private Task<SendOutcome> SendMemoCoreAsync(MemoFile memo, string typed, bool queued,
+        IReadOnlyList<DraftAttachment>? attachments, AttachmentCenter? center, string? queueId)
     {
         IReadOnlyList<DraftAttachment> extra = attachments is { Count: > 0 } ? [.. attachments] : [];
         if (center != null) _sendingCenter = center;
@@ -142,7 +145,7 @@ public sealed partial class ChatSession : IMemoChatSession
             }
             else
             {
-                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed, memo.Words));
+                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed, memo.Words), [], queueId);
             }
         }
         if (extra.Count > 0)
@@ -522,7 +525,7 @@ public sealed partial class ChatSession : IMemoChatSession
     public void MemoSteerNotTaken(string localId)
     {
         lock (_memoSends) _memoSends.Remove(localId);
-        lock (_lock) _t.SteerFailed(localId);
+        lock (_lock) { _steerTargets.Remove(localId); _t.SteerFailed(localId); }
         Changed?.Invoke();
     }
 
@@ -549,6 +552,7 @@ public sealed partial class ChatSession : IMemoChatSession
         if (MemoSendFinished(localId, MemoSendOutcome.Withdrawn) is not { } typed) return;
         lock (_lock)
         {
+            _steerTargets.Remove(localId);
             if (context?.Steer == true) _t.SteerFailed(localId);   // the running reply runs on
             else _t.Withdraw(localId);
         }

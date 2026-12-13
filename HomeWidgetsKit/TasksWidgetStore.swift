@@ -68,6 +68,19 @@ nonisolated struct TasksWidgetRow: Codable, Equatable, Sendable, Hashable, Ident
     var goalColor: String? = nil
     /// Ticked on the widget, its save on the way: drawn ticked and struck where it stands.
     var done = false
+
+    /// Only Home Screen rows use this. A redacted widget never exposes the task title or priority in speech.
+    func checkLabel(redacted: Bool) -> String {
+        let action = done ? "Done" : "Mark Done"
+        guard !redacted else { return action }
+        let rank: String? = switch priority {
+        case 1: "High priority"
+        case 2: "Medium priority"
+        case 3: "Low priority"
+        default: nil
+        }
+        return [action, title, rank].compactMap { $0 }.joined(separator: ", ")
+    }
 }
 
 /// A group of rows under its heading (none over a list's or Inbox's open tasks).

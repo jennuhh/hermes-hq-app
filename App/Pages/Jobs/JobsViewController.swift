@@ -1,7 +1,7 @@
 // The Jobs tab (docs/spec/1x-pages.md §3.4): the scope's jobs in the web's sections (Needs Attention, Running,
 // Scheduled, Paused, Completed folded), painted from the disk cache in the first frame, then refreshed. Rows: title +
-// schedule words + next run, ⋯ and a hold menu (Run Now, Pause/Resume, Delete Job), swipes (Pause/Resume and Run
-// leading, Delete trailing). Search behind the bar's magnifier; the scope pill under the title.
+// schedule words + next run, a hold menu, swipes (Pause/Resume and Run leading, Dismiss and Delete trailing).
+// Search behind the bar's magnifier; the scope pill under the title.
 
 import SwiftUI
 import UIKit
@@ -39,10 +39,9 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var sections: [(JobWords.Section, [String])] = []
     private var query = ""
     private var completedOpen = false
-    /// Nothing for 400 ms, then skeleton rows (§2.4): the one delayed show (`HQDelayedShow`).
-    private lazy var skeleton = HQDelayedShow(after: 0.4, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
+    private lazy var skeleton = HQDelayedShow(after: RosterStateCopy.indicatorAfter, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
                                               onShow: { [weak self] in self?.reload(animated: false) })
-    /// UX study #206: the skeleton still up after 15 s says the gateway is slow, with Try Again.
+    /// UX study #206: a stalled first load says the gateway is slow, with Try Again.
     private let slowClock = SlowLoadClock()
     private var minuteTimer: Timer?
     private var notices: PageNoticeHost!
@@ -51,7 +50,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var searchCapsule: PageBarCapsule?
     private var scopeObserver: UUID?
     private var observing = false
-    private var refreshStarted: Date?
+    private let pull = ListPullCycle()
     // [jobs] New Job (docs/spec/3x-jobs.md §4.5) and the blueprints the list offers.
     private lazy var addItem: UIBarButtonItem = {
         // A symbol image, not `systemItem: .add`: the Desktop Look's quiet grey glyph needs an image to work on (#124).
@@ -268,7 +267,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             cell.backgroundConfiguration = .clear()
         }
         let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.hqMargins().margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { ProgressView().padding().accessibilityLabel("Loading") }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let slowCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -359,16 +358,17 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         var nextRows: [String: JobRowModel] = [:]
         let bots = Dictionary((services?.bots ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for job in visible {
-            let section = JobWords.section(job, now: now)
+            let attention = store.attention(job, now: now)
+            let section = attention.section
             grouped[section, default: []].append(job.key)
-            let failed = JobWords.lastRunFailed(job)
             // Running: a Run Now still out, the gateway has a run out (one the scheduler started included), or a bot is
             // still working on what the last run handed it.
             let running = store.showsRunning(job) || JobWords.isRunning(job)
             nextRows[job.key] = JobRowModel(key: job.key, title: store.title(job),
                                             subtitle: JobWords.rowSchedule(job, now: now, running: running),
-                                            failed: failed, running: running, paused: section == .paused,
-                                            overdue: JobWords.nextRunOverdue(job, now: now) != nil,
+                                            failure: attention.failed && !running ? attention.failure : nil,
+                                            running: running, paused: section == .paused, overdue: attention.overdue != nil,
+                                            wrapsSchedule: services?.account?.isOpenClaw == true,
                                             edge: JobWords.rowEdge(job, now: now, running: running),
                                             owner: job.owner, head: bots[job.owner]?.head)
         }
@@ -379,11 +379,9 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         if !store.hasList && store.loading && skeleton.isShown {
             snapshot.appendSections([.skeleton])
-            // UX study #206: after 15 s the slow line stands over a shorter skeleton (MoreSkeleton's).
-            if slowClock.slow { snapshot.appendItems([.slow], toSection: .skeleton) }
-            snapshot.appendItems((0..<(slowClock.slow ? RosterStateCopy.slowSkeletonRows : 8)).map { .skeleton($0) }, toSection: .skeleton)
+            snapshot.appendItems([slowClock.slow ? .slow : .skeleton(0)], toSection: .skeleton)
         }
-        slowClock.update(loading: !store.hasList && store.loading && skeleton.isShown)
+        slowClock.update(loading: !store.hasList && store.loading)
         let open = completedOpen || !words.isEmpty
         for (section, keys) in sections {
             snapshot.appendSections([.group(section)])
@@ -441,13 +439,6 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             if navigationItem.rightBarButtonItems ?? [] != items { navigationItem.rightBarButtonItems = items }
         }
         skeleton.update(waiting: !store.hasList && store.loading)
-        if let started = refreshStarted, !store.loading {
-            let wait = max(0, 0.5 - Date().timeIntervalSince(started))
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                self?.refreshStarted = nil
-                self?.collectionView.refreshControl?.endRefreshing()
-            }
-        }
     }
 
     /// Section headers carry counts (and Completed's Hide): a snapshot never reconfigures them, so they are set again.
@@ -492,29 +483,35 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     }
 
     fileprivate func configureHeader(_ header: UICollectionViewListCell, _ section: JobWords.Section) {
-        let count = sections.first { $0.0 == section }?.1.count ?? 0
+        let keys = sections.first { $0.0 == section }?.1 ?? []
+        // Snapshot the filtered rows, including their run identities, before asking to dismiss them.
+        let failures = section == .needsAttention ? keys.compactMap { rows[$0]?.failure } : []
+        let dismiss: (() -> Void)? = failures.isEmpty ? nil : { [weak self] in
+            guard let self else { return }
+            self.actions.confirmDismissal(failures, from: self)
+        }
         let open = completedOpen || !query.isEmpty
         let toggle: (() -> Void)? = section == .completed && query.isEmpty ? { [weak self] in self?.toggleCompleted() } : nil
         let onCard = BackdropCards.on(self)
         header.contentConfiguration = UIHostingConfiguration {
-            JobSectionHeaderView(section: section, count: count, open: open, toggle: toggle, onCard: onCard)
+            JobSectionHeaderView(section: section, count: keys.count, open: open, toggle: toggle, dismiss: dismiss, onCard: onCard)
         }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "jobs.section.\(section.rawValue)"
     }
 
     private func updateEmptyState(visibleCount: Int) {
-        if visibleCount > 0 || (!store.hasList && store.loading) {
+        switch PageStates.listState(hasList: store.hasList, loading: store.loading, error: store.loadError,
+                                    query: query, matches: visibleCount > 0) {
+        case .content, .pending:
             emptyConfiguration = nil
-            return
-        }
-        if !query.pgTrim.isEmpty {
-            emptyConfiguration = PageStates.searchMiss(query.pgTrim)
-        } else if !store.hasList, let reason = store.loadError {
+        case .searchMiss(let words):
+            emptyConfiguration = PageStates.searchMiss(words)
+        case .failed(let reason):
             emptyConfiguration = PageStates.error(title: "Couldn’t Load Jobs", reason: reason) { [weak self] in
                 Task { await self?.store.refresh() }
             }
-        } else if store.hasList {
+        case .empty:
             var empty = PageStates.empty(symbol: "clock.arrow.circlepath", title: "No Jobs", text: emptyText(blueprints: false))
             // [mac] Stress test 2026-10-28 round 7: the words say + makes one but the state offered nothing to click,
             // where Kanban, Prompts and Commands each have their button. On the Mac it has a New Job… push button that
@@ -529,8 +526,6 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
                 }
             }
             emptyConfiguration = empty
-        } else {
-            emptyConfiguration = nil
         }
     }
 
@@ -557,12 +552,11 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     }
 
     private func pulledToRefresh() {
-        refreshStarted = Date()
-        Task { await store.refresh() }
-        refreshInbox()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            self?.refreshStarted = nil
-            self?.collectionView.refreshControl?.endRefreshing()
+        let inbox = ensureInboxStore(), profile = currentInboxProfile()
+        pull.refresh(collectionView) { [store] in
+            await store.refresh()
+        } companion: {
+            await inbox?.refresh(profile: profile)
         }
     }
 
@@ -743,8 +737,18 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             done(false)
         }
         delete.image = UIImage(systemName: "trash.fill")
-        let config = UISwipeActionsConfiguration(actions: [delete])
-        config.performsFirstActionWithFullSwipe = true
+        var trailing = [delete]
+        if let failure = rows[job.key]?.failure {
+            let dismiss = UIContextualAction(style: .normal, title: "Dismiss") { [weak self] _, _, done in
+                self?.actions.setFailuresDismissed(true, for: [failure])
+                done(true)
+            }
+            dismiss.image = UIImage(systemName: "checkmark")
+            dismiss.backgroundColor = HQPalette.tint
+            trailing.insert(dismiss, at: 0)
+        }
+        let config = UISwipeActionsConfiguration(actions: trailing)
+        config.performsFirstActionWithFullSwipe = trailing.count == 1
         return config
     }
 }

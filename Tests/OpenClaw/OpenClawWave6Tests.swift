@@ -8,6 +8,51 @@ import Testing
 @Suite("OpenClaw Wave 6 Domain 4 (Skills, Workshop, Plugins, MCP, Channels)")
 struct OpenClawWave6Tests {
 
+    @Test("Skills keeps session tools and library pins with the chosen agent")
+    @MainActor func scopedTools() async {
+        let fake = FakeOpenClawNativeClient()
+        let model = OpenClawSkillsModel(client: fake, account: fake.account, agentId: "otto")
+        fake.on("sessions.list") { params, _ in
+            #expect(params["agentId"] == "otto")
+            return ["sessions": [["key": "agent:ivy:main"], ["key": "agent:otto:main", "customName": "Report"],
+                                 ["key": "agent:otto:main"], ["key": "other", "agentId": "ivy"]]]
+        }
+        fake.on("tools.catalog") { _, _ in
+            ["agentId": "otto", "profiles": [["id": "full", "label": "Full"]],
+             "groups": [["id": "full", "tools": [["id": "write", "defaultProfiles": ["full"]]]]]]
+        }
+        await model.loadTools()
+        #expect(model.effectiveSessionChoices.map(\.label) == ["Report"])
+        #expect(model.toolProfiles == ["Full"])
+        #expect(model.toolGroups.first?.tools.first?.summary == "Full")
+        #expect(model.toolGroups.first?.tools.first?.hasDetails == false)
+        model.selectedEffectiveSessionKey = "agent:otto:main"
+        model.librarySessionKey = model.selectedEffectiveSessionKey
+        model.pinnedLibraryIds = ["sample"]
+        fake.on("tools.effective") { _, _ in throw MenusError("Temporarily unavailable.") }
+        await model.loadTools()
+        #expect(model.toolsError != nil)
+        #expect(model.toolGroups.isEmpty)
+        #expect(model.toolProfiles.isEmpty)
+        fake.on("tools.effective") { params, _ in
+            #expect(params["sessionKey"] == "agent:otto:main")
+            return ["agentId": "otto", "profile": "minimal",
+                    "groups": [["id": "limited", "tools": [["id": "read", "parameters": [["name": "path"]]]]]]]
+        }
+        await model.loadTools()
+        #expect(model.toolsError == nil)
+        #expect(model.toolProfiles == ["minimal"])
+        #expect(model.toolGroups.first?.tools.first?.summary == "1 parameter")
+        #expect(model.toolGroups.first?.tools.first?.hasDetails == true)
+        #expect(model.toolGroups.first?.tools.map(\.id) == ["read"])
+        model.selectedAgentId = "ivy"
+        #expect(model.toolGroups.isEmpty)
+        #expect(model.selectedEffectiveSessionKey.isEmpty)
+        #expect(model.effectiveSessionChoices.isEmpty)
+        #expect(model.librarySessionKey.isEmpty)
+        #expect(model.pinnedLibraryIds.isEmpty)
+    }
+
     @Test("Wave 6 capability includes skill-curator-live-inventory without adding redundant plugin-approvals")
     func capabilitiesIncludeSkillCurator() {
         #expect(OpenClawFrame.defaultCaps.contains("skill-curator-live-inventory"))

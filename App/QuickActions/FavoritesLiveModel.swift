@@ -69,6 +69,7 @@ final class FavoritesLiveModel {
         var isApproval: Bool
         var allowSession: Bool
         var answering: Bool
+        var approvalDigest: String? = nil
     }
 
     /// Bot currently using its Browser or Screen surfaced by the "Browser & Screen" card.
@@ -326,7 +327,8 @@ final class FavoritesLiveModel {
                     detail: name,
                     isApproval: true,
                     allowSession: approval.allowSession,
-                    answering: answeringApprovals.contains(approval.id) || approval.answering != nil
+                    answering: answeringApprovals.contains(approval.id) || approval.answering != nil,
+                    approvalDigest: approval.digest
                 )
             }
             if let clarify = summary.clarify {
@@ -347,14 +349,14 @@ final class FavoritesLiveModel {
         }
     }
 
-    func answerApproval(_ id: String, choice: ApprovalChoice) {
+    func answerApproval(_ id: String, choice: ApprovalChoice, expectedDigest: String? = nil) {
         guard let center = (MainTabController.current?.services as? AppModel)?.serverRequests,
               !answeringApprovals.contains(id) else { return }
         PagesHaptics.selection()
         answeringApprovals.insert(id)
         bump()
         Task { [weak self] in
-            let res = await Result.of { try await center.answerApproval(id, choice) }
+            let res = await Result.of { try await center.answerApproval(id, choice, expectedDigest: expectedDigest) }
             if case .success = res { PagesHaptics.success() } else { PagesHaptics.error() }
             guard let self else { return }
             self.answeringApprovals.remove(id)
@@ -773,12 +775,12 @@ final class FavoritesLiveModel {
     }
 
     /// Live Job snapshot for a single job key.
-    func job(_ key: String?) -> (job: CronJob, title: String, running: Bool)? {
+    func job(_ key: String?) -> (job: CronJob, title: String, running: Bool, attention: JobAttention)? {
         _ = tick
         guard let key, !key.isEmpty, let store = MainTabController.current?.pages?.jobsStore,
               let job = store.job(key: key) else { return nil }
         let running = store.runInFlight.contains(key) || store.stillRunning[key] != nil || JobWords.isRunning(job)
-        return (job, store.title(job), running)
+        return (job, store.title(job), running, store.attention(job))
     }
 
     /// Upcoming / running jobs overview when `.jobCard` has no specific job chosen.
@@ -791,11 +793,11 @@ final class FavoritesLiveModel {
             let ra = store.runInFlight.contains(a.key) || JobWords.isRunning(a)
             let rb = store.runInFlight.contains(b.key) || JobWords.isRunning(b)
             if ra != rb { return ra }
-            let fa = JobWords.lastRunFailed(a)
-            let fb = JobWords.lastRunFailed(b)
-            if fa != fb { return fa }
-            let oa = JobWords.nextRunOverdue(a, now: now) != nil
-            let ob = JobWords.nextRunOverdue(b, now: now) != nil
+            let first = store.attention(a, now: now)
+            let second = store.attention(b, now: now)
+            if first.failed != second.failed { return first.failed }
+            let oa = first.overdue != nil
+            let ob = second.overdue != nil
             if oa != ob { return oa }
             let da = PagesDate.parse(a.nextRunAt) ?? .distantFuture
             let db = PagesDate.parse(b.nextRunAt) ?? .distantFuture
@@ -803,8 +805,9 @@ final class FavoritesLiveModel {
         }
         return sorted.prefix(limit).map { job in
             let running = store.runInFlight.contains(job.key) || store.stillRunning[job.key] != nil || JobWords.isRunning(job)
-            let failed = JobWords.lastRunFailed(job)
-            let overdueNote = JobWords.nextRunOverdue(job, now: now)
+            let attention = store.attention(job, now: now)
+            let failed = attention.failed
+            let overdueNote = attention.overdue
             let overdue = !failed && overdueNote != nil
             let reason: String? = failed ? "Last run failed" : (overdueNote != nil ? "Overdue" : nil)
             return (job, store.title(job), running, failed, overdue, reason)
@@ -891,8 +894,10 @@ final class FavoritesLiveModel {
         // 3. Jobs needing attention (failed or overdue)
         if let store = MainTabController.current?.pages?.jobsStore {
             let now = Date()
-            for job in store.jobs where JobWords.section(job, now: now) == .needsAttention {
-                let reason = JobWords.lastRunFailed(job) ? "Last run failed" : "Overdue"
+            for job in store.jobs {
+                let attention = store.attention(job, now: now)
+                guard attention.section == .needsAttention else { continue }
+                let reason = attention.failed || attention.state == "error" ? "Last run failed" : "Overdue"
                 items.append(AttentionItem(
                     id: "job:\(job.key)",
                     kind: .jobAttention(key: job.key),
@@ -968,7 +973,7 @@ final class FavoritesLiveModel {
         case "jobs":
             guard let store = MainTabController.current?.pages?.jobsStore else { return nil }
             let now = Date()
-            let failed = store.jobs.count { JobWords.section($0, now: now) == .needsAttention }
+            let failed = store.attentionCount(clear: .whenFixed, now: now)
             if failed > 0 { return PageBadge(text: "\(failed)", tone: .red) }
             let running = store.jobs.count { store.runInFlight.contains($0.key) || JobWords.isRunning($0) }
             if running > 0 { return PageBadge(text: nil, tone: .spinner) }
@@ -1064,6 +1069,7 @@ final class FavoritesLiveModel {
     private func trackJobs(_ store: JobsStore) {
         withObservationTracking {
             _ = store.jobs
+            _ = store.dismissedFailures
             _ = store.runInFlight
             _ = store.stillRunning
             _ = store.listReads

@@ -27,6 +27,8 @@ nonisolated enum MemoPaths {
     }
 
     static var memosRoot: URL { supportBase.appending(path: "memos", directoryHint: .isDirectory) }
+    /// Protected, backup-excluded staging folder for in-progress memo recordings (replaces unswept `tmp/`).
+    static var stagingRoot: URL { memosRoot.appending(path: "staging", directoryHint: .isDirectory) }
     static func memos(_ key: String) -> URL { memosRoot.appending(path: key, directoryHint: .isDirectory) }
     static func caches(_ key: String) -> URL {
         cachesBase.appending(path: "memos", directoryHint: .isDirectory).appending(path: key, directoryHint: .isDirectory)
@@ -37,9 +39,25 @@ nonisolated enum MemoPaths {
         memos(key).appending(path: UUID().uuidString, directoryHint: .isDirectory).appending(path: "voice-memo.\(ext)")
     }
 
+    /// A staging file for an active recording inside `memos/staging/`, excluded from backup and protected at rest.
+    static func newStagingRecording(id: String, ext: String = "m4a") -> URL {
+        excludeFromBackup(memosRoot)
+        excludeFromBackup(stagingRoot)
+        return stagingRoot.appending(path: "\(id).\(ext)")
+    }
+
+    /// Canonical containment check: resolves `..` segments and symlinks before checking directory prefix.
+    static func isInside(_ path: String, directory: URL) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let root = directory.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        let candidate = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return candidate.hasPrefix(prefix)
+    }
+
     /// A path this phone owns (under memos/): a local file, never a gateway path.
     static func isLocal(_ path: String) -> Bool {
-        path.hasPrefix(memosRoot.path + "/") || path.hasPrefix(memosRoot.resolvingSymlinksInPath().path + "/")
+        isInside(path, directory: memosRoot)
     }
 
     /// A recording's path in this install. iOS can move the app's container on an update, so a path saved by an
@@ -61,18 +79,27 @@ nonisolated enum MemoPaths {
     }
 
     /// Deletes the recording folders under memos/<key>/ that no draft refers to and that nothing touched for `age`
-    /// seconds: what a crash or a kill mid-send left behind. Run off the main thread.
+    /// seconds, plus stale staging recordings under memos/staging/: what a crash or a kill mid-send left behind.
+    /// Run off the main thread.
     static func sweep(key: String, keeping: Set<String>, olderThan age: TimeInterval = 86_400) {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
-        guard let folders = try? fm.contentsOfDirectory(at: memos(key), includingPropertiesForKeys: keys) else { return }
         let kept = Set(keeping.flatMap { [$0, URL(fileURLWithPath: $0).resolvingSymlinksInPath().path] })
         let cutoff = Date().addingTimeInterval(-age)
-        for folder in folders where (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            if files.contains(where: { kept.contains($0.path) || kept.contains($0.resolvingSymlinksInPath().path) }) { continue }
-            let touched = (files + [folder]).compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-            if (touched.max() ?? .distantPast) < cutoff { try? fm.removeItem(at: folder) }
+        if let folders = try? fm.contentsOfDirectory(at: memos(key), includingPropertiesForKeys: keys) {
+            for folder in folders where (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+                if files.contains(where: { kept.contains($0.path) || kept.contains($0.resolvingSymlinksInPath().path) }) { continue }
+                let touched = (files + [folder]).compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+                if (touched.max() ?? .distantPast) < cutoff { try? fm.removeItem(at: folder) }
+            }
+        }
+        if let staged = try? fm.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            for file in staged {
+                if kept.contains(file.path) || kept.contains(file.resolvingSymlinksInPath().path) { continue }
+                let touched = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if touched < cutoff { try? fm.removeItem(at: file) }
+            }
         }
     }
 
@@ -346,8 +373,9 @@ nonisolated final class MemoPlaybackCache: Sendable {
     /// A local file for `path` without the network: the file itself (local), an alias, or a cache hit (touched).
     func local(for path: String) -> URL? {
         let fm = FileManager.default
-        if MemoPaths.isLocal(path) || path.hasPrefix(NSTemporaryDirectory()) {
-            return fm.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil
+        if MemoPaths.isLocal(path) || MemoPaths.isInside(path, directory: FileManager.default.temporaryDirectory) {
+            let canonical = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
+            return fm.fileExists(atPath: canonical.path) ? canonical : nil
         }
         if let alias = aliases.withLock({ $0[path] }), fm.fileExists(atPath: alias.path) { return alias }
         let cached = cacheURL(for: path)
@@ -386,7 +414,7 @@ nonisolated final class MemoPlaybackCache: Sendable {
                 guard !data.isEmpty else { throw HTTPError(status: 204, body: "empty") }
                 MemoPaths.ensure(self.folder)
                 let target = self.cacheURL(for: path)
-                try data.write(to: target, options: .atomic)
+                try data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 self.evict()
                 return target
             }
@@ -450,6 +478,7 @@ nonisolated final class MemoPlaybackCache: Sendable {
         let keep = drafts.paths
         sweepTask = Task.detached(priority: .utility) {
             MemoPaths.excludeFromBackup(MemoPaths.memosRoot)
+            MemoPaths.excludeFromBackup(MemoPaths.stagingRoot)
             MemoPaths.excludeFromBackup(MemoPaths.memos(key))
             MemoPaths.sweep(key: key, keeping: keep.union(QueueStash.memoPaths(accountId: accountId)))
         }

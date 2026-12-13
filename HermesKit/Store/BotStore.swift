@@ -147,6 +147,8 @@ final class BotStore {
 
     /// Called on the main actor after the rows, layout or load state changed.
     @ObservationIgnored var onChange: (() -> Void)?
+    /// A slim answer may exactly match the cached rows and generate no layout change.
+    @ObservationIgnored var onSlimReady: (() -> Void)?
     /// [load-cache] A bot this phone deleted (its name): the app drops its saved chat tails.
     @ObservationIgnored var onDeleted: ((String) -> Void)?
     /// Model id → label for "Model changed to …" previews (the chat module owns model names).
@@ -275,6 +277,8 @@ final class BotStore {
     @ObservationIgnored private var chatOpening = false
     /// Opens waiting for a full roster to confirm a bot's Bot Chat: the full read must not wait for them.
     @ObservationIgnored private var opensAwaitingRoster = 0
+    @ObservationIgnored private var openingDelay: Task<Void, Never>?
+    @ObservationIgnored private var settleDelay: Task<Void, Never>?
     @ObservationIgnored private var focus: (profile: String, sessionId: String)?
     @ObservationIgnored private var socketOpenedAt: ContinuousClock.Instant?
     @ObservationIgnored private var lastReadDuration: Duration = .zero
@@ -286,6 +290,8 @@ final class BotStore {
     @ObservationIgnored private var statesTask: Task<Void, Never>?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var slimTask: Task<Void, Never>?
+    /// One speculative registry hit per slim roster, never one per cell or redraw.
+    @ObservationIgnored private var visibleLookup: Task<Void, Never>?
     @ObservationIgnored private var fullTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// Bumped by every start/stop and by each new load or full read: a task's completion only touches the store's
@@ -296,20 +302,25 @@ final class BotStore {
 
     /// Builds the store and paints the cached roster synchronously; `autoStart` then begins the fetch pipeline.
     init(client: any GatewayClient, account: GatewayAccount, cacheDirectory: URL, timing: BotStoreTiming = .standard,
-         photoTiming: BotPhotoTiming = .standard, autoStart: Bool = true) {
+         photoTiming: BotPhotoTiming = .standard, autoStart: Bool = true,
+         snapshot: LaunchStoreSnapshot? = nil, configure: ((BotStore) -> Void)? = nil,
+         label: @escaping (String) -> String = { $0 }) {
+        let seed = snapshot.flatMap { $0.matches(account, cacheDirectory) ? $0 : nil }
+        self.modelLabel = label
         self.client = client
         self.account = account
         self.timing = timing
         photos = BotPhotoStore(client: client, account: account, cacheDirectory: cacheDirectory, timing: photoTiming)   // [photoheads]
         rosterURL = RosterDisk.url(cacheDirectory, RosterDisk.rosterKind, account)
         stateURL = RosterDisk.url(cacheDirectory, RosterDisk.botStateKind, account)
-        if let state = RosterDisk.read(BotDeviceState.self, from: stateURL) { device = state } else { syncStartedEmpty = true }
-        if let cached = RosterDisk.read(RosterCacheFile.self, from: rosterURL), !cached.profiles.isEmpty {
+        if let state = (seed == nil ? RosterDisk.read(BotDeviceState.self, from: stateURL) : seed?.bots) { device = state } else { syncStartedEmpty = true }
+        if let cached = (seed == nil ? RosterDisk.read(RosterCacheFile.self, from: rosterURL) : seed?.roster), !cached.profiles.isEmpty {
             rawRows = cached.profiles
             profiles = Self.decodeRows(cached.profiles)
             phase = .cache
             lastUpdated = Date(timeIntervalSince1970: cached.at / 1000)
         }
+        configure?(self)
         rebuild(notify: false)
         changeThrottle = ChangeThrottle(
             gap: { [weak self] in self?.changeGap() ?? .seconds(45) },
@@ -353,6 +364,8 @@ final class BotStore {
         lifecycle &+= 1
         fullToken &+= 1
         for task in [eventsTask, statesTask, loadTask, slimTask, fullTask, pollTask, readLearnTask, readSweepTask, botSaidFlushTask] { task?.cancel() }
+        visibleLookup?.cancel()
+        visibleLookup = nil
         eventsTask = nil; statesTask = nil; loadTask = nil; slimTask = nil; fullTask = nil; pollTask = nil
         readLearnTask = nil; readSweepTask = nil; botSaidFlushTask = nil; readLearnQueue = []       // [read-sync]
         changeThrottle?.cancel()
@@ -422,7 +435,10 @@ final class BotStore {
     }
 
     /// A chat is opening: a roster read that falls due waits up to 5 s for it.
-    func noteChatOpening(_ opening: Bool) { chatOpening = opening }
+    func noteChatOpening(_ opening: Bool) {
+        chatOpening = opening
+        if !opening { openingDelay?.cancel() }
+    }
 
     /// The chat on screen (after it applied fresh history), or nil when it leaves. While a bot's chat is focused a full
     /// roster acknowledges that bot instead of marking it unread. On leaving (nil, or another chat) the bot's baseline
@@ -815,6 +831,8 @@ final class BotStore {
     private func awaitFullRoster(bound: Duration) async {
         guard started, !stopped else { return }
         opensAwaitingRoster += 1
+        openingDelay?.cancel()
+        settleDelay?.cancel()
         defer { opensAwaitingRoster -= 1 }
         await Self.wait(for: fullReadTask(), atMost: bound)
     }
@@ -1000,6 +1018,29 @@ final class BotStore {
         await Self.wait(for: slim, atMost: timing.slimWait)
     }
 
+    /// The full roster still yields to chat. Ask only for the first missing visible
+    /// Bot Chat; absence here is never authority to create a session.
+    func prioritizeVisibleDetails(_ ids: [String]) {
+        guard started, appActive, listVisible, phase == .slim, visibleLookup == nil, !client.isGatewayDown,
+              let name = ids.first(where: { id in
+                  guard let profile = profile(named: id), mintedChats[id] == nil else { return false }
+                  return profile.canonicalSession == nil
+              }) else { return }
+        let generation = lifecycle, client = self.client, timeout = min(timing.lookupTimeout, .seconds(3))
+        visibleLookup = Task { [weak self] in
+            guard self?.listVisible == true, self?.appActive == true, !Task.isCancelled,
+                  let result = try? await client.call("session.list", ["profile": .string(name),
+                      "title": .string(RosterRules.botChatTitle), "limit": 1, "include_hidden": true], timeout: timeout),
+                  let match = RosterSessionRef(json: result["sessions"]?.array?.first), match.isBotChat, !match.id.isEmpty,
+                  let self, !Task.isCancelled, generation == self.lifecycle, self.phase == .slim,
+                  self.appActive, self.listVisible, self.mintedChats[name] == nil,
+                  let index = self.profiles.firstIndex(where: { $0.name == name }),
+                  self.profiles[index].canonicalSession == nil else { return }
+            self.profiles[index].canonicalSession = match
+            self.rebuild()
+        }
+    }
+
     private func applySlim(_ rows: [JSONValue], issuedAt: Date = .distantPast) {
         rawRows = RosterSnapshot.mergeSlim(rows.map(RosterText.cleanRow), over: rawRows)
         profiles = Self.decodeRows(rawRows)
@@ -1007,6 +1048,7 @@ final class BotStore {
         rowsArrived(issuedAt: issuedAt)       // settings stream
         phase = .slim
         rebuild()
+        onSlimReady?()
         photos.rowsArrived(profiles, order: bots.map(\.id), issuedAt: issuedAt)       // [photoheads]
     }
 
@@ -1036,17 +1078,27 @@ final class BotStore {
 
     private func performFull() async {
         // A read that falls due while a chat is opening waits up to 5 s for it, unless that open is waiting for us.
-        let openDeadline = ContinuousClock.now + timing.openWait
-        while chatOpening, opensAwaitingRoster == 0, ContinuousClock.now < openDeadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(50))
+        if chatOpening, opensAwaitingRoster == 0 {
+            let wait = Task { [duration = timing.openWait] in
+                do { try await Task.sleep(for: duration) } catch {}
+            }
+            openingDelay = wait
+            await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+            if openingDelay == wait { openingDelay = nil }
         }
-        // Settle: the socket must have been open 2 s, so launch's own reads (the chat's resume, the sessions list) go
-        // first on the gateway's long-handler pool. A socket still connecting is waited for, not skipped.
+        guard !Task.isCancelled, !stopped else { return }
+        // Let ordinary launch reads go first. A user waiting on the registry must still get
+        // the full answer before minting a chat, but is itself the foreground read.
         if failWaitingIfDown() { return }                                  // [offline] §4.2
         if socketOpenedAt == nil { await waitForSocketOpen(bound: timing.readyWait) }
         if !Task.isCancelled, !stopped, failWaitingIfDown() { return }     // [offline] §4.2
-        if let opened = socketOpenedAt, ContinuousClock.now < opened + timing.settle {
-            try? await Task.sleep(until: opened + timing.settle, clock: .continuous)
+        if opensAwaitingRoster == 0, let opened = socketOpenedAt, ContinuousClock.now < opened + timing.settle {
+            let wait = Task { [deadline = opened + timing.settle] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch {}
+            }
+            settleDelay = wait
+            await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+            if settleDelay == wait { settleDelay = nil }
         }
         guard !Task.isCancelled, !stopped else { return }
         if phase == .none, loadState != .loading { setLoadState(.loading) }
@@ -1124,6 +1176,8 @@ final class BotStore {
         noteRosterMarks(snapshot.profiles)                    // [botsaid] before the activity times are moved up
         profiles = withChatActivity(snapshot.profiles)
         rawRows = snapshot.profiles.map(\.raw)
+        visibleLookup?.cancel()
+        visibleLookup = nil
         phase = .full
         lastUpdated = Date()
         lastSuccess = .now

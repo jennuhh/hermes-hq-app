@@ -49,7 +49,7 @@ public sealed class MessageItem : Observable
         get
         {
             if (_m.Error is { } e) return e;
-            if (_m.IsPending) return "Sending…";
+            if (_m.IsPending) return _m.WaitingForReply ? "Waiting…" : "Sending…";
             if (_m.Interrupted) return "Stopped";
             return _m.Timestamp is { } t ? DayLines.Clock(t) : "";
         }

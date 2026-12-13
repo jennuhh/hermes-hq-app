@@ -13,6 +13,10 @@ nonisolated struct MacGlassCanvasTrait: UITraitDefinition {
 }
 
 nonisolated enum HQPalette {
+    /// Fixed black overlays for white indicators and controls over arbitrary attachment thumbnails.
+    static let attachmentScrim = UIColor(white: 0, alpha: 0.32)
+    static let attachmentBadge = UIColor(white: 0, alpha: 0.68)
+
     // [desktoplook] Every colour reads the live theme (App/Theme): the Nous values below are the defaults the resolver
     // returns with no skin picked and the Desktop Look off (HermesKit/Theme/ThemeTokens.swift `base`), so nothing
     // changes for someone who never opens Settings > Theme. The providers are `@Sendable` and nonisolated: SwiftUI
@@ -148,15 +152,8 @@ nonisolated enum HQPalette {
             && ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { PortalChrome.plainCards($0.state) }
         return plain ? .clear : stroke.resolvedColor(with: traits)
     }
-    /// A picked card's ring and tick (`ThemeTokens.selectionRing`). [portal] Portal's brand ring is 2.1:1 on its dark
-    /// card, so iOS Increase Contrast puts the readable accent back here, as High Contrast does in the token.
-    static let selectionRing: UIColor = {
-        let ring = ThemedColor.make(\.selectionRing)
-        return UIColor { @Sendable traits in
-            let strong = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            return (strong ? tintText : ring).resolvedColor(with: traits)
-        }
-    }()
+    /// A selected card uses the readable accent, including in Portal's dark palette.
+    static let selectionRing = tintText
     /// [portal] A row's line under its title and a section's name (`ThemeTokens.detail`, `section`): label 2
     /// everywhere but Portal.
     static let detail = ThemedColor.make(\.detail)
@@ -169,6 +166,18 @@ nonisolated enum HQPalette {
     /// A card on the grouped page: iOS's own card until a skin with its own page is picked, then the skin's card in
     /// the page's hue. Use it wherever `.secondarySystemGroupedBackground` would go.
     static let card = ThemedColor.makeGroupedCard()
+    /// The resting fill for More, Settings and standalone cards on a page. On a dark, transparent
+    /// Mac canvas the native rows use a light veil so the glass still shows through.
+    static let paneCard = UIColor { @Sendable traits in
+        #if targetEnvironment(macCatalyst)
+        if traits.userInterfaceStyle == .dark, traits[MacGlassCanvasTrait.self],
+           MacGlassShell.clearCanvas(traits),
+           !ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.state.desktopLook }) {
+            return UIColor(white: 1, alpha: 0.08)
+        }
+        #endif
+        return card.resolvedColor(with: traits)
+    }
     /// A plain (not grouped) full page, as the Browser and Screen viewers: iOS's own background until a skin with its
     /// own page is picked (or the Desktop Look), then the skin's page; it stayed black or white on a coloured skin.
     static let plainPage = UIColor { @Sendable traits in
@@ -276,6 +285,7 @@ nonisolated enum HQPalette {
 nonisolated(unsafe) private var lookTitleKey: UInt8 = 0
 nonisolated(unsafe) private var groupedBarKey: UInt8 = 0
 nonisolated(unsafe) private var softBarKey: UInt8 = 0
+nonisolated(unsafe) private var stillBarKey: UInt8 = 0
 nonisolated(unsafe) private var pictureBandKey: UInt8 = 0
 
 enum ListBarAppearance {
@@ -452,8 +462,10 @@ enum ListBarAppearance {
             host.showsVerticalScrollIndicator = false
             host.scrollsToTop = false
             host.clipsToBounds = false
+            #if targetEnvironment(macCatalyst)
+            host.topEdgeEffect.isHidden = true   // Mac draws `backing` instead of a system scroll edge; never let Liquid Glass sample rows under the bar
+            #else
             TopEdgeStyle.follow(host)          // [top-edge] Theme › Themes › Top Edge: hard, or soft (hard in the look)
-            #if !targetEnvironment(macCatalyst)
             DesktopEdges.leaveAlone(host)      // [desktop-hard-edge] the look keeps this edge: it is the hard band
             #endif
             host.bottomEdgeEffect.isHidden = true      // the list keeps its own fade under the tab bar
@@ -462,7 +474,17 @@ enum ListBarAppearance {
             list.frame = host.bounds
             host.addSubview(list)
             host.watch(list, page: grouped ? HQPalette.groupedPage : HQPalette.page)
+            #if targetEnvironment(macCatalyst)
+            let still = UIScrollView()
+            still.isScrollEnabled = false
+            still.isUserInteractionEnabled = false
+            still.scrollsToTop = false
+            still.isHidden = true
+            controller.view.addSubview(still)
+            controller.setContentScrollView(still, for: .top)
+            #else
             controller.setContentScrollView(host, for: .top)
+            #endif
             return
         }
         let still = UIScrollView()
@@ -470,7 +492,9 @@ enum ListBarAppearance {
         still.isUserInteractionEnabled = false
         still.scrollsToTop = false
         still.isHidden = true
-        controller.view.addSubview(still)
+        // A pinned SwiftUI page owns its view hierarchy. Keep the stationary scroll reference
+        // on the controller so the bar can track it without inserting a view into SwiftUI.
+        objc_setAssociatedObject(controller, &stillBarKey, still, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         controller.setContentScrollView(still, for: .top)
     }
 }
@@ -485,14 +509,16 @@ enum ListBarAppearance {
 /// [mac] The Mac draws no soft edge (stress test 2026-10-31 #1): there a backing in the page's colour behind the bar,
 /// fading out 16 pt below it, comes in once rows scroll under, as the chat's `barBacking`.
 private final class EdgeHostScrollView: UIScrollView {
+    #if !targetEnvironment(macCatalyst)
     /// The region the soft top edge covers: a clear view over the host, with the system's edge interaction.
     private let reach = UIView()
+    /// How far past the header the soft edge reaches once rows are under it (none at rest: the first row stays sharp).
+    private static let reachBelow: CGFloat = MacIdiom.pt(16)
+    #endif
     private var offsetWatch: NSKeyValueObservation?
     private weak var list: UIScrollView?
     /// [backdrop-ink] The page this host is on (found once).
     private weak var page: UIViewController?
-    /// How far past the header the soft edge reaches once rows are under it (none at rest: the first row stays sharp).
-    private static let reachBelow: CGFloat = MacIdiom.pt(16)
     /// A list this close to its top is at rest: it settles on a whole pixel, which an inset need not be.
     private static let restSlack: CGFloat = 0.5
     #if targetEnvironment(macCatalyst)
@@ -543,14 +569,6 @@ private final class EdgeHostScrollView: UIScrollView {
 
     func watch(_ list: UIScrollView, page: UIColor) {
         self.list = list
-        reach.isUserInteractionEnabled = false
-        reach.backgroundColor = .clear
-        reach.accessibilityIdentifier = "list.topEdge"
-        superview?.insertSubview(reach, aboveSubview: self)
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = self
-        edge.edge = .top
-        reach.addInteraction(edge)
         #if targetEnvironment(macCatalyst)
         backing.backgroundColor = page
         backing.isUserInteractionEnabled = false
@@ -564,6 +582,14 @@ private final class EdgeHostScrollView: UIScrollView {
         backing.addSubview(backingPicture)
         addSubview(backing)
         #else
+        reach.isUserInteractionEnabled = false
+        reach.backgroundColor = .clear
+        reach.accessibilityIdentifier = "list.topEdge"
+        superview?.insertSubview(reach, aboveSubview: self)
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = self
+        edge.edge = .top
+        reach.addInteraction(edge)
         desktopBand.isUserInteractionEnabled = false
         desktopBand.isHidden = true
         desktopBand.accessibilityIdentifier = "list.desktopBand"
@@ -619,15 +645,15 @@ private final class EdgeHostScrollView: UIScrollView {
         // point is rest.
         let past = list.contentOffset.y + list.adjustedContentInset.top
         let scrolledUnder = past < Self.restSlack ? min(past, 0) : past
-        let below = min(max(scrolledUnder, 0), Self.reachBelow)
-        let reachFrame = CGRect(x: frame.minX, y: frame.minY, width: bounds.width, height: headerBottom + below)
-        if reach.frame != reachFrame { reach.frame = reachFrame }
         // Owner 2026-11-03: at rest the system's edge still fades out a band past the header, and it blurred Artifacts'
         // All / Images / Files / Links picker, the list's first row, right under the title. The host never scrolls, so
         // the system can't tell that nothing is under the bar yet: the edge shows once rows are, as a chat's does.
         #if targetEnvironment(macCatalyst)
-        let hidden = scrolledUnder <= 0
+        let hidden = true
         #else
+        let below = min(max(scrolledUnder, 0), Self.reachBelow)
+        let reachFrame = CGRect(x: frame.minX, y: frame.minY, width: bounds.width, height: headerBottom + below)
+        if reach.frame != reachFrame { reach.frame = reachFrame }
         if page == nil { page = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController }
         // [openclaw-look] The OpenClaw Chats tab in the look has no band at rest (chats.png): the look's band comes
         // only once rows are under the bar and the pills, as the iOS look's edge does.
@@ -734,7 +760,7 @@ extension Color {
     /// [portal] `HQPalette.tintFill` and the ink on it.
     static var hqTintFill: Color { themed(\.tintFill) }
     static var hqOnTintFill: Color { themed(\.onTintFill) }
-    /// A picked card's ring and tick (`ThemeTokens.selectionRing`): `hqTintText` everywhere but Portal.
+    /// A picked card's ring and tick (`ThemeTokens.selectionRing`).
     static var hqSelectionRing: Color { Theme.touch(); return Color(uiColor: HQPalette.selectionRing) }
     static var hqTintText: Color { themed(\.tintText) }
     /// [portal] `HQPalette.detail` and `section`: `hqLabel2` everywhere but Portal.

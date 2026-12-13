@@ -542,7 +542,7 @@ nonisolated enum ProactivityBeta {
     static func gbrainSourceSubtitle(available: Bool) -> String {
         available
             ? "Read-only background on people, companies, and projects from your local GBrain."
-            : "Install GBrain on this host to pull read-only background into check-ins."
+            : "GBrain is unavailable on the computer running Hermes. Open GBrain in HQ for setup instructions."
     }
 
     /// Hide on a card: the five-second line and its button.

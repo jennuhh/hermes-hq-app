@@ -142,7 +142,7 @@ import UIKit
         #expect(RosterStateCopy.words(for: RPCError(code: -32000, message: "<script>alert(1)</script> Hello there.")) == RosterStateCopy.answeredReason)
         let failure = RosterStateCopy.words(for: GatewayFailure.offline)
         #expect(failure == nil || failure?.contains(" ") == true)
-        #expect(RosterStateCopy.skeletonRows == 5 && RosterStateCopy.slowSkeletonRows == 3 && RosterStateCopy.slowAfter == 15)
+        #expect(RosterStateCopy.skeletonRows == 5 && RosterStateCopy.slowSkeletonRows == 3 && RosterStateCopy.slowAfter == 5)
         #expect(RosterStateCopy.slowLoad == "Still loading your bots… Your gateway is taking longer than usual.")
         #expect(RosterStateCopy.slowPage == "Still loading… Your gateway is taking longer than usual.")
         #expect(RosterStateCopy.cantLoadTitle == "Couldn’t Load Bots")
@@ -511,11 +511,16 @@ extension ReconnectShareTests {
         screen.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         screen.view.layoutIfNeeded()
         #expect(screen.view.backgroundColor == HQPalette.page)
-        #expect(LaunchViewController.iconSide == 96)
+        #if targetEnvironment(macCatalyst)
+        let expectedSide: CGFloat = 74 // 96 design points at 77%, rounded to whole Mac points.
+        #else
+        let expectedSide: CGFloat = 96
+        #endif
+        #expect(LaunchViewController.iconSide == expectedSide)
         #if DEBUG
         let icon = screen.iconFrame
         #expect(abs(icon.midX - 201) < 0.6 && abs(icon.midY - 437) < 0.6, "centred in the bounds, not the safe area: \(icon)")
-        #expect(abs(icon.width - 96) < 0.6 && abs(icon.height - 96) < 0.6)
+        #expect(abs(icon.width - expectedSide) < 0.6 && abs(icon.height - expectedSide) < 0.6)
         #endif
     }
 }
@@ -560,7 +565,15 @@ extension ReconnectShareTests {
         let largest = ConnectionBanner.BannerView.font(at: .accessibilityExtraExtraExtraLarge)
         let cap = ConnectionBanner.BannerView.font(at: .accessibilityMedium)
         #expect(largest.pointSize == cap.pointSize)
+        #if targetEnvironment(macCatalyst)
+        // The Mac uses the theme's UI Scale, not iOS Dynamic Type.
+        let subheadline = HQFont.preferred(.subheadline)
+        #expect(ConnectionBanner.BannerView.font(at: .large).pointSize == subheadline.pointSize)
+        #expect(cap.pointSize == subheadline.pointSize)
+        #expect(cap.fontName == subheadline.fontName)
+        #else
         #expect(ConnectionBanner.BannerView.font(at: .large).pointSize < cap.pointSize, "below the cap it follows the text size")
+        #endif
         let banner = ConnectionBanner.BannerView()
         let longest = "Can’t reach the computer running Hermes. Check your network or VPN connection. HQ keeps trying."
         banner.fill(longest)
@@ -568,7 +581,8 @@ extension ReconnectShareTests {
         let height = banner.height(for: width)
         banner.frame = CGRect(x: 0, y: 0, width: width, height: height)
         banner.layoutIfNeeded()
-        let label = banner.subviews.flatMap { all($0) }.compactMap { $0 as? UILabel }.first
+        let label = all(banner).first { $0.accessibilityIdentifier == "connection.banner.text" } as? UILabel
+        #expect(label?.text == longest)
         #expect(label?.numberOfLines == 0, "no line limit")
         if let label {
             let needed = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height
@@ -577,6 +591,29 @@ extension ReconnectShareTests {
         #expect(height < 220, "a notice, not a wall: \(height)")
     }
 
+    #if targetEnvironment(macCatalyst)
+    @Test func onlyTheMacCloseButtonTakesClicks() throws {
+        let banner = ConnectionBanner.BannerView()
+        banner.fill("Reconnecting…")
+        banner.frame = CGRect(x: 0, y: 0, width: 378, height: banner.height(for: 378))
+        banner.layoutIfNeeded()
+        let close = try #require(banner.close)
+        #expect(banner.isUserInteractionEnabled)
+        #expect(close.accessibilityIdentifier == "connection.banner.close")
+        #expect(close.toolTip == "Hide")
+        let frame = close.convert(close.bounds, to: banner)
+        #expect(!frame.isEmpty && banner.bounds.contains(frame))
+        let target = CGPoint(x: frame.midX, y: frame.midY)
+        #expect(banner.hitTest(target, with: nil) === close)
+        #expect(banner.hitTest(CGPoint(x: banner.bounds.midX, y: banner.bounds.midY), with: nil) == nil)
+        var dismissed = false
+        banner.onClose = { dismissed = true }
+        close.sendActions(for: .primaryActionTriggered)
+        #expect(dismissed)
+        banner.alpha = 0
+        #expect(banner.hitTest(target, with: nil) == nil)
+    }
+    #else
     /// Mac stress #45: the ✕ is the Mac's alone. On a phone the notice has none and takes no touch at all (the bar's
     /// buttons under it work through it).
     @Test func theNoticeHasNoCloseButtonOnAPhone() {
@@ -587,6 +624,7 @@ extension ReconnectShareTests {
         banner.frame = CGRect(x: 0, y: 0, width: 378, height: banner.height(for: 378))
         #expect(banner.hitTest(CGPoint(x: 360, y: 20), with: nil) == nil)
     }
+    #endif
 
     private func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap { all($0) } }
 

@@ -108,6 +108,22 @@ nonisolated enum OpenClawWorkboardSupport {
         var description: String
         var color: String?
         var sessions: [SessionTile]
+        // sessionsBoard.update replaces the complete column list. Keep both a single
+        // match object and an ordered array of match rules intact during edits.
+        var match: JSONValue?
+        var fallback: Bool?
+
+        var updatePayload: JSONValue {
+            var fields: [String: JSONValue] = [
+                "id": .string(id),
+                "label": .string(label.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "description": .string(description.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ]
+            if let color, !color.isEmpty { fields["color"] = .string(color) }
+            if let match { fields["match"] = match }
+            if let fallback { fields["fallback"] = .bool(fallback) }
+            return .object(fields)
+        }
     }
 
     struct SessionsBoardSnapshot: Sendable {
@@ -325,12 +341,13 @@ nonisolated enum OpenClawWorkboardSupport {
         let rawCols = res["columns"]?.array ?? res["board"]?["sessions"]?["columns"]?.array ?? []
         let rawFlatSessions = res["sessions"]?.array ?? []
 
+        let fallback = rawCols.first { $0["fallback"]?.bool == true }?["id"]?.string ?? rawCols.last?["id"]?.string ?? "done"
         var tilesByColumn: [String: [SessionTile]] = [:]
         for s in rawFlatSessions {
             guard let key = RosterText.trimmed(s["key"]) ?? RosterText.trimmed(s["sessionKey"]), !key.isEmpty else { continue }
-            let colId = RosterText.trimmed(s["columnId"]) ?? rawCols.last?["id"]?.string ?? "done"
-            let title = RosterText.trimmed(s["label"]) ?? RosterText.trimmed(s["derivedTitle"]) ?? key
-            let agentId = RosterText.trimmed(s["agentId"]) ?? "main"
+            let colId = RosterText.trimmed(s["columnId"]) ?? fallback
+            let title = OpenClawActivitySupport.sessionTitle(s, key: key)
+            let agentId = RosterText.trimmed(s["agentId"]) ?? OpenClawTranslation.agentId(fromSessionKey: key)
             let run = RosterText.trimmed(s["run"]) ?? RosterText.trimmed(s["status"]) ?? "idle"
             let reason = s["reason"]?.string ?? ""
             let headline = RosterText.trimmed(s["observerDigest"]?["headline"])
@@ -363,19 +380,15 @@ nonisolated enum OpenClawWorkboardSupport {
                 label: col["label"]?.string ?? id,
                 description: col["description"]?.string ?? "",
                 color: RosterText.trimmed(col["color"]),
-                sessions: tilesByColumn[id] ?? []
+                sessions: tilesByColumn[id] ?? [],
+                match: col["match"],
+                fallback: col["fallback"]?.bool
             )
-        }
-
-        let people: [(id: String, label: String)] = (res["people"]?.array ?? []).compactMap { p in
-            guard let id = RosterText.trimmed(p["profileId"]) ?? RosterText.trimmed(p["id"]) else { return nil }
-            let label = RosterText.trimmed(p["displayName"]) ?? RosterText.trimmed(p["label"]) ?? id
-            return (id: id, label: label)
         }
 
         return SessionsBoardSnapshot(
             columns: columns,
-            people: people,
+            people: OpenClawActivitySupport.sessionPeople(res),
             warning: RosterText.trimmed(res["warning"]),
             agentSessionKey: RosterText.trimmed(res["board"]?["sessions"]?["agentSessionKey"])
         )
@@ -444,12 +457,21 @@ nonisolated enum OpenClawDashboardsSupport {
 
     /// Resolves a widget `frameUrl` strictly against the active gateway origin (rejecting cross-origin URLs).
     static func resolveSameOriginFrameURL(frameUrl: String, gatewayBaseURL: URL) -> URL? {
-        guard let resolved = URL(string: frameUrl, relativeTo: gatewayBaseURL)?.absoluteURL else { return nil }
+        let trimmed = frameUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+        guard let resolved = URL(string: trimmed, relativeTo: gatewayBaseURL)?.absoluteURL else { return nil }
+        guard resolved.user == nil, resolved.password == nil else { return nil }
+        let scheme = (resolved.scheme ?? "").lowercased()
+        guard scheme == "http" || scheme == "https" else { return nil }
         guard sameOrigin(resolved, gatewayBaseURL) else { return nil }
         return resolved
     }
 
     /// Resolves optional `sandboxOrigin` / `sandboxPort` + `sandboxUrl` into a probeable URL.
+    /// Security: `sandboxUrl` must be a safe relative path (leading `/`, not `//`, no scheme/host/userinfo);
+    /// `sandboxOrigin` must match `gatewayBaseURL` scheme and host (never downgrading `https` -> `http` or
+    /// targeting a different host); `sandboxPort` and any explicit origin port must be in `1...65535`.
     static func resolveSandboxProbeURL(
         sandboxUrl: String?,
         sandboxOrigin: String?,
@@ -457,27 +479,71 @@ nonisolated enum OpenClawDashboardsSupport {
         gatewayBaseURL: URL
     ) -> URL? {
         guard let sandboxUrl, !sandboxUrl.isEmpty else { return nil }
-        if let originStr = sandboxOrigin, let originURL = URL(string: originStr) {
-            return URL(string: sandboxUrl, relativeTo: originURL)?.absoluteURL
+        guard isSafeRelativeProbePath(sandboxUrl) else { return nil }
+
+        guard let gwScheme = gatewayBaseURL.scheme?.lowercased(),
+              gwScheme == "http" || gwScheme == "https",
+              let gwHost = gatewayBaseURL.host?.lowercased(), !gwHost.isEmpty else {
+            return nil
         }
-        if let port = sandboxPort, port > 0, var comps = URLComponents(url: gatewayBaseURL, resolvingAgainstBaseURL: false) {
+
+        if let originStr = sandboxOrigin?.trimmingCharacters(in: .whitespacesAndNewlines), !originStr.isEmpty {
+            guard let originURL = URL(string: originStr),
+                  let originComps = URLComponents(url: originURL, resolvingAgainstBaseURL: false),
+                  originComps.user == nil, originComps.password == nil,
+                  let originScheme = originComps.scheme?.lowercased(), originScheme == gwScheme,
+                  let originHost = originComps.host?.lowercased(), originHost == gwHost else {
+                return nil
+            }
+            if let port = originComps.port, !(1...65535).contains(port) {
+                return nil
+            }
+            guard let resolved = URL(string: sandboxUrl, relativeTo: originURL)?.absoluteURL,
+                  resolved.scheme?.lowercased() == gwScheme,
+                  resolved.host?.lowercased() == gwHost,
+                  resolved.user == nil, resolved.password == nil else {
+                return nil
+            }
+            return resolved
+        }
+        if let port = sandboxPort {
+            guard (1...65535).contains(port),
+                  var comps = URLComponents(url: gatewayBaseURL, resolvingAgainstBaseURL: false) else {
+                return nil
+            }
             comps.port = port
             comps.path = ""
             comps.query = nil
             comps.fragment = nil
-            if let originURL = comps.url {
-                return URL(string: sandboxUrl, relativeTo: originURL)?.absoluteURL
+            comps.user = nil
+            comps.password = nil
+            guard let originURL = comps.url,
+                  let resolved = URL(string: sandboxUrl, relativeTo: originURL)?.absoluteURL,
+                  resolved.scheme?.lowercased() == gwScheme,
+                  resolved.host?.lowercased() == gwHost,
+                  resolved.user == nil, resolved.password == nil else {
+                return nil
             }
+            return resolved
         }
         return nil
+    }
+
+    private static func isSafeRelativeProbePath(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\") else { return false }
+        guard !path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return false }
+        guard let comps = URLComponents(string: path) else { return false }
+        return comps.scheme == nil && comps.host == nil && comps.user == nil && comps.password == nil && comps.port == nil
     }
 
     static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
         let sa = (a.scheme ?? "").lowercased()
         let sb = (b.scheme ?? "").lowercased()
-        guard sa == sb, (a.host ?? "").lowercased() == (b.host ?? "").lowercased() else { return false }
-        let pa = a.port ?? (sa == "https" ? 443 : 80)
-        let pb = b.port ?? (sb == "https" ? 443 : 80)
+        guard !sa.isEmpty, sa == sb else { return false }
+        guard let ha = a.host?.lowercased(), !ha.isEmpty,
+              let hb = b.host?.lowercased(), ha == hb else { return false }
+        let pa = a.port ?? ((sa == "https" || sa == "wss") ? 443 : 80)
+        let pb = b.port ?? ((sb == "https" || sb == "wss") ? 443 : 80)
         return pa == pb
     }
 
@@ -505,6 +571,33 @@ nonisolated enum OpenClawDashboardsSupport {
 // MARK: - Activity, Audit, Task Suggestions & Artifacts Support
 
 nonisolated enum OpenClawActivitySupport {
+    /// Workboard forwards the sessions.list people facet unchanged.
+    static func sessionPeople(_ response: JSONValue) -> [(id: String, label: String)] {
+        var seen = Set<String>()
+        return (response["people"]?.array ?? []).compactMap { p in
+            guard let id = RosterText.trimmed(p["identity"]?["id"]) ?? RosterText.trimmed(p["profileId"]) ?? RosterText.trimmed(p["id"]),
+                  seen.insert(id).inserted else { return nil }
+            let label = RosterText.trimmed(p["label"]) ?? RosterText.trimmed(p["displayName"]) ?? id
+            return (id: id, label: label)
+        }
+    }
+
+    static func sessionTitle(_ row: JSONValue, key: String) -> String {
+        for field in ["customName", "label", "derivedTitle", "displayName", "subject", "title"] {
+            if let text = RosterText.trimmed(row[field]), text != key { return text }
+        }
+        return OpenClawWorkspaceParser.fallbackDisplayName(forKey: key)
+    }
+
+    /// Match sessions.list sortBy=activity. Renaming a session can update its metadata
+    /// without changing the day of its last conversation.
+    static func activityTimeMs(_ row: JSONValue) -> Double {
+        let activity = OpenClawTranslation.unixSeconds(row["lastActivityAt"]) ?? 0
+        let interaction = OpenClawTranslation.unixSeconds(row["lastInteractionAt"]) ?? 0
+        if max(activity, interaction) > 0 { return max(activity, interaction) * 1000 }
+        return (OpenClawTranslation.unixSeconds(row["updatedAt"]) ?? OpenClawTranslation.unixSeconds(row["createdAt"]) ?? 0) * 1000
+    }
+
     struct AuditEventRow: Identifiable, Hashable, Sendable {
         var id: String
         var kind: String // agent_run | tool_action | message
@@ -549,6 +642,7 @@ nonisolated enum OpenClawActivitySupport {
         var runId: String?
         var downloadMode: String?
         var filename: String?
+        var agentId: String?
     }
 
     /// Parses OpenClaw 2026.10.2 `AuditActivityEventV1Schema` accurately (reading `eventId`, `occurredAt`,
@@ -686,7 +780,8 @@ nonisolated enum OpenClawActivitySupport {
         return .object(p)
     }
 
-    static func parseArtifact(_ a: JSONValue, fallbackSessionKey: String? = nil, fallbackRunId: String? = nil) -> ArtifactSummaryRow? {
+    static func parseArtifact(_ a: JSONValue, fallbackSessionKey: String? = nil, fallbackRunId: String? = nil,
+                              fallbackAgentId: String? = nil) -> ArtifactSummaryRow? {
         guard let id = RosterText.trimmed(a["id"]) ?? RosterText.trimmed(a["artifactId"]) else { return nil }
         return ArtifactSummaryRow(
             id: id,
@@ -697,7 +792,8 @@ nonisolated enum OpenClawActivitySupport {
             sessionKey: RosterText.trimmed(a["sessionKey"]) ?? fallbackSessionKey,
             runId: RosterText.trimmed(a["runId"]) ?? fallbackRunId,
             downloadMode: RosterText.trimmed(a["download"]?["mode"]),
-            filename: RosterText.trimmed(a["filename"])
+            filename: RosterText.trimmed(a["filename"]),
+            agentId: RosterText.trimmed(a["agentId"]) ?? fallbackAgentId
         )
     }
 }

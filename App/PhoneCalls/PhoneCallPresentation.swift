@@ -99,13 +99,14 @@ nonisolated enum PhoneCallPresentation {
             call.endedAt.map { $0.timeIntervalSince(start) }
         } : nil
         if let ring = call.ringSeconds ?? unansweredRing {
-            facts.append(Fact("Rang For", duration(Int(ring.rounded()))))
+            facts.append(Fact(call.outcome == .voicemail ? "Answered After" : "Rang For", duration(Int(ring.rounded()))))
         }
         facts.append(Fact("Recording", call.recorded ? "On" : "Off"))
         let delivery: String
         switch call.result {
         case .sent: delivery = "Yes"
-        case .pending: delivery = "Waiting for the chat to open"
+        case .pending: delivery = "Waiting for Chat"
+        case .failed: delivery = "Not Sent"
         case .off: delivery = "Off"
         case .none: delivery = sendsResults ? "Waiting to Send" : "Off"
         }

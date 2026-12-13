@@ -6,7 +6,7 @@
 <dict>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).push</string>
 	</array>
 	<key>com.apple.security.app-sandbox</key>
 	<true/>

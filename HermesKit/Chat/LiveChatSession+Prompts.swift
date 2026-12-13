@@ -112,7 +112,15 @@ extension LiveChatSession: ChatPrompting {
 
     // MARK: ChatPrompting
 
-    var prompts: ChatPrompts { promptLink?.prompts ?? ChatPrompts() }
+    var prompts: ChatPrompts {
+        var out = promptLink?.prompts ?? ChatPrompts()
+        // [clarify-context] A gateway-forwarded card has the call's context in front of its question; the context is
+        // its own bubble above the card, so the card keeps just the question.
+        guard out.clarify != nil || !out.clarifies.isEmpty, let context = ClarifyContext.running(in: messages) else { return out }
+        out.clarify = out.clarify.map { ClarifyContext.strip($0, context: context) }
+        out.clarifies = out.clarifies.map { ClarifyContext.strip($0, context: context) }
+        return out
+    }
 
     var onPromptsChange: (() -> Void)? {
         get { promptLink?.screenOnChange }
@@ -125,6 +133,10 @@ extension LiveChatSession: ChatPrompting {
 
     func answerApproval(_ id: String, _ choice: ApprovalChoice, reason: String?) async throws {
         try await promptLink?.center?.answerApproval(id, choice, reason: reason)
+    }
+
+    func answerApproval(_ id: String, _ choice: ApprovalChoice, reason: String?, expectedDigest: String?) async throws {
+        try await promptLink?.center?.answerApproval(id, choice, reason: reason, expectedDigest: expectedDigest)
     }
 
     func approvalDisplayed(_ id: String) {

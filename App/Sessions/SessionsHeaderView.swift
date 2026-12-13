@@ -83,6 +83,9 @@ final class SessionsHeaderModel {
     var botPicked = false
     /// [mac-top] The Mac shows a project's page: its header carries the counts, so the row under the bar leaves them out.
     var onPage = false
+    /// In Projects, show only the active filters. Search supplies its own scope switch.
+    var mobileProjects = false
+    var projectSearch = false
     /// Wide-window reading-column padding computed by `SessionsViewController.layoutHeader()` so Mac header controls
     /// and filter strips line up pixel-for-pixel with the centered list below.
     var macLeadingPad: CGFloat = 0
@@ -132,11 +135,16 @@ final class SessionsHeaderModel {
     var macBarHoldsScope = false
     /// Unread chat count shown as a quiet count pill next to the `Chats` underline tab on Mac.
     var macUnreadCount: Int = 0
-    /// Option 3B hides the header rail on iPhone Project Page (reclaiming ~86pt); Mac keeps its compact 1-row queue
-    /// triage bar off a Project Page (`1A`).
+    /// Keep the directory itself as the picker. Show an active scope so it can be cleared in place.
     var hasRail: Bool {
-        if DeviceWord.isMac { return !onPage }
+        if DeviceWord.isMac {
+            return !onPage && (pills != .projects || botPicked || !pickedProjects.isEmpty || status != nil)
+        }
         if onPage { return false }
+        if projectSearch { return botPicked || status != nil }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            return showsSwitch || !bots.isEmpty || showsInlineNew
+        }
         return showsSwitch || !bots.isEmpty || !shownStatus.isEmpty
     }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
@@ -285,9 +293,9 @@ struct SessionsHeaderView: View {
                 macProjectsChipRow
             } else {
                 ViewThatFits(in: .horizontal) {
-                    macTriageRow(words: true, showScope: !model.bots.isEmpty)
-                    macTriageRow(words: false, showScope: !model.bots.isEmpty)
-                    macTriageRow(words: false, showScope: false)
+                    macTriageRow(words: true)
+                    macTriageRow(words: false)
+                    macCompactFilters
                 }
             }
         }
@@ -329,7 +337,7 @@ struct SessionsHeaderView: View {
                                 if let emoji = model.projectLooks[project.key]?.emoji, !emoji.isEmpty {
                                     Text(emoji).font(Font.hqSystem(size: HQFont.scaled(11)))
                                 }
-                                Text(project.label)
+                                Text(project.entry.displayName)
                                     .lineLimit(1)
                             }
                             .font(Font.hq(.footnote, weight: picked ? .semibold : .medium))
@@ -356,7 +364,7 @@ struct SessionsHeaderView: View {
         }
     }
 
-    private func macTriageRow(words: Bool, showScope: Bool) -> some View {
+    private func macTriageRow(words: Bool) -> some View {
         HStack(spacing: dp(6)) {
             ForEach(SessionStatusChip.liveChips, id: \.self) { chip in
                 if (model.statusChips[chip] ?? 0) > 0 || model.status == chip {
@@ -365,9 +373,53 @@ struct SessionsHeaderView: View {
             }
             macStatus(.done, words: true)
             Spacer(minLength: dp(4))
-            if showScope {
-                macBotScopeButton(compact: !words)
+            if !model.bots.isEmpty { macBotScopeButton(compact: !words) }
+        }
+    }
+
+    /// A narrow pane keeps the selected bot and the active status. Fold the other counts into a menu.
+    private var macCompactFilters: some View {
+        HStack(spacing: dp(6)) {
+            Menu {
+                Button { model.onPickStatus(nil) } label: {
+                    if model.status == nil { Label("All", systemImage: "checkmark") } else { Text("All") }
+                }
+                ForEach(model.shownStatus + [.done], id: \.self) { chip in
+                    let title = "\(Self.statusName(chip)) (\(model.statusChips[chip] ?? 0))"
+                    Button { model.onPickStatus(chip == model.status ? nil : chip) } label: {
+                        if chip == model.status { Label(title, systemImage: "checkmark") } else { Text(title) }
+                    }
+                    .accessibilityIdentifier("sessions.chip.status.\(chip.rawValue)")
+                }
+            } label: {
+                HStack(spacing: dp(4)) {
+                    if let chip = model.status { StatusChipMark(chip: chip, picked: false) }
+                    Text(model.status.map(Self.statusName) ?? "Status")
+                        .font(Font.hq(.footnote, weight: .medium))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down").font(MacGlyph.accessoryFont(weight: .semibold))
+                }
+                .foregroundStyle(Color.hqLabel)
+                .padding(.horizontal, dp(8))
+                .frame(height: SessionsMacControl.height)
+                .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius))
             }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .accessibilityLabel("Status")
+            .accessibilityValue(model.status.map(Self.statusName) ?? "All")
+            .accessibilityIdentifier("sessions.mac.status")
+            Spacer(minLength: 0)
+            if !model.bots.isEmpty { macBotScopeButton(compact: true) }
+        }
+    }
+
+    private static func statusName(_ chip: SessionStatusChip) -> String {
+        switch chip {
+        case .needsYou: "Needs You"
+        case .working: "Working"
+        case .new: "New"
+        case .done: "Done"
         }
     }
 
@@ -385,7 +437,7 @@ struct SessionsHeaderView: View {
                 .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
                 .frame(maxWidth: dp(96), alignment: .leading)
             Image(systemName: "chevron.down")
                 .font(MacGlyph.accessoryFont(weight: .semibold))
@@ -399,7 +451,7 @@ struct SessionsHeaderView: View {
             shape.fill(scopeHover ? Color.hqLabel.opacity(0.18) : Color.clear)
                 .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }
         }
-        .fixedSize()
+        .fixedSize(horizontal: !compact, vertical: true)
         .accessibilityHidden(true)
         .overlay {
             SessionsScopeMenuButton(model: model, title: pickedName ?? "All Bots", botsOnly: true) { scopeHover = $0 }
@@ -430,12 +482,7 @@ struct SessionsHeaderView: View {
         case .new: "New"
         case .done: "Done"
         }
-        let spokenWord: String = switch chip {
-        case .needsYou: "Needs You"
-        case .working: "Working"
-        case .new: "New"
-        case .done: "Done"
-        }
+        let spokenWord = Self.statusName(chip)
         let helpText: String = switch chip {
         case .needsYou: "Chats waiting for your input or approval"
         case .working: "Chats a bot is actively working in"
@@ -600,11 +647,12 @@ struct SessionsHeaderView: View {
     }
 
     /// The phone keeps New beside the bot filter; only the filter label yields width (tail ellipsis).
-    /// Other triage chips keep their existing strip, and iPad/Mac retain their existing layouts.
+    /// Working and Needs You are surfaced directly in the list (triage sections / urgency-sorted projects) and
+    /// in Filter › Status, so the phone never opens a second triage pill row. iPad and Mac retain their layouts.
     private var inlineNew: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     private var triageStatus: [SessionStatusChip] {
-        model.shownStatus.filter { !inlineNew || $0 != .new }
+        inlineNew || model.mobileProjects ? [] : model.shownStatus
     }
 
     private var pillRail: some View {
@@ -623,9 +671,41 @@ struct SessionsHeaderView: View {
 
     private var iosPrimaryBar: some View {
         Group {
-            if inlineNew && !model.showsSwitch {
+            if model.projectSearch {
+                projectFilters
+            } else if model.mobileProjects {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: dp(8)) {
+                        projectSwitch
+                        Spacer(minLength: 0)
+                        projectFilters
+                    }
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        projectSwitch
+                        projectFilters
+                    }
+                }
+            } else if inlineNew && model.archiveSwitch {
+                // An unread count and large text can leave only the chevron of the bot
+                // picker visible. Keep the two sides together and wrap the filters as a unit.
+                ViewThatFits(in: .horizontal) {
+                    iosPrimaryBarContent(phoneIcons: false)
+                    if model.picked == nil { iosPrimaryBarContent(phoneIcons: false, shortScope: true) }
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        SessionsPillsSwitch(model: model, phoneIcons: false)
+                            .fixedSize()
+                            .id("sessions.chip.switch")
+                        HStack(spacing: dp(8)) {
+                            if !model.bots.isEmpty { iosBotScopeDropdown(leading: true).id("sessions.scope") }
+                            Spacer(minLength: 0)
+                            if model.showsInlineNew { iosStatusPill(.new, words: true).fixedSize() }
+                        }
+                        .hqPickGlassRow()
+                    }
+                }
+            } else if inlineNew && !model.showsSwitch {
                 SessionsInlineNewLayout(spacing: dp(8), showsNew: model.showsInlineNew) {
-                    if !model.bots.isEmpty { iosBotScopeDropdown } else { Color.clear.frame(width: 0) }
+                    if !model.bots.isEmpty { iosBotScopeDropdown() } else { Color.clear.frame(width: 0) }
                     iosStatusPill(.new, words: true, caption: SessionsNewChip.reservedCaption)
                         .hidden().accessibilityHidden(true)
                     if model.showsInlineNew { iosStatusPill(.new, words: true) } else { Color.clear.frame(width: 0) }
@@ -638,23 +718,40 @@ struct SessionsHeaderView: View {
                 }
             }
         }
-        .frame(height: dp(44))
+        .frame(minHeight: dp(44))
         .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
         .padding(.top, DesktopRows.underBar)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func iosPrimaryBarContent(phoneIcons: Bool) -> some View {
+    private var projectSwitch: some View {
+        SessionsPillsSwitch(model: model, phoneIcons: false)
+            .fixedSize()
+            .id("sessions.chip.switch")
+    }
+
+    /// Keep a selected bot or a live status carried over from Chats visible and removable.
+    @ViewBuilder private var projectFilters: some View {
+        if model.botPicked || model.status != nil {
+            HStack(spacing: dp(8)) {
+                if model.botPicked { iosBotScopeDropdown(leading: true).id("sessions.scope") }
+                if let status = model.status { iosStatusPill(status, words: true) }
+            }
+            .hqPickGlassRow()
+        }
+    }
+
+    private func iosPrimaryBarContent(phoneIcons: Bool, shortScope: Bool = false) -> some View {
         HStack(spacing: dp(8)) {
             if model.showsSwitch {
                 SessionsPillsSwitch(model: model, phoneIcons: phoneIcons && !model.archiveSwitch)   // Active | Archived: words alone
                     .fixedSize()
                     .layoutPriority(1)
                     .id("sessions.chip.switch")
-                Spacer(minLength: dp(6))
+                Spacer(minLength: model.archiveSwitch ? 0 : dp(6))
             }
             if !model.bots.isEmpty {
-                iosBotScopeDropdown
+                iosBotScopeDropdown(short: shortScope)
                     .id("sessions.scope")
             }
             if inlineNew && model.showsInlineNew {
@@ -667,7 +764,7 @@ struct SessionsHeaderView: View {
     }
 
     /// Composable `[All Bots ⌄]` scope dropdown shared by iPhone Chats and Projects, styled identically to `SessionPill` / `MorePill`.
-    private var iosBotScopeDropdown: some View {
+    private func iosBotScopeDropdown(short: Bool = false, leading: Bool = false) -> some View {
         let _ = BotFaces.shared.version
         let pickedBot = model.picked.flatMap { id in model.bots.first { $0.id == id } }
         let title = pickedBot?.name ?? "All Bots"
@@ -680,8 +777,8 @@ struct SessionsHeaderView: View {
                 HeadImage(head: pickedBot.head, profile: pickedBot.id, size: side,
                           working: pickedBot.isWorking, phase: HeadView.phase(for: pickedBot.id))
             }
-            Text(title)
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
+            Text(short && !active ? "All" : title)
+                .font(Font.hq(Theme.isDesktop || model.archiveSwitch ? .footnote : .subheadline, weight: .medium))
                 .foregroundStyle(active && !oc ? Theme.pickedPillInk : Color.hqLabel)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -708,7 +805,7 @@ struct SessionsHeaderView: View {
         .overlay {
             SessionsScopeMenuButton(model: model, title: title, botsOnly: true)
         }
-        .frame(maxWidth: model.showsSwitch ? dp(160) : nil, alignment: .trailing)
+        .frame(maxWidth: model.showsSwitch ? dp(160) : nil, alignment: leading ? .leading : .trailing)
     }
 
     /// Adaptive triage strip shared by iPhone Chats and Projects: hides zero counts and collapses completely at Inbox Zero.
@@ -756,12 +853,7 @@ struct SessionsHeaderView: View {
         case .new: "New"
         case .done: "Done"
         }
-        let spokenWord: String = switch chip {
-        case .needsYou: "Needs You"
-        case .working: "Working"
-        case .new: "New"
-        case .done: "Done"
-        }
+        let spokenWord = Self.statusName(chip)
         let picked = model.status == chip
         let oc = model.ocPills
         let pillHeight = oc ? HQFont.scaled(28) : SessionPill<EmptyView>.height   // [openclaw-look] chats.html `.tp`: 28 pt
@@ -770,7 +862,7 @@ struct SessionsHeaderView: View {
         } label: {
             HStack(spacing: words ? dp(6) : dp(4)) {
                 StatusChipMark(chip: chip, picked: picked && !oc)   // [openclaw-look] on the wash, its own colour
-                Text(caption ?? (inlineNew && chip == .new ? (SessionsNewChip.caption(count) ?? "") : (words ? "\(count) \(shortWord)" : "\(count)")))
+                Text(caption ?? (inlineNew && chip == .new ? (SessionsNewChip.caption(count) ?? shortWord) : (words ? "\(count) \(shortWord)" : "\(count)")))
                     .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(picked && !oc ? Theme.pickedPillInk : Color.hqLabel)
@@ -1560,10 +1652,10 @@ struct SessionsScopeMenuButton: UIViewRepresentable {
 }
 
 extension SessionsHeaderModel {
-    /// "1 needs · 2 working · 1 new"; nil when nothing is going on.
+    /// "1 needs you · 2 working · 1 new"; nil when nothing is going on.
     nonisolated static func countWords(_ counts: [SessionStatusChip: Int]) -> String? {
         var parts: [String] = []
-        if let needs = counts[.needsYou], needs > 0 { parts.append("\(needs) needs you") }
+        if let needs = counts[.needsYou], needs > 0 { parts.append(needs == 1 ? "1 needs you" : "\(needs) need you") }
         if let working = counts[.working], working > 0 { parts.append("\(working) working") }
         if let new = counts[.new], new > 0 { parts.append("\(new) new") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -1594,7 +1686,7 @@ extension SessionsHeaderModel {
             let one = pickedProjects.count == 1 ? pickedProjects.first : nil
             let all = UIAction(title: "All Projects", image: UIImage(systemName: "square.stack"), state: one == nil ? .on : .off) { [weak self] _ in self?.onPickProject(nil) }
             func row(_ project: SessionProjectPill) -> UIAction {
-                let action = UIAction(title: project.label, image: UIImage(systemName: "folder"),
+                let action = UIAction(title: project.entry.displayName, image: UIImage(systemName: projectLooks[project.key]?.symbol ?? "folder"),
                                       state: one == project.key ? .on : .off) { [weak self] _ in self?.onPickProject(project.key) }
                 if let words = Self.projectWords(project) { action.accessibilityHint = words }
                 return action

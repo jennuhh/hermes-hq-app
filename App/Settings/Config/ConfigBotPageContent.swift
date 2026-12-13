@@ -12,7 +12,7 @@ struct ConfigBotPageContent: View {
         case "model.fallbacks": FallbackModelsView(store: store, router: router, botName: router.defaultBotName)
         case "model.auxiliary": AuxiliaryModelsView(router: router, botName: router.defaultBotName)
         case "model.moa": MixtureOfAgentsView(router: router)
-        case "advanced.delegation": SubagentsView(store: store, router: router)
+        case "advanced.delegation": SubagentsView(store: store, router: router, botName: router.defaultBotName)
         default: ConfigPageView(page: page, store: store, router: router)
         }
     }

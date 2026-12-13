@@ -2,8 +2,7 @@
 // page we have with the simplicity of the sessions page"). Filter › Chats Under Bots picks what shows for every bot:
 // Off (the default, so the page stays as it was), Active (working, waiting for an answer, or unread: tester
 // 2026-11-08, "I create a lot of sessions so favorites won't scale well"), Pinned Only, or Pinned + Recent with 1, 2, 3
-// or 5 recent chats; a bot's hold menu can set its own, and has View Sessions. "N more" opens Sessions with the bot's
-// chip picked.
+// or 5 recent chats. A bot’s hold menu can set its own, and “N more” opens that bot’s chat list.
 
 import SwiftUI
 import UIKit
@@ -102,7 +101,7 @@ nonisolated struct BotChatsChoice: Hashable, Sendable {
     static func choice(for bot: String) -> BotChatsChoice { own(bot) ?? all }
 }
 
-/// Which chats a bot lists, and how many it leaves for Sessions.
+/// Which chats a bot lists, and how many it leaves for “N more”.
 nonisolated enum BotChatsUnder {
     /// Pinned (or active) chats shown at most, so one bot doesn't take the page.
     static let maxPinned = 5
@@ -755,7 +754,7 @@ struct BotChatRowView: View {
     }
 }
 
-/// "N more ›": the rest of the bot's chats, in Sessions with its chip picked.
+/// "N more ›": the rest of the bot’s chats.
 struct BotChatsMoreView: View {
     var count: Int
     var botName: String
@@ -781,7 +780,7 @@ struct BotChatsMoreView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(count) more chats with \(botName)")
-        .accessibilityHint("Opens Sessions with \(botName) picked")
+        .accessibilityHint("Shows all chats with \(botName)")
         .accessibilityAddTraits(.isButton)
     }
 }

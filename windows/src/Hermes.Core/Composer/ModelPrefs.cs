@@ -28,6 +28,7 @@ public sealed class JsonFileStore : IKeyValueStore
     private readonly string _path;
     private readonly object _lock = new();
     private Dictionary<string, string>? _values;
+    private bool _dirty;
 
     public JsonFileStore(string path) => _path = path;
 
@@ -51,6 +52,8 @@ public sealed class JsonFileStore : IKeyValueStore
         lock (_lock)
         {
             var values = Values();
+            if (!_dirty && values.GetValueOrDefault(key) == value) return;
+            _dirty = true;
             if (value == null) values.Remove(key); else values[key] = value;
             try
             {
@@ -58,6 +61,7 @@ public sealed class JsonFileStore : IKeyValueStore
                 var tmp = _path + ".tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(values));
                 File.Move(tmp, _path, overwrite: true);
+                _dirty = false;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }

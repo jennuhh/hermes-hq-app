@@ -21,23 +21,67 @@ import UIKit
 extension AppModel: SessionsServices {}
 
 @MainActor final class SessionsOrganizer {
-    weak var host: SessionsViewController?
+    // List-only operations (manual order, current project, row lookup) belong to the actual list.
+    // Alerts, sheets and popovers can also originate from a chat drawer with no Sessions tab.
+    private weak var presenter: UIViewController?
+    var host: SessionsViewController? { presenter as? SessionsViewController }
+    private weak var drawerSurface: UIView?
+    private weak var drawerOrigin: UIViewController?
+    private weak var drawerStore: SessionStore?
+    private let drawerOpen: ((any ChatSessionModel) -> Void)?
+    var drawerProjectKey: String?
+    weak var drawerSearch: DrawerChatList?
     let services: any AppServices
     let sessionsServices: any SessionsServices
     private var sharing = false
 
-    init(host: SessionsViewController, services: any AppServices, sessionsServices: any SessionsServices) {
-        self.host = host
+    init(host: UIViewController, services: any AppServices, sessionsServices: any SessionsServices,
+         drawerSurface: UIView? = nil, drawerOpen: ((any ChatSessionModel) -> Void)? = nil) {
+        presenter = host
+        self.drawerSurface = drawerSurface
+        drawerOrigin = drawerOpen == nil ? nil : host.presentingViewController
+        self.drawerOpen = drawerOpen
+        drawerStore = drawerOpen == nil ? nil : sessionsServices.sessionStore
         self.services = services
         self.sessionsServices = sessionsServices
     }
 
-    var store: SessionStore? { sessionsServices.sessionStore }
+    var store: SessionStore? {
+        let current = sessionsServices.sessionStore
+        // Never apply a delayed menu choice to a newly focused gateway.
+        return drawerOpen == nil || current === drawerStore ? current : nil
+    }
     private var isOpenClaw: Bool { services.account?.isOpenClaw == true }
 
     /// Where a row's HUD, Undo pill and popover show: the page its row is on (the list, or the Other Apps page pushed
     /// over it).
-    var surface: UIViewController? { host?.navigationController?.topViewController ?? host }
+    var surface: UIViewController? {
+        // The overlay is above the chat, on the navigation controller. Anchor Undo to its
+        // controller so it remains usable after the drawer closes.
+        if let drawerSurface, let owner = HQToast.controller(for: drawerSurface) { return owner }
+        return presenter?.navigationController?.topViewController ?? presenter ?? drawerOrigin
+    }
+
+    private func open(_ session: SessionSummary, fresh: Bool = false) {
+        if let drawerOpen {
+            guard store != nil, drawerSurface?.window != nil else { return }
+            drawerOpen(services.chat(for: session))
+        } else {
+            host?.openChat(session, fresh: fresh)
+        }
+    }
+
+    private func leaveRemovedChat(_ session: SessionSummary) {
+        guard drawerOpen == nil || store != nil else { return }
+        if drawerOpen != nil, let screen = presenter as? ChatViewController,
+           let live = screen.session as? LiveChatSession, live.account.id == store?.account.id,
+           !live.isBotChat, SessionStripRules.sameBot(live.profile, session.profile),
+           (live.storedSessionId ?? live.resolvedStoredId) == session.id {
+            MainTabController.current?.leave(screen, animated: true)
+        } else {
+            MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)
+        }
+    }
 
     // MARK: - The menu
 
@@ -54,6 +98,7 @@ extension AppModel: SessionsServices {}
                 ]
                 let main: [BotMenuNode] = [
                     .action("Side Chat (/btw)", "bubble.left.and.text.bubble.right") { [weak self] in self?.openOpenClawSideChat(session) },
+                    .action("Session Tools…", "wrench.and.screwdriver") { [weak self] in self?.openOpenClawSessionTools(session) },
                     .action("Compact Session", "arrow.down.right.and.arrow.up.left") { [weak self] in self?.compactOpenClawSession(session) },
                     .action("Reset Session…", "arrow.counterclockwise") { [weak self] in self?.resetOpenClawSession(session) },
                     .action(Self.exportTitle, "square.and.arrow.down") { [weak self] in self?.exportJSON(session) },
@@ -109,9 +154,10 @@ extension AppModel: SessionsServices {}
                 main.append(BotMenuNode(title: "Move to Group", image: "folder", kind: .submenu(groupItems)))
             }
             main += [
+                .action("Side Chat (/btw)", "bubble.left.and.text.bubble.right") { [weak self] in self?.openOpenClawSideChat(session) },
                 .action("Compact Session", "arrow.down.right.and.arrow.up.left") { [weak self] in self?.compactOpenClawSession(session) },
                 .action("Reset Session…", "arrow.counterclockwise") { [weak self] in self?.resetOpenClawSession(session) },
-                .action("Session Tools (Diff, PR, Branches)…", "wrench.and.screwdriver") { [weak self] in self?.openOpenClawSessionTools(session) },
+                .action("Session Tools…", "wrench.and.screwdriver") { [weak self] in self?.openOpenClawSessionTools(session) },
                 .action(Self.exportTitle, "square.and.arrow.down") { [weak self] in self?.exportJSON(session) },
                 .action("Copy Chat ID", "doc.on.doc") { [weak self] in self?.copyID(session) },
             ]
@@ -134,7 +180,7 @@ extension AppModel: SessionsServices {}
             .action(Self.pinned(session) ? "Unpin" : "Pin", Self.pinned(session) ? "pin.slash" : "pin") { [weak self] in self?.pin(session) },
             // UX study 2026-10-19 #35: a verb, as the Bots menus say it; "Mark Read" (not "Mark as Read") fits a third of
             // the tile row at Extra Large text. The swipe buttons keep their short titles.
-            .action(Self.readTitle(unread: session.unread), session.unread ? "envelope.open" : "envelope.badge") { [weak self] in
+            .action(drawerOpen == nil ? Self.readTitle(unread: session.unread) : (session.unread ? "Read" : "Unread"), session.unread ? "envelope.open" : "envelope.badge") { [weak self] in
                 self?.toggleRead(session)
             },
             .action(MenuWords.share, "square.and.arrow.up") { [weak self] in self?.share(session) },
@@ -158,12 +204,8 @@ extension AppModel: SessionsServices {}
         let main: [BotMenuNode] = [shortcut].compactMap { $0 } + [
             .action("Rename…", "pencil") { [weak self] in self?.rename(session) },
             .action("Branch in New Chat", "arrow.triangle.branch") { [weak self] in self?.branch(session) },
-            FavoritesPinAction.sessionNode(session, from: host),
-        ] + (store?.project(of: session).map { project in
-            [BotMenuNode.action("New Chat in \(project.label)", "square.and.pencil") { [weak self] in
-                self?.newChat(profile: session.profile, folder: project.root)
-            }]
-        } ?? []) + [
+            FavoritesPinAction.sessionNode(session, from: presenter),
+        ] + [newChatNode(for: session)].compactMap { $0 } + [
             BotMenuNode(title: "Move to Project", image: "folder", kind: .submenu(moveNodes(for: session))),
             BotMenuNode(title: "More", image: "ellipsis.circle", kind: .submenu(more)),
         ]
@@ -204,6 +246,17 @@ extension AppModel: SessionsServices {}
     private static let exportTitle = "Export Chat"
     #endif
 
+    private func newChatNode(for session: SessionSummary) -> BotMenuNode? {
+        guard let store, let project = store.project(of: session) else { return nil }
+        let key = SessionProjects.key(project, profile: session.profile)
+        let disabled = drawerOpen != nil && !ProjectSheets.canStartChat(store: store, key: key, hasBots: !projectBotChoices(key: key).isEmpty)
+        return .action("New Chat in \(project.label)", "square.and.pencil", disabled: disabled) { [weak self] in
+            guard let self else { return }
+            if self.drawerOpen != nil { self.newChat(inProject: key, profile: session.profile) }
+            else { self.newChat(profile: session.profile, folder: project.root) }
+        }
+    }
+
     /// Move to Project ›: the profile's projects (read as the submenu opens), each but the chat's own, then New Project….
     private func moveNodes(for session: SessionSummary) -> [BotMenuNode] {
         let newProject = BotMenuNode.action("New Project…", "folder.badge.plus") { [weak self] in self?.newProjectThenMove(session) }
@@ -212,10 +265,12 @@ extension AppModel: SessionsServices {}
             Task { @MainActor in
                 _ = try? await store.projects(for: session.profile)
                 let targets = store.moveTargets(for: session) ?? []
+                let titles = Dictionary(store.projectEntries(bot: session.profile).map { ($0.key, $0.displayName) },
+                                        uniquingKeysWith: { first, _ in first })
                 let rows = targets.map { project in
                     let key = SessionProjects.key(project, profile: session.profile)
                     let icon = ProjectLookMenuIcon.menuAppearance(for: store.projectLook(key))
-                    return BotMenuNode.action(project.label, icon.image, color: icon.color, customImage: icon.customImage) { [weak self] in
+                    return BotMenuNode.action(titles[key] ?? project.label, icon.image, color: icon.color, customImage: icon.customImage) { [weak self] in
                         self?.move(session, to: project)
                     }
                 }
@@ -263,10 +318,9 @@ extension AppModel: SessionsServices {}
 
     /// Where a sheet for row `key` points: its cell while on screen, else the lent row, else the page.
     private func anchor(forKey key: String) -> UIView? {
-        guard let host else { return nil }
-        if let cell = host.cell(forKey: key), cell.window != nil { return cell }
+        if let cell = host?.cell(forKey: key), cell.window != nil { return cell }
         if let lentAnchor, lentAnchor.window != nil { return lentAnchor }
-        return (surface ?? host).view
+        return surface?.view
     }
 
     static func uiColor(_ index: Int) -> UIColor {
@@ -332,7 +386,7 @@ extension AppModel: SessionsServices {}
     private func openOpenClawSideChat(_ session: SessionSummary) {
         NotificationCenter.default.post(
             name: .hqOpenClawOpenSideChat,
-            object: nil,
+            object: (services as? PagesServices)?.gateway,
             userInfo: ["sessionKey": session.id, "title": SessionRowView.title(session)]
         )
     }
@@ -400,14 +454,10 @@ extension AppModel: SessionsServices {}
         }
     }
 
-    /// OpenClaw native `sessions.reset`: clears the session's conversation history while keeping its session key.
     private func openOpenClawSessionTools(_ session: SessionSummary) {
         guard let host, let pages = services as? PagesServices, let client = pages.gateway, let account = pages.account else { return }
         let page = OpenClawSessionWorkspaceScreen.make(client: client, account: account, sessionKey: session.id, title: SessionRowView.title(session))
-        let nav = UINavigationController(rootViewController: page)
-        page.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
-        page.navigationItem.leftBarButtonItem?.primaryAction = UIAction { [weak nav] _ in nav?.dismiss(animated: true) }
-        host.present(nav, animated: true)
+        host.present(ChatSheet.wrap(page, title: "Session Tools", detents: [.large()]), animated: true)
     }
 
     private func compactOpenClawSession(_ session: SessionSummary) {
@@ -505,14 +555,23 @@ extension AppModel: SessionsServices {}
     /// `asksProject`: a caller that is the go-to. Without it a `profile` starts its chat in no project at once (⌘N, a
     /// Home card's New Chat row); so does a picked chip with Settings › Chat › New Chat Asks for a Project off.
     func compose(profile: String? = nil, asksProject: Bool = false) {
-        if let only = store?.effectiveProjects, only.count == 1, let key = only.first, key != SessionProjects.homeKey {
+        if isOpenClaw {
+            if let profile { newChat(profile: profile) }
+            else { chooseBot { [weak self] profile in self?.newChat(profile: profile) } }
+            return
+        }
+        if drawerOpen == nil, let only = store?.effectiveProjects, only.count == 1, let key = only.first, key != SessionProjects.homeKey {
             newChat(inProject: key, profile: profile)
             return
         }
         if let profile, !(asksProject && NewChatProjectChoice.isOn) { newChat(profile: profile); return }
         store?.loadProjects()
         // [own-folder] Saved projects, then the folders Hermes found that are no bot's own working folder.
-        presentNewChat(projects: store?.newChatEntries() ?? [], picked: profile)
+        var projects = store?.newChatEntries() ?? []
+        if drawerOpen != nil, let store {
+            projects.removeAll { store.archivedProjects.contains($0.key) || projectBotChoices(key: $0.key).isEmpty }
+        }
+        presentNewChat(projects: projects, picked: profile)
     }
 
     /// The New Chat sheet. The sheet itself is dismissed, and the pick delivered once, as `chooseBot` does.
@@ -520,7 +579,7 @@ extension AppModel: SessionsServices {}
         // Hidden bots are left out, as the chips leave them out (Hermes and the picked chip's bot are always offered).
         let bots = services.bots.filter { !$0.hidden || $0.id == "default" || $0.id == picked }
         let ordered = bots.filter { $0.id == "default" } + bots.filter { $0.id != "default" }
-        guard let host, !ordered.isEmpty else { newChat(profile: picked ?? "default"); return }
+        guard let host = presenter, !ordered.isEmpty else { newChat(profile: picked ?? "default"); return }
         final class Box { weak var sheet: UINavigationController?; var delivered = false; var bot = "" }
         let box = Box()
         let start: (String, String?) -> Void = { [weak self] bot, project in
@@ -532,7 +591,7 @@ extension AppModel: SessionsServices {}
                 self?.newProject(profile: bot, startsChat: true)
                 return
             }
-            NewChatLast.note(bot: bot, project: project)
+            if self?.drawerOpen == nil || project == nil { NewChatLast.note(bot: bot, project: project) }
             if let project { self?.newChat(inProject: project, profile: bot) } else { self?.newChat(profile: bot) }
         }
         let opensOn = NewChatLast.opensOn(picked: picked, last: NewChatLast.bot, among: ordered.map(\.id))
@@ -583,8 +642,10 @@ extension AppModel: SessionsServices {}
             min(280 + rows * HQFont.scaled(44), context.maximumDetentValue)
         }
         // [ipad-polish] Two panes: a pop-over off the compose button, as tall as its rows.
-        PanePopover.hangNext(on: host.composeAnchor?.bar, rect: host.composeAnchor?.rect, arrow: .up, from: host,
-                             size: CGSize(width: dp(400), height: dp(640)), bar: false)
+        if let list = self.host {
+            PanePopover.hangNext(on: list.composeAnchor?.bar, rect: list.composeAnchor?.rect, arrow: .up, from: list,
+                                 size: CGSize(width: dp(400), height: dp(640)), bar: false)
+        }
         let sheet = ChatSheet.wrap(page, title: "New Chat", detents: [fit, .large()])
         box.sheet = sheet
         host.present(sheet, animated: true)
@@ -622,6 +683,24 @@ extension AppModel: SessionsServices {}
         let holders = store.projectHolders(key: key)
         let label = holders.first?.project.label ?? store.projectEntries().first { $0.key == key }?.label
             ?? (key as NSString).lastPathComponent
+        // Drawer membership includes bots that merely worked in this folder. Never add a project to
+        // one of them implicitly. Offer a bot that actually has the folder, even for a stale default.
+        if drawerOpen != nil {
+            let choices = projectBotChoices(key: key).map(\.id)
+            guard ProjectSheets.canStartChat(store: store, key: key, hasBots: !choices.isEmpty) else { return }
+            let start: (String) -> Void = { [weak self] id in
+                guard let self, let store = self.store, let folder = BotChatProject.startFolder(key, profile: id, store: store),
+                      ProjectSheets.canStartChat(store: store, key: key, hasBots: true) else { return }
+                NewChatLast.note(bot: id, project: key)
+                self.newChat(profile: id, folder: folder, start: store.projectNewChat(key).createParams)
+            }
+            let usual = projectDefaultBot(key: key)
+            if !asks, let id = profile ?? usual, choices.contains(id) { start(id); return }
+            chooseBot(project: (label, choices), usual: (usual, { [weak self] bot in
+                self?.store?.setProjectBotChoice(key, bot)
+            }), start)
+            return
+        }
         // [project-new-chat-model] Project Settings › New Chats: the model and reasoning the chat starts with (read as
         // the chat starts, so a choice made a moment ago counts); nothing chosen adds nothing to `session.create`.
         let start: (String) -> Void = { [weak self] profile in
@@ -652,14 +731,19 @@ extension AppModel: SessionsServices {}
         let own = store.projectHolders(key: key).map(\.profile).filter { id in
             bots.contains { $0.id == id && (!$0.hidden || id == "default") }
         }
-        return ProjectDefaultBot.resolve(stored: store.projectBotChoice(key), own: own, bots: bots.map(\.id))
+        let available = drawerOpen == nil ? bots.map(\.id) : own
+        return ProjectDefaultBot.resolve(stored: store.projectBotChoice(key), own: own, bots: available)
     }
 
     /// [project-default-bot] The bots a project's Default Bot menu offers: Hermes first, hidden ones left out (the one
     /// chosen stays).
     func projectBotChoices(key: String) -> [(id: String, name: String)] {
         let usual = projectDefaultBot(key: key)
-        let bots = services.bots.filter { !$0.hidden || $0.id == "default" || $0.id == usual }
+        var bots = services.bots.filter { !$0.hidden || $0.id == "default" || $0.id == usual }
+        if drawerOpen != nil {
+            let holders = Set(store?.projectHolders(key: key).map(\.profile) ?? [])
+            bots.removeAll { !holders.contains($0.id) }
+        }
         return (bots.filter { $0.id == "default" } + bots.filter { $0.id != "default" }).map { ($0.id, $0.name) }
     }
 
@@ -683,7 +767,7 @@ extension AppModel: SessionsServices {}
                     self?.addProjectThenChat(profile: profile, name: name, folder: folder, start: start)
                 }
                 FailureAlert.present(title: "Couldn’t Start a New Chat", reason: reason, detail: SessionActionText.detail(error),
-                                     from: self.host, retry: retry)
+                                     from: self.presenter, retry: retry)
             }
         }
     }
@@ -696,8 +780,15 @@ extension AppModel: SessionsServices {}
     /// Default calls.
     func chooseBot(project: (name: String, bots: [String])? = nil,
                    usual: (bot: String?, set: (String) -> Void)? = nil, _ picked: @escaping (String) -> Void) {
-        let bots = services.bots.filter { !$0.hidden || $0.id == "default" || project?.bots.contains($0.id) == true }
-        guard bots.count > 1, let host else { picked(bots.first?.id ?? "default"); return }
+        var bots = services.bots.filter { !$0.hidden || $0.id == "default" || project?.bots.contains($0.id) == true }
+        if drawerOpen != nil, let project {
+            bots.removeAll { !project.bots.contains($0.id) }
+            guard !bots.isEmpty else { return }
+        }
+        guard bots.count > 1 || (drawerOpen != nil && project != nil), let host = presenter else {
+            picked(bots.first?.id ?? "default")
+            return
+        }
         let ordered = bots.filter { $0.id == "default" } + bots.filter { $0.id != "default" }
         var groups = [ChooseBotView.Group(title: nil, bots: ordered)]
         if let project {
@@ -735,10 +826,14 @@ extension AppModel: SessionsServices {}
     /// `folder`: a project's root; the chat starts there.
     /// [project-new-chat-model] `start`: what the project's settings add to `session.create`.
     func newChat(profile: String, folder: String? = nil, start: [String: JSONValue] = [:]) {
+        if drawerOpen != nil {
+            guard let store, !store.readOnlyGateway, drawerSurface?.window != nil else { return }
+        }
         Haptics.play(.soft)
         if let starter = services as? BotChatStarting, let bot = services.bots.first(where: { $0.id == profile }) {
             let chat = start.isEmpty ? starter.newChat(for: bot, folder: folder) : starter.newChat(for: bot, folder: folder, start: start)
-            host?.openChat(model: chat, fresh: true)
+            if let drawerOpen { drawerOpen(chat) }
+            else { host?.openChat(model: chat, fresh: true) }
             return
         }
         guard let store else { return }
@@ -746,7 +841,7 @@ extension AppModel: SessionsServices {}
             let made = try await store.newChat(profile: profile, folder: folder, start: start)
             let summary = SessionSummary(id: made.storedId, profile: made.profile, title: "New Chat", preview: nil, lastActive: Date(),
                                          source: nil, unread: false, isRunning: false)
-            self.host?.openChat(summary, fresh: true)
+            self.open(summary, fresh: true)
         })
     }
 
@@ -763,7 +858,7 @@ extension AppModel: SessionsServices {}
             } catch {
                 failed?()
                 guard let self else { return }
-                FailureAlert.present(title: title, reason: SessionActionText.reason(error, owner: owner), detail: SessionActionText.detail(error), from: self.host) { [weak self] in
+                FailureAlert.present(title: title, reason: SessionActionText.reason(error, owner: owner), detail: SessionActionText.detail(error), from: self.presenter) { [weak self] in
                     if let retry { retry() } else { self?.run(title, owner: owner, work, done: done, failed: failed) }
                 }
             }
@@ -800,7 +895,7 @@ extension AppModel: SessionsServices {}
         guard let store else { return }
         // [project-pins] On a project's page: a chat pinned there alone unpins there; with Pins Stay in Project on, an
         // unpinned chat pins there alone. A chat pinned everywhere still unpins everywhere (it says so wherever it is).
-        if onProjectPage, let key = host?.projectPageKey {
+        if onProjectPage, let key = drawerProjectKey ?? host?.projectPageKey {
             if session.projectPinned || (!session.pinned && store.isProjectPinsLocal(key)) {
                 Haptics.play(.selection)
                 store.setProjectPinned(session, project: key, !session.projectPinned)
@@ -809,17 +904,21 @@ extension AppModel: SessionsServices {}
         }
         Haptics.play(.selection)
         let pinned = !session.pinned
-        run(pinned ? "Couldn’t Pin Chat" : "Couldn’t Unpin Chat", owner: session.owner) { try await store.setPinned(session, pinned) }
+        run(pinned ? "Couldn’t Pin Chat" : "Couldn’t Unpin Chat", owner: session.owner, {
+            try await store.setPinned(session, pinned)
+        }, done: { [weak self] in self?.drawerSearch?.invalidate(session) })
     }
 
     func toggleRead(_ session: SessionSummary) {
         Haptics.play(.selection)
-        store?.setUnread(session, !session.unread)
+        store?.setUnread(session, !session.unread, resolved: drawerSearch?.raw(session)) { [weak self] in
+            self?.drawerSearch?.invalidate(session)
+        }
     }
 
     /// [three-piles] On a project's page an archived chat is in its Done pile, so there the verb is Done (and Not Done
     /// to take it back out); everywhere else it is Archive and Unarchive. The same write either way.
-    var onProjectPage: Bool { host?.isProjectPage == true && surface === host }
+    var onProjectPage: Bool { drawerProjectKey != nil || (host?.isProjectPage == true && surface === host) }
     func archiveWords(_ session: SessionSummary) -> (menu: String, swipe: String, symbol: String) {
         if onProjectPage {
             return session.archived ? ("Mark as Not Done", "Not Done", "arrow.uturn.backward.circle") : ("Mark as Done", "Done", "checkmark.circle")
@@ -834,32 +933,39 @@ extension AppModel: SessionsServices {}
     func archive(_ session: SessionSummary) {
         guard let store else { return }
         Haptics.play(.selection)
+        let resolved = drawerSearch?.raw(session)
         if session.archived {
-            run("Couldn’t Unarchive Chat", owner: session.owner, { try await store.setArchived(session, false) },
-                done: { [weak self] in MenusHUD.show(self?.onProjectPage == true ? "Back in Active" : "Unarchived", in: self?.surface?.view) },
+            run("Couldn’t Unarchive Chat", owner: session.owner, { try await store.setArchived(session, false, resolved: resolved) },
+                done: { [weak self] in
+                    self?.drawerSearch?.invalidate(session)
+                    MenusHUD.show(self?.onProjectPage == true ? "Back in Active" : "Unarchived", in: self?.surface?.view)
+                },
                 retry: { [weak self] in self?.archive(session) })
             return
         }
-        let archiving = Task { try await store.setArchived(session, true) }
+        let archiving = Task { try await store.setArchived(session, true, resolved: resolved) }
         let page = onProjectPage
+        let wayBack = drawerOpen == nil ? (page ? SessionActionText.doneWayBack : SessionActionText.archivedWayBack)
+            : (page ? "Find it in Done in this project." : "Find it in Archived.")
         let pill = store.readOnlyGateway ? nil : UndoPill.show(label: "\(page ? "Done" : "Archived") “\(SessionRowView.title(session))”",
-                                                                    wayBack: page ? SessionActionText.doneWayBack : SessionActionText.archivedWayBack,
-                                                                    showsWayBack: page || !store.view.showArchived, in: surface) { [weak self] in
-            Task { [weak self] in
+                                                                    wayBack: wayBack, showsWayBack: drawerOpen != nil || page || !store.view.showArchived,
+                                                                    in: surface) { [self] in
+            Task {
                 guard (try? await archiving.value) != nil else { return }     // it failed: the row is back already
                 var archived = session
                 archived.archived = true
-                self?.run("Couldn’t Unarchive Chat", owner: session.owner) { try await store.setArchived(archived, false) }
+                self.run("Couldn’t Unarchive Chat", owner: session.owner) { try await store.setArchived(archived, false) }
             }
         }
         Task { [weak self] in
             do {
                 try await archiving.value
-                MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
+                self?.drawerSearch?.invalidate(session)
+                self?.leaveRemovedChat(session)
             } catch {
                 pill?.dismiss(animated: true)
                 guard let self else { return }
-                FailureAlert.present(title: "Couldn’t Archive Chat", reason: SessionActionText.reason(error, owner: session.owner), detail: SessionActionText.detail(error), from: self.host) { [weak self] in
+                FailureAlert.present(title: "Couldn’t Archive Chat", reason: SessionActionText.reason(error, owner: session.owner), detail: SessionActionText.detail(error), from: self.presenter) { [weak self] in
                     self?.archive(session)
                 }
             }
@@ -876,15 +982,16 @@ extension AppModel: SessionsServices {}
         Haptics.play(.selection)
         DeferredDelete.run(in: surface, hide: {
             store.hideForDelete(id: session.id, profile: session.profile)
-            MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
+            leaveRemovedChat(session)
         }, restore: {
             store.keepAfterDelete(id: session.id, profile: session.profile)
-        }, commit: {
+        }, commit: { [weak self] in
             try await store.delete(session)
-        }, failed: { [weak self] error in
-            guard let self else { return }
+            self?.drawerSearch?.invalidate(session)
+        }, failed: { [self, weak origin = drawerOrigin ?? surface] error in
+            guard self.store === store else { return }
             FailureAlert.present(title: "Couldn’t Delete Chat", reason: SessionActionText.reason(error, owner: session.owner),
-                                 detail: SessionActionText.detail(error), from: self.host) { [weak self] in self?.deleteChat(session) }
+                                 detail: SessionActionText.detail(error), from: self.presenter ?? origin) { [self] in self.deleteChat(session) }
         })
     }
 
@@ -898,7 +1005,7 @@ extension AppModel: SessionsServices {}
             done: { [weak self] in
                 Haptics.play(.success)
                 self?.host?.setBusy(key, false)
-                MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
+                self?.leaveRemovedChat(session)
             },
             failed: { [weak self] in self?.host?.setBusy(key, false) },
             retry: { [weak self] in self?.deleteNow(session) })
@@ -906,12 +1013,13 @@ extension AppModel: SessionsServices {}
 
     /// Rename… : a prompt with the title, Save off until it changes.
     func rename(_ session: SessionSummary) {
-        guard let host, let store else { return }
+        guard let host = presenter, let store else { return }
         TextPrompt.present(title: "Rename Chat", text: session.title, placeholder: "Untitled Chat", action: "Save", requireChange: true,
                            identifier: "session.rename", selectText: true, from: host) { [weak self] text in
             let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard typed != session.title.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            self?.run("Couldn’t Rename Chat", owner: session.owner, { try await store.rename(session, to: typed) }, done: {
+            self?.run("Couldn’t Rename Chat", owner: session.owner, { try await store.rename(session, to: typed) }, done: { [weak self] in
+                self?.drawerSearch?.invalidate(session)
                 Haptics.play(.success)
             })
         }
@@ -919,7 +1027,7 @@ extension AppModel: SessionsServices {}
 
     /// A project header's hold › Rename Project…: the new name goes to every bot that holds the project's folder.
     func renameProject(key: String, title: String) {
-        guard let host, let store else { return }
+        guard let host = presenter, let store else { return }
         TextPrompt.present(title: "Rename Project", text: title, placeholder: "Project Name", action: "Save", requireChange: true,
                            identifier: "project.rename", selectText: true, from: host) { [weak self] text in
             let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -931,17 +1039,17 @@ extension AppModel: SessionsServices {}
         }
     }
 
-    /// A project header's hold › Delete Project…: asked first; the chats and the folder are kept.
+    /// A project header's hold › Remove Saved Project…: asked first; the chats and the folder are kept.
     func deleteProject(key: String, title: String, showFolder: Bool = false) {
-        guard let host, let store else { return }
-        let folder = showFolder && !key.hasPrefix("id:") ? "Folder: \(key)\n\n" : ""
-        let scope = showFolder ? "It is removed for every bot that has it.\n\n" : ""
-        TextPrompt.confirm(title: "Delete “\(title)”?",
+        guard let host = presenter, let store else { return }
+        let folder = key.hasPrefix("/") || key.hasPrefix("~/") ? "\(key)\n\n" : ""
+        let scope = showFolder || store.projectHolders(key: key).count > 1 ? "It is removed for every bot that has it.\n\n" : ""
+        TextPrompt.confirm(title: "Remove “\(title)”?",
                            message: folder + scope + "Its chats and its folder are kept. Chats still in the folder will show under the folder’s name instead.",
-                           action: "Delete Project", from: host) { [weak self] in
-            self?.run("Couldn’t Delete Project", { try await store.deleteProject(key: key) }, done: { [weak self] in
+                           action: "Remove Saved Project", from: host) { [weak self] in
+            self?.run("Couldn’t Remove Saved Project", { try await store.deleteProject(key: key) }, done: { [weak self] in
                 Haptics.play(.success)
-                MenusHUD.show("Deleted \(title)", in: self?.surface?.view)
+                MenusHUD.show("Removed \(title)", in: self?.surface?.view)
                 store.loadProjects(force: true)
             })
         }
@@ -949,7 +1057,8 @@ extension AppModel: SessionsServices {}
 
     func setColor(_ session: SessionSummary, _ color: Int?) {
         Haptics.play(.selection)
-        store?.setColor(session, color)
+        store?.setColor(session, color, resolved: drawerSearch?.raw(session))
+        drawerSearch?.invalidate(session)
     }
 
     func copyID(_ session: SessionSummary) {
@@ -961,11 +1070,33 @@ extension AppModel: SessionsServices {}
         HQToast.copied(over: surface?.view)
     }
 
+    /// Show the concrete working folders before changing which files the bot will use. A project-only
+    /// pin belongs to its original folder and is cleared by the store only after the move succeeds.
+    private func confirmMove(_ session: SessionSummary, folder: String, label: String, adding: Bool = false,
+                             onMove: @escaping () -> Void) {
+        guard let host = presenter, let store else { return }
+        let source = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.displayProjectsByProfile)
+        let localPin = store.projectPinKeys[source]?.contains(SessionListPipeline.key(session)) == true
+        let bot = self.host?.ownerName(of: session) ?? store.ownerName(for: session)
+        let from = session.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? "Home"
+        var lines = ["From \(from)\nTo \(folder)", "\(bot) will use the new folder for future work. The chat keeps its history and existing files stay where they are."]
+        if adding { lines.append("This also adds the project for \(bot).") }
+        if localPin { lines.append("The pin in the original project will be removed.") }
+        if session.isRunning || session.status == .working { lines.append("Work already running may still use the original folder.") }
+        let prompt = UIAlertController(title: "Move to \(label)?", message: lines.joined(separator: "\n\n"), preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        prompt.addAction(UIAlertAction(title: "Move Chat", style: .default) { _ in onMove() })
+        FailureAlert.topmost(host)?.present(prompt, animated: true)
+    }
+
     func move(_ session: SessionSummary, to project: SessionProject) {
         guard let store else { return }
-        run("Couldn’t Move Chat", { try await store.move(session, to: project) }) { [weak self] in
-            Haptics.play(.success)
-            MenusHUD.show("Moved to \(project.label)", in: self?.surface?.view)
+        confirmMove(session, folder: project.root, label: project.label) { [weak self] in
+            self?.run("Couldn’t Move Chat", { try await store.move(session, to: project) }) { [weak self] in
+                Haptics.play(.success)
+                self?.drawerSearch?.invalidate(session)
+                MenusHUD.show("Moved to \(project.label)", in: self?.surface?.view)
+            }
         }
     }
 
@@ -978,30 +1109,35 @@ extension AppModel: SessionsServices {}
             move(session, to: held.project)
             return
         }
-        run("Couldn’t Move Chat", {
-            let project = try await store.createProject(name: label, folder: key, profile: session.profile)
-            store.loadProjects(force: true, also: [session.profile])
-            try await store.move(session, to: project)
-        }, done: { [weak self] in
-            Haptics.play(.success)
-            MenusHUD.show("Moved to \(label)", in: self?.surface?.view)
-        })
+        confirmMove(session, folder: key, label: label, adding: true) { [weak self] in
+            self?.run("Couldn’t Move Chat", {
+                let project = try await store.createProject(name: label, folder: key, profile: session.profile)
+                store.loadProjects(force: true, also: [session.profile])
+                try await store.move(session, to: project)
+            }, done: { [weak self] in
+                Haptics.play(.success)
+                self?.drawerSearch?.invalidate(session)
+                MenusHUD.show("Moved to \(label)", in: self?.surface?.view)
+            })
+        }
     }
 
     /// Move to Project › New Project…: a name, folder, and optional icon/color, then the chat moves into it.
     func newProjectThenMove(_ session: SessionSummary) {
         guard let store else { return }
         askNewProject(profile: session.profile) { [weak self] name, folder, look in
-            self?.run("Couldn’t Move Chat", {
-                let project = try await store.createProject(name: name, folder: folder, profile: session.profile)
-                if !look.isEmpty {
-                    store.setProjectLook(SessionProjects.key(project, profile: session.profile), look)
+            Task { [weak self] in
+                do {
+                    let project = try await store.createProject(name: name, folder: folder, profile: session.profile)
+                    if !look.isEmpty { store.setProjectLook(SessionProjects.key(project, profile: session.profile), look) }
+                    store.loadProjects(force: true, also: [session.profile])
+                    self?.move(session, to: project)
+                } catch is CancellationError {
+                } catch {
+                    FailureAlert.present(title: "Couldn’t Create Project", reason: SessionActionText.reason(error),
+                                         detail: SessionActionText.detail(error), from: self?.presenter)
                 }
-                try await store.move(session, to: project)
-            }, done: { [weak self] in
-                Haptics.play(.success)
-                MenusHUD.show("Moved to \(name.trimmingCharacters(in: .whitespacesAndNewlines))", in: self?.surface?.view)
-            })
+            }
         }
     }
 
@@ -1012,9 +1148,17 @@ extension AppModel: SessionsServices {}
         if let profile { newProject(profile: profile) } else { chooseBot { [weak self] profile in self?.newProject(profile: profile) } }
     }
 
+    /// The directory opens the saved project. Filter and New Chat keep their own destinations.
+    func createAndOpenProject(profile: String?) {
+        let create: (String) -> Void = { [weak self] profile in
+            self?.newProject(profile: profile, opensProject: true)
+        }
+        if let profile { create(profile) } else { chooseBot(create) }
+    }
+
     /// `name`, `folder`, `look`: what was chosen before a failure (Try Again brings it back).
     /// `startsChat`: the New Chat sheet's New Project…: a new chat opens in the project once it is made.
-    func newProject(profile: String, name: String = "", folder: String = "", look: ProjectLook = ProjectLook(), startsChat: Bool = false) {
+    func newProject(profile: String, name: String = "", folder: String = "", look: ProjectLook = ProjectLook(), startsChat: Bool = false, opensProject: Bool = false) {
         guard let store else { return }
         askNewProject(profile: profile, name: name, folder: folder, look: look) { [weak self] name, folder, look in
             // A slow gateway: "Creating Project…" once the call has taken 400 ms, until it answers (30 s at most).
@@ -1030,6 +1174,10 @@ extension AppModel: SessionsServices {}
                     // The bot it was made for is read again whether or not it owns a listed chat.
                     store.loadProjects(force: true, also: [profile])
                     if startsChat { self?.newChat(profile: profile, folder: project.root); return }
+                    if opensProject, let host = self?.host {
+                        host.openProjectPage(SessionProjects.key(project, profile: profile))
+                        return
+                    }
                     Haptics.play(.success)
                     MenusHUD.show("Created \(project.label)", in: self?.surface?.view)
                 } catch is CancellationError {
@@ -1038,10 +1186,10 @@ extension AppModel: SessionsServices {}
                     let reason = SessionActionText.reason(error)
                     // A gateway without projects cannot be asked again to any use.
                     let retry: (() -> Void)? = reason == SessionActionText.projectsUnsupported ? nil : { [weak self] in
-                        self?.newProject(profile: profile, name: name, folder: folder, look: look, startsChat: startsChat)
+                        self?.newProject(profile: profile, name: name, folder: folder, look: look, startsChat: startsChat, opensProject: opensProject)
                     }
                     FailureAlert.present(title: "Couldn’t Create Project", reason: reason, detail: SessionActionText.detail(error),
-                                         from: self.host, retry: retry)
+                                         from: self.presenter, retry: retry)
                 }
             }
         }
@@ -1050,7 +1198,7 @@ extension AppModel: SessionsServices {}
     /// Presents the SwiftUI New Project sheet (Name, Folder with inline Choose Folder…, and optional Icon & Color).
     private func askNewProject(profile: String, name: String = "", folder: String = "", look: ProjectLook = ProjectLook(),
                                create made: @escaping (_ name: String, _ folder: String, _ look: ProjectLook) -> Void) {
-        guard let store, let host = FailureAlert.topmost(host) else { return }
+        guard let store, let host = FailureAlert.topmost(presenter) else { return }
         NewProjectSheet.present(from: host, store: store, profile: profile, name: name, folder: folder, look: look, onCreate: made)
     }
 
@@ -1070,7 +1218,7 @@ extension AppModel: SessionsServices {}
             opened.color = nil
             opened.searchSnippet = nil
             opened.lastActive = Date()
-            self.host?.openChat(opened)
+            self.open(opened)
         })
     }
 
@@ -1079,7 +1227,7 @@ extension AppModel: SessionsServices {}
         guard let store, !sharing else { return }
         sharing = true
         let hud = slowHUD("Preparing to Share…")
-        let bot = host?.ownerName(of: session) ?? "Hermes"
+        let bot = host?.ownerName(of: session) ?? store.ownerName(for: session)
         Task { [weak self] in
             defer { self?.sharing = false }
             do {
@@ -1092,7 +1240,7 @@ extension AppModel: SessionsServices {}
             } catch {
                 hud()
                 guard let self else { return }
-                FailureAlert.present(title: "Couldn’t Share Chat", reason: SessionActionText.reason(error), detail: SessionActionText.detail(error), from: self.host) { [weak self] in
+                FailureAlert.present(title: "Couldn’t Share Chat", reason: SessionActionText.reason(error), detail: SessionActionText.detail(error), from: self.presenter) { [weak self] in
                     self?.share(session)
                 }
             }
@@ -1119,7 +1267,7 @@ extension AppModel: SessionsServices {}
     }
 
     private func present(items: [Any], key: String) {
-        guard let host, let top = FailureAlert.topmost(host) else { return }
+        guard let top = FailureAlert.topmost(presenter) else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = anchor(forKey: key)
@@ -1130,7 +1278,7 @@ extension AppModel: SessionsServices {}
     /// A HUD that shows only when the work takes longer than 400 ms; the returned stop takes it down.
     private func slowHUD(_ text: String) -> () -> Void {
         let box = SlowHUDBox()
-        let view = host?.view
+        let view = surface?.view
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             guard !box.stopped else { return }
             box.shown = MenusHUD.show(text, symbol: nil, in: view, seconds: nil)
@@ -1241,7 +1389,7 @@ struct NewChatSheetView: View {
     private func entryRow(_ key: String, last: String?) -> some View {
         Group {
             if let entry = projects.first(where: { $0.key == key }) {
-                NewChatProjectRow(title: entry.label, look: looks[key] ?? ProjectLook(), last: NewChatLast.marks(stored: last, row: key)) { start(bot, key) }
+                NewChatProjectRow(title: entry.displayName, look: looks[key] ?? ProjectLook(), last: NewChatLast.marks(stored: last, row: key)) { start(bot, key) }
                     .listRowInsets(Self.rowInsets)
                     .accessibilityIdentifier("new-chat-\(entry.isFolder ? "folder" : "project")-\(entry.label)")
             }
@@ -1411,14 +1559,14 @@ struct NewChatAllProjectsView: View {
     private var rows: [SessionProjectEntry] {
         let sorted = projects.sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return words.isEmpty ? sorted : sorted.filter { $0.label.localizedCaseInsensitiveContains(words) }
+        return words.isEmpty ? sorted : sorted.filter { $0.matches(words) }
     }
 
     /// [own-folder] The list holds folders Hermes found as well as saved projects.
     private var mixed: Bool { projects.contains(where: \.isFolder) }
 
     private func row(_ entry: SessionProjectEntry) -> some View {
-        NewChatProjectRow(title: entry.label, look: looks[entry.key] ?? ProjectLook(), last: NewChatLast.marks(stored: last, row: entry.key), lines: 2) { start(entry.key) }
+        NewChatProjectRow(title: entry.displayName, look: looks[entry.key] ?? ProjectLook(), last: NewChatLast.marks(stored: last, row: entry.key), lines: 2) { start(entry.key) }
             .listRowInsets(EdgeInsets(top: 0, leading: NewChatSheetView.rowSide, bottom: 0, trailing: NewChatSheetView.rowSide))
             .accessibilityIdentifier("new-chat-all-\(entry.label)")
     }

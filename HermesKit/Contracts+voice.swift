@@ -25,6 +25,7 @@ protocol ChatVoiceMemos: AnyObject {
     func sendMemo(_ memo: MemoFile, text: String)
     /// Sends `memo` with any attached photos/files (#521).
     func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment])
+    func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment], mode: SendWhileBusy)
     /// The memo waiting in this chat's composer (a draft chip), persisted per chat (spec §3.6).
     var memoDraft: MemoFile? { get }
     func setMemoDraft(_ memo: MemoFile?)
@@ -33,6 +34,11 @@ protocol ChatVoiceMemos: AnyObject {
 }
 
 extension ChatVoiceMemos {
+    func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment], mode: SendWhileBusy) {
+        if mode == .queue { (self as? ChatSendQueueing)?.queuesNextSend = true }
+        sendMemo(memo, text: text, attachments: attachments)
+    }
+
     func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment]) {
         sendMemo(memo, text: text)
     }

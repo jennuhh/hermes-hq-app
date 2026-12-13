@@ -34,6 +34,45 @@ extension SessionsTests {
         headers(app).filter { $0 != "Pinned" && $0 != "New for You" }.map { $0.components(separatedBy: ",")[0] }
     }
 
+    /// A discovered folder with no chat appears only on the reorder sheet. Dragging it must
+    /// survive rebuilding the sheet from a Sessions list that doesn't include it.
+    @MainActor func test99f_ReorderProjectByHandle() throws {
+        fixture("/__fixture/mode", ["projects": "found"])
+        let app = launch(drag: true)
+        XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))
+        openFilter(app)
+        tapFilter(app, "group", "group.project")
+        closeFilter(app)
+        XCTAssertTrue(waitUntil(8) { self.groupTitles(app).contains("App") })
+        XCTAssertFalse(groupTitles(app).contains("checkout"))
+
+        openFilter(app)
+        tapFilter(app, "group", "group.reorder")
+        let folder = app.descendants(matching: .any)["Reorder checkout"].firstMatch
+        let project = app.descendants(matching: .any)["Reorder App"].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 6))
+        XCTAssertTrue(project.exists)
+        XCTAssertGreaterThan(folder.frame.midY, project.frame.midY)
+        let from = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = project.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        from.click(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+        #else
+        from.press(forDuration: 1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+        #endif
+        XCTAssertTrue(app.buttons["group-order.default"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(folder.frame.midY, project.frame.midY)
+        app.buttons["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 5))
+
+        openFilter(app)
+        tapFilter(app, "group", "group.reorder")
+        XCTAssertTrue(folder.waitForExistence(timeout: 6))
+        XCTAssertLessThan(folder.frame.midY, project.frame.midY)
+        app.buttons["group-order.default"].tap()
+        XCTAssertTrue(waitUntil(5) { folder.frame.midY > project.frame.midY })
+    }
+
     @MainActor func test99a_DeleteEmptyProjectFromReorder() throws {
         fixture("/__fixture/rows", ["id": "s-budget", "delete": true])
         fixture("/__fixture/mode", ["projects": "found"])
@@ -54,7 +93,7 @@ extension SessionsTests {
         XCTAssertTrue(autoRow.exists, "the discovered folder is listed")
         XCTAssertFalse(app.buttons["Delete checkout"].exists, "an automatically discovered folder cannot be deleted")
         delete.tap()
-        let alert = app.alerts["Delete “Website”?"]
+        let alert = app.alerts["Remove “Website”?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3))
         XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'kept'")).firstMatch.exists)
         XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS '/home/hermes/site'")).firstMatch.exists,
@@ -69,15 +108,15 @@ extension SessionsTests {
         XCTAssertTrue(delete.waitForExistence(timeout: 6), "cancel keeps the project")
         delete.tap()
         fixture("/__fixture/fail", ["rpc": "projects.delete", "message": "try again", "count": 1])
-        press(app.alerts["Delete “Website”?"].buttons["Delete Project"])
-        let failure = app.alerts["Couldn’t Delete Project"]
+        press(app.alerts["Remove “Website”?"].buttons["Remove Saved Project"])
+        let failure = app.alerts["Couldn’t Remove Saved Project"]
         XCTAssertTrue(failure.waitForExistence(timeout: 8), "failure is shown")
         failure.buttons["OK"].tap()
         openFilter(app)
         tapFilter(app, "group", "group.reorder")
         XCTAssertTrue(delete.waitForExistence(timeout: 6), "failure keeps the project")
         delete.tap()
-        press(app.alerts["Delete “Website”?"].buttons["Delete Project"])
+        press(app.alerts["Remove “Website”?"].buttons["Remove Saved Project"])
         XCTAssertTrue(waitUntil(8) { self.rpc("projects.delete").filter {
             $0["profile"] as? String == "default" && $0["id"] as? String == "p_site"
         }.count == 2 }, "the saved project is retried")
@@ -230,6 +269,7 @@ extension SessionsTests {
         // Research's Trip to Lisbon (in Reading) onto App, which Research has no project for: Research is given App
         // first (same name and folder), then the chat moves into it.
         dragRow(app, row(app, "s-trip"), ontoHeader: header(app, "App"))
+        press(app.alerts["Move to App?"].buttons["Move Chat"])
         XCTAssertTrue(waitUntil(6) { self.rpc("projects.create").contains {
             $0["profile"] as? String == "research" && ($0["folders"] as? [String]) == ["/home/hermes/app"] && $0["name"] as? String == "App" } },
             "\(rpc("projects.create"))")
@@ -241,6 +281,7 @@ extension SessionsTests {
         // Hermes's Garden plan (in App) onto Website's header: its own bot's project.
         openProject(app, "Website")
         dragRow(app, row(app, "s-garden"), ontoHeader: header(app, "Website"))
+        press(app.alerts["Move to Website?"].buttons["Move Chat"])
         XCTAssertTrue(waitUntil(6) { self.rpc("session.workspace.move").contains {
             $0["session_key"] as? String == "s-garden" && $0["cwd"] as? String == "/home/hermes/site" } }, "\(rpc("session.workspace.move"))")
         XCTAssertTrue(app.descendants(matching: .any)["menus.hud"].waitForExistence(timeout: 4), "Moved to Website")
@@ -275,6 +316,7 @@ extension SessionsTests {
         XCTAssertTrue(waitUntil(3) { !app.buttons["Rename…"].firstMatch.exists })
 
         dragRow(app, garden, ontoHeader: header(app, "Website"))
+        press(app.alerts["Move to Website?"].buttons["Move Chat"])
         XCTAssertTrue(waitUntil(6) { self.rpc("session.workspace.move").contains {
             $0["session_key"] as? String == "s-garden" && $0["cwd"] as? String == "/home/hermes/site" } }, "\(rpc("session.workspace.move"))")
         shot(app, "drag-project-moved-desktoplook")

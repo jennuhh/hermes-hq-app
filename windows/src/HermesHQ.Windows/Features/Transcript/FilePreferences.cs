@@ -26,19 +26,50 @@ public sealed class FilePreferences : IPreferences
         lock (_lock) return _values.GetValueOrDefault(key);
     }
 
-    public void Set(string key, string? value)
+    private readonly object _writer = new();
+    private System.Threading.Timer? _deferred;
+    private bool _dirty;
+
+    public void Set(string key, string? value) => Set(key, value, defer: false);
+
+    public void Set(string key, string? value, bool defer)
     {
-        string json;
         lock (_lock)
         {
+            if (_values.GetValueOrDefault(key) == value && !_dirty) return;
             if (value == null) _values.Remove(key); else _values[key] = value;
-            json = JsonSerializer.Serialize(_values);
+            _dirty = true;
+            if (defer)
+            {
+                (_deferred ??= new System.Threading.Timer(_ => Flush())).Change(250, System.Threading.Timeout.Infinite);
+                return;
+            }
         }
-        try
+        Flush();
+    }
+
+    public void Flush()
+    {
+        lock (_writer)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, json);
+            string json;
+            lock (_lock)
+            {
+                if (!_dirty) return;
+                _dirty = false;
+                json = JsonSerializer.Serialize(_values);
+            }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                File.WriteAllText(_path + ".tmp", json);
+                File.Move(_path + ".tmp", _path, overwrite: true);
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                lock (_lock) _dirty = true;
+                AppLog.Note("prefs", "couldn't save");
+            }
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { AppLog.Note("prefs", "couldn't save"); }
     }
 }

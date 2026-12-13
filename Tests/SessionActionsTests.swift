@@ -7,6 +7,34 @@ import Testing
 @Suite struct SessionSearchTests {
     // MARK: Snippets (the web's search-snippet.test.ts)
 
+    @Test func refreshEndsOnCompletionOrReleaseOnlyForItsOwnPull() {
+        var pull = SessionsPull()
+        let quick = pull.start(includingArchived: false)
+        #expect(pull.finish(quick, dragging: false) == true)
+        let first = pull.start(includingArchived: false)
+        #expect(pull.finish(first, dragging: true) == false)
+        let next = pull.start(includingArchived: true)
+        #expect(pull.release() == false)
+        #expect(pull.finish(first, dragging: false, timedOut: true) == false)
+        #expect(pull.finish(next, dragging: false) == false)
+        #expect(pull.finish(next, dragging: true) == false)
+        #expect(pull.release() == true)
+        #expect(pull.release() == false)
+    }
+
+    @Test func snippetCharacterBoundariesAndClipping() {
+        func marked(_ s: String, _ q: String) -> [String] {
+            SessionSearch.parts(SessionSearch.matchSnippet(s, query: q)).filter(\.match).map(\.text)
+        }
+        #expect(marked("👩🏽‍💻 CAFÉ", "cafe\u{301}") == ["CAFÉ"])
+        #expect(marked("Straße", "STRASSE").isEmpty)
+        #expect(marked("🦊 İstanbul", "i\u{307}st") == ["İst"])
+        #expect(marked("first >>> second <<<", "first") == ["second"])
+        let cut = SessionSearch.matchSnippet("🦊 >>>abcdef<<<", max: 6)
+        #expect(SessionSearch.plain(cut) == "🦊 abc…")
+        #expect(SessionSearch.parts(cut).last?.match == false)
+    }
+
     @Test func cleansToolJSON() {
         #expect(SessionSearch.cleanSnippet(#"{"output": "test/output/python3-xterm.out\n    python3 test/"}"#) == "test/output/python3-xterm.out python3 test/")
         #expect(SessionSearch.cleanSnippet(#"...3, "./tests/gateway/test_unknown_command.py": 20, "./tests/gateway/"#)
@@ -554,6 +582,29 @@ import Testing
         #expect(state.showBackgroundRuns && state.unread.seen["ivy"]?["a"] == 3 && state.colors.isEmpty)
     }
 
+    @Test func scopedDetailsArriveWhileAnotherProfileIsBlocked() async {
+        let client = BotsFakeGatewayClient()
+        client.onREST { _, path, query, _ in
+            if path == "/api/sessions/deep" { return try Self.srow("deep").encoded() }
+            switch query.first(where: { $0.name == "profile" })?.value {
+            case "ivy": return Data(#"{"results":[{"session_id":"deep","snippet":"teams"}]}"#.utf8)
+            case "slow": try await Task.sleep(for: .seconds(2)); return Data(#"{"results":[]}"#.utf8)
+            default: throw HTTPError(status: 500, body: "")
+            }
+        }
+        let store = SessionStore(client: client, account: .botsTestAccount, cacheDirectory: BotsTest.tempDirectory(), autoStart: false)
+        let request = Task { @MainActor in
+            await store.progressiveSearch("teams", profiles: ["slow", "ivy", "broken"], known: []) { batch in
+                if batch.failed && !batch.details.isEmpty { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        let result = await request.value
+        #expect(request.isCancelled)
+        #expect(result.details.values.first?.id == "deep")
+        #expect(result.hits.map(\.sessionId) == ["deep"])
+        #expect(result.failed)
+    }
+
     @Test func searchAsksEveryProfileMergesAndRanks() async throws {
         let gateway = Gateway([Self.srow("a")])
         let store = await store(gateway)
@@ -614,7 +665,11 @@ import Testing
         #expect(store.moveTargets(for: a)?.map(\.label) == ["Website"], "not the chat's own project")
         let tree = try #require(gateway.client.calls("projects.tree").last)
         #expect(tree.params["profile"]?.string == "ivy")
+        store.setProjectPinned(a, project: "/h/app", true)
+        #expect(store.projectPinKeys["/h/app"]?.contains(SessionListPipeline.key(a)) == true)
         try await store.move(a, to: projects[1])
+        #expect(store.projectPinKeys["/h/app"] == nil)
+        #expect(store.projectPinKeys["/h/site"] == nil)
         let move = try #require(gateway.client.calls("session.workspace.move").last)
         #expect(move.params["cwd"]?.string == "/h/site" && move.params["session_key"]?.string == "a" && move.params["profile"]?.string == "ivy")
         #expect(store.storedRow(a)?.cwd == "/h/site")

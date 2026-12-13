@@ -122,7 +122,7 @@ struct OpenClawImportPreviewActions: View {
         do {
             let res = try await client.openClawNativeRequest("sessions.catalog.startTerminal", params: .object(p), timeout: .seconds(30))
             let sid = RosterText.trimmed(res["sessionId"] ?? res["id"]) ?? "started"
-            notice = "Started terminal (\(sid)). Open Terminal, Browser & Desktop to attach."
+            notice = "Started terminal (\(sid)). Open \(OpenClawPageTitle.live) to attach."
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }

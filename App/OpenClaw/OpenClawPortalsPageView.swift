@@ -12,13 +12,14 @@ struct OCPortalsPage: View {
     var body: some View {
         let wide = sizeClass == .regular
         OCPage(maxWidth: wide ? .infinity : 980) {
-            OCSystemsPageLead(title: "Portals", subtitle: "Live previews from agent-run applications.",
-                              titled: !model.standalone)
             OCSystemsFamilyHeader(model: model)
-            if model.portalsUnsupported {
+            OCPageHead(subtitle: "Live previews from agent-run applications.") { EmptyView() }
+            if model.firstLoad {
+                EmptyView()
+            } else if model.portalsUnsupported {
                 OCCard { OCEmpty("This gateway does not support portals.", systemImage: "globe") }
             } else if model.portals.isEmpty {
-                emptyHint
+                if model.errorMessage == nil { emptyHint }
             } else if wide {
                 HStack(alignment: .top, spacing: dp(20)) {
                     OCPortalsList(model: model).frame(width: dp(270))
@@ -53,12 +54,16 @@ struct OCPortalsPage: View {
 
     /// With no portals the page is the web page's hint, and the Open portal button so it is not a dead end.
     private var emptyHint: some View {
-        OCEmpty("Ask the agent to start a portal:",
-                message: "Show me in a portal.\nStart the application in a portal.\nMake the server available in a portal.") {
-            Button("Open portal") { model.showingOpenPortal = true }
-                .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-                .disabled(!model.canWrite)
-                .accessibilityIdentifier("openclaw.portals.open")
+        OCEmpty("No active portals",
+                message: model.canWrite
+                    ? "Open an app by port, or ask an agent to start a preview."
+                    : "Ask an operator with write access to start a preview.",
+                systemImage: "globe") {
+            if model.canWrite {
+                Button("Open portal") { model.showingOpenPortal = true }
+                    .ocButton(.primary)
+                    .accessibilityIdentifier("openclaw.portals.open")
+            }
         }
     }
 }
@@ -133,6 +138,8 @@ private enum OCPortalPreviewState {
     case live(URL)
     /// The signed-in account may not open this portal.
     case blocked
+    /// The server did not supply a usable same-origin preview.
+    case unavailable
 }
 
 private struct OCPortalPreview: View {
@@ -143,13 +150,25 @@ private struct OCPortalPreview: View {
 
     /// Without write access the portal's address carries no token, so the preview could only fail: the lock state
     /// takes its place and the web view is never mounted.
+    /// Security: Validate that the server-supplied portal URL is same-origin with the active gateway before mounting.
     private var state: OCPortalPreviewState {
-        if portal.hasWriteAccess, let raw = portal.authenticatedUrl, let url = URL(string: raw) { return .live(url) }
-        return .blocked
+        guard portal.hasWriteAccess else { return .blocked }
+        if let raw = portal.authenticatedUrl,
+           let url = OpenClawDashboardsSupport.resolveSameOriginFrameURL(frameUrl: raw, gatewayBaseURL: model.account.baseURL) {
+            return .live(url)
+        }
+        return .unavailable
     }
 
     /// The address with its token stripped: the only one shown, copied or handed to the browser.
-    private var safeURL: URL? { portal.displayUrl.isEmpty ? nil : URL(string: portal.displayUrl) }
+    /// Security: Restrict external opens strictly to `http` / `https` URLs.
+    private var safeURL: URL? {
+        guard !portal.displayUrl.isEmpty,
+              let url = URL(string: portal.displayUrl),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else { return nil }
+        return url
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
@@ -159,7 +178,6 @@ private struct OCPortalPreview: View {
                 OCDivider()
                 surface
                     .frame(maxWidth: .infinity)
-                    .frame(height: dp(wide ? 620 : 420))
                     .clipShape(Rectangle())
             }
             .ocCardBack()
@@ -200,12 +218,17 @@ private struct OCPortalPreview: View {
     private var bar: some View {
         HStack(spacing: dp(8)) {
             Button {
-                model.portalReloadNonce += 1
+                if case .live = state {
+                    model.portalReloadNonce += 1
+                } else {
+                    Task { await model.loadAll() }
+                }
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .ocButton(.ghost, iconOnly: true)
-            .accessibilityLabel("Reload")
+            .disabled(model.loading)
+            .accessibilityLabel("Reload portal")
 
             HStack(spacing: dp(6)) {
                 Image(systemName: "lock").accessibilityHidden(true)
@@ -252,15 +275,23 @@ private struct OCPortalPreview: View {
             OpenClawAuthenticatedWebSurface(
                 title: portal.title,
                 url: url,
+                gatewayBaseURL: model.account.baseURL,
                 headers: model.client.openClawHTTPHeaders,
                 allowExternalOpen: false
             )
+            .frame(height: dp(wide ? 620 : 420))
             .id("\(portal.id)-\(model.portalReloadNonce)")
             .accessibilityLabel("\(portal.title) portal preview")
         case .blocked:
-            OCEmpty("Write access required", message: "This portal requires an operator with write access.",
+            OCEmpty("Write access required", message: "Ask a gateway administrator for access to this preview.",
                     systemImage: "lock")
-                .frame(maxHeight: .infinity)
+        case .unavailable:
+            OCEmpty("Preview unavailable", message: "The gateway didn’t provide a usable preview address.",
+                    systemImage: "exclamationmark.triangle") {
+                Button("Try again") { Task { await model.loadAll() } }
+                    .ocButton()
+                    .disabled(model.loading)
+            }
         }
     }
 }

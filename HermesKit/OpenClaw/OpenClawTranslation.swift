@@ -86,8 +86,10 @@ nonisolated enum OpenClawTranslation {
             }()
             let workspace = RosterText.trimmed(agent["workspace"])
             let emoji = RosterText.trimmed(identity?["emoji"])
-            let avatarUrl = RosterText.trimmed(identity?["avatarUrl"])
-            let hasAvatar = avatarUrl != nil || RosterText.trimmed(identity?["avatar"]) != nil
+            let avatarUrl = RosterText.nonBlank(identity?["avatarUrl"]?.string)
+            let avatar = RosterText.nonBlank(identity?["avatar"]?.string)
+            // An OpenClaw avatar can also be just an initial or emoji.
+            let hasAvatar = avatarUrl != nil || (avatar?.prefix(2).count ?? 0) > 1
 
             let mainSessionKey = canonicalSessionKey(agentId: id, mainKey: mainKey)
             let canonicalRow = sessionByKey[mainSessionKey]
@@ -106,7 +108,15 @@ nonisolated enum OpenClawTranslation {
             if let rawModel { obj["model"] = .string(rawModel) }
             if let provider { obj["provider"] = .string(provider) }
             if let emoji { obj["emoji"] = .string(emoji) }
-            if let avatarUrl { obj["avatar_url"] = .string(avatarUrl) }
+            // Keep inline images out of the disk roster. OpenClaw has no ui_meta revisions, so compare the
+            // image's fingerprint with the photo store's copy to notice replacements from other devices.
+            if let dataURL = OpenClawBotPicture.imageDataURL(agent["identity"]) {
+                if let bytes = BotPicture.bytes(of: dataURL) {
+                    obj["avatar_fingerprint"] = .string(BotPicture.fingerprint(bytes))
+                }
+            } else if let avatarUrl {
+                obj["avatar_url"] = .string(avatarUrl)
+            }
             if let fallbacks = agent["model"]?["fallbacks"]?.array, !fallbacks.isEmpty {
                 obj["fallbacks"] = .array(fallbacks)
             }
@@ -317,7 +327,12 @@ nonisolated enum OpenClawTranslation {
         } else {
             out["title"] = .string(OpenClawWorkspaceParser.fallbackDisplayName(forKey: key))
         }
-        if let preview = sessionPreview(row) { out["preview"] = .string(preview) }
+        if let preview = sessionPreview(row) {
+            out["preview"] = .string(preview)
+            // Only a structured, eligible last message establishes both authorship and text.
+            if let last = row["lastMessage"], let latest = SessionLatestRules.latestMessage([last]),
+               latest.text == preview { out["oc_preview_role"] = .string(latest.role) }
+        }
         if let started = unixSeconds(row["createdAt"] ?? row["startedAt"]) {
             out["started_at"] = .number(started)
         }
@@ -441,21 +456,41 @@ nonisolated enum OpenClawTranslation {
                             requestedOrder: String = "latest") -> JSONValue {
         let rawMessages = payload["messages"]?.array ?? []
         var rows: [JSONValue] = []
-        var nextRowId = 1
+        // A v4 history offset counts physical transcript records. One record can project
+        // multiple messages, include inline tool results, or be hidden entirely. Give each
+        // visible row a stable identity across the 1-, 24- and 120-row reads and their joins.
+        let total = payload["totalMessages"]?.positiveInt
+        let offset = min(max(0, requestedOffset), Int.max - rawMessages.count)
+        // Older gateways without a sequence or total can still supply stable millisecond
+        // timestamps. As a last resort count backwards from the tail across offset reads.
+        let fallbackEnd = max(rawMessages.count, (total ?? 2_000_000_000_000) - offset)
+        let legacy = total == nil && !rawMessages.contains { $0["__openclaw"]?["seq"]?.positiveInt != nil }
+        var nextBySequence: [Int: Int] = [:]
+        var used: Set<Int> = []
 
-        for raw in rawMessages {
+        for (index, raw) in rawMessages.enumerated() {
             guard let msg = raw.object else { continue }
-            let role = (msg["role"]?.string ?? "assistant").lowercased()
             let ts = unixSeconds(msg["timestamp"] ?? msg["ts"] ?? msg["createdAt"])
+            let timestampID = legacy ? ts.flatMap { Int(exactly: ($0 * 1000).rounded()) } : nil
+            let fallback = fallbackEnd - rawMessages.count + index + 1
+            let sequence = msg["__openclaw"]?["seq"]?.positiveInt ?? timestampID.flatMap { $0 > 0 ? $0 : nil } ?? fallback
+            // Keep projected ids within JSON's exact integer range.
+            let base = sequence < 2_190_000_000_000 ? sequence * 4096 : index + 1
+            var nextRowId = nextBySequence[sequence] ?? base
+            func allocateRowId() -> JSONValue {
+                while !used.insert(nextRowId).inserted { nextRowId += 1 }
+                defer { nextRowId += 1 }
+                return .number(Double(nextRowId))
+            }
+            defer { nextBySequence[sequence] = nextRowId }
+            let role = (msg["role"]?.string ?? "assistant").lowercased()
 
             if role == "toolresult" || role == "tool_result" || role == "tool" {
-                let text = extractText(msg["content"] ?? msg["text"])
                 var row: [String: JSONValue] = [
-                    "row_id": .number(Double(nextRowId)),
+                    "row_id": allocateRowId(),
                     "role": .string("tool"),
-                    "content": .string(text),
+                    "content": toolResult(raw) ?? "",
                 ]
-                nextRowId += 1
                 if let toolId = msg["toolCallId"]?.string ?? msg["tool_call_id"]?.string ?? msg["id"]?.string {
                     row["tool_call_id"] = .string(toolId)
                 }
@@ -472,8 +507,12 @@ nonisolated enum OpenClawTranslation {
             var thinkingParts: [String] = []
             var toolCalls: [JSONValue] = []
             var inlineToolResults: [JSONValue] = []
+            var images: [JSONValue] = []
 
-            if let blocks = msg["content"]?.array {
+            let display = role == "assistant" ? msg["openclawDisplayContent"] : nil
+            if let shown = display?.string {
+                textParts.append(shown)
+            } else if let blocks = display?.array ?? msg["content"]?.array {
                 for block in blocks {
                     guard let b = block.object else {
                         if let s = block.string, !s.isEmpty { textParts.append(s) }
@@ -485,6 +524,19 @@ nonisolated enum OpenClawTranslation {
                         if let t = b["text"]?.string, !t.isEmpty { textParts.append(t) }
                     case "thinking", "reasoning":
                         if let t = b["thinking"]?.string ?? b["text"]?.string, !t.isEmpty { thinkingParts.append(t) }
+                    case "image", "input_image", "image_url":
+                        if let url = imageURL(block) {
+                            if role == "user" || role == "human" {
+                                images.append(["type": "image_url", "image_url": ["url": .string(url)]])
+                            } else if !url.contains(")"), !url.contains("\n") {
+                                textParts.append("![Photo](\(url))")
+                            }
+                        } else {
+                            textParts.append(b["fileName"]?.nonEmptyString ?? "Photo")
+                        }
+                    case "attachment", "audio", "video":
+                        let file = b["attachment"] ?? block
+                        textParts.append(file["fileName"]?.nonEmptyString ?? file["name"]?.nonEmptyString ?? bType.capitalized)
                     case "toolcall", "tool_call", "tool_use":
                         let cid = b["id"]?.string ?? b["toolCallId"]?.string ?? "oc-tool-\(nextRowId)-\(toolCalls.count)"
                         let name = b["name"]?.string ?? "tool"
@@ -497,7 +549,7 @@ nonisolated enum OpenClawTranslation {
                     case "toolresult", "tool_result":
                         var tr: [String: JSONValue] = [
                             "role": .string("tool"),
-                            "content": .string(extractText(b["content"] ?? b["output"] ?? b["text"])),
+                            "content": toolResult(block) ?? "",
                         ]
                         if let cid = b["tool_use_id"]?.string ?? b["toolCallId"]?.string ?? b["id"]?.string {
                             tr["tool_call_id"] = .string(cid)
@@ -539,13 +591,16 @@ nonisolated enum OpenClawTranslation {
             let source = normalizedRole == "user" ? MessageThreading.source(ofOpenClaw: msg) : nil
             let externalIds = normalizedRole == "system" ? [] : MessageThreading.ids(ofOpenClaw: msg)
 
-            if !joinedText.isEmpty || !joinedThinking.isEmpty || !toolCalls.isEmpty {
+            if !joinedText.isEmpty || !joinedThinking.isEmpty || !toolCalls.isEmpty || !images.isEmpty {
                 var row: [String: JSONValue] = [
-                    "row_id": .number(Double(nextRowId)),
+                    "row_id": allocateRowId(),
                     "role": .string(normalizedRole),
                     "content": .string(joinedText),
                 ]
-                nextRowId += 1
+                if !images.isEmpty {
+                    let words: [JSONValue] = joinedText.isEmpty ? [] : [["type": "text", "text": .string(joinedText)]]
+                    row["content"] = .array(words + images)
+                }
                 if !joinedThinking.isEmpty { row["reasoning"] = .string(joinedThinking) }
                 if !toolCalls.isEmpty { row["tool_calls"] = .array(toolCalls) }
                 if let ts { row["timestamp"] = .number(ts) }
@@ -565,21 +620,23 @@ nonisolated enum OpenClawTranslation {
 
             for tr in inlineToolResults {
                 if var obj = tr.object {
-                    obj["row_id"] = .number(Double(nextRowId))
-                    nextRowId += 1
+                    obj["row_id"] = allocateRowId()
                     rows.append(.object(obj))
                 }
             }
         }
 
-        let hasMore = payload["hasMore"]?.bool ?? (payload["nextCursor"]?.string?.isEmpty == false)
+        let next = payload["nextOffset"]?.positiveInt.flatMap { $0 > offset ? $0 : nil }
+        let covered = next ?? (payload["hasMore"]?.bool == false ? total : nil) ?? (offset + rawMessages.count)
+        let hasMore = payload["hasMore"]?.bool ?? (next != nil || (total ?? 0) > covered)
         var pagination: [String: JSONValue] = [
-            "offset": .number(Double(requestedOffset)),
+            "offset": .number(Double(offset)),
             "order": .string(requestedOrder == "oldest" ? "oldest" : "latest"),
             "returned": .number(Double(rows.count)),
             "has_more": .bool(hasMore),
-            "next_offset": .number(Double(requestedOffset + rows.count)),
+            "next_offset": .number(Double(covered)),
         ]
+        if let total { pagination["total"] = .number(Double(total)) }
         if let requestedLimit { pagination["limit"] = .number(Double(requestedLimit)) }
 
         var out: [String: JSONValue] = [
@@ -588,6 +645,7 @@ nonisolated enum OpenClawTranslation {
             "pagination": .object(pagination),
         ]
         if let profile { out["profile"] = .string(profile) }
+        if offset == 0 { out["openclaw_run"] = activeRun(payload) }
         return .object(out)
     }
 
@@ -1027,13 +1085,15 @@ nonisolated enum OpenClawTranslation {
             ])
         }
 
-        let aid = RosterText.trimmed(j["effectiveAgentId"])
-            ?? RosterText.trimmed(j["agentId"])
-            ?? RosterText.trimmed(j["owner"]?["agentId"])
-            ?? defaultAgentId
+        let aid = cronAgentID(for: j, defaultAgentId: defaultAgentId)
         out["profile"] = .string(aid)
         out["profile_name"] = .string(aid)
         return .object(out)
+    }
+
+    static func cronAgentID(for job: JSONValue, defaultAgentId: String) -> String {
+        RosterText.trimmed(job["effectiveAgentId"]) ?? RosterText.trimmed(job["agentId"])
+            ?? RosterText.trimmed(job["owner"]?["agentId"]) ?? defaultAgentId
     }
 
     static func cronJobsPayload(from cronPayload: JSONValue, profileFilter: String? = nil,

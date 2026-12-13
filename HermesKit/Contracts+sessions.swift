@@ -162,9 +162,14 @@ nonisolated enum CodingSessionSubtitle {
             let name = pr.number.map { "PR #\($0)" } ?? "Pull request"
             switch pr.state {
             case .draft: return "\(name) is still a draft"
-            case .open: return "\(name) is open"
+            case .open:
+                if CodingPipeline.hasFailingChecks(row) { return "\(name) · Checks failed" }
+                guard let checks = pr.checks else { return "\(name) · Checks unknown" }
+                if checks.state == .running || checks.running > 0 { return "\(name) · Checks running" }
+                if checks.state == .passed && checks.passed > 0 { return "\(name) · Checks passed" }
+                return "\(name) · Checks unknown"
             case .merged: return "\(name) merged"
-            case .closed: return "\(name) closed"
+            case .closed: return pr.manual ? "\(name) marked closed" : "\(name) closed without merging"
             default: break
             }
         }
@@ -493,7 +498,26 @@ nonisolated struct ModelFallback: Hashable, Sendable {
         return "HTTP \(match.groups[1])"
     }
 
-    /// Complete CLI commands enclosed in backticks inside `reason` (skipping truncated `...` snippets).
+    /// True when `text` contains ASCII control characters or Unicode bidi/invisible formatting characters that
+    /// could disguise or inject terminal input.
+    static func containsControlOrInvisibleCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            if scalar.value < 0x20 || scalar.value == 0x7F { return true }
+            switch scalar.value {
+            case 0x00AD, 0x034F, 0x061C, 0x180E,
+                 0x200B...0x200F,
+                 0x2028...0x202E,
+                 0x2060...0x206F,
+                 0xFEFF:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// Complete CLI commands enclosed in backticks inside `reason` (skipping truncated `...` snippets and
+    /// any candidate containing ASCII control or Unicode bidi/invisible characters).
     var extractedCommands: [String] {
         guard let reason, !reason.isEmpty else { return [] }
         var out: [String] = []
@@ -502,7 +526,11 @@ nonisolated struct ModelFallback: Hashable, Sendable {
             let start = reason.index(after: open)
             guard let close = reason[start...].firstIndex(of: "`") else { break }
             let candidate = String(reason[start..<close]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !candidate.isEmpty, !candidate.hasSuffix("..."), !candidate.hasSuffix("…"), !out.contains(candidate) {
+            if !candidate.isEmpty,
+               !candidate.hasSuffix("..."),
+               !candidate.hasSuffix("…"),
+               !Self.containsControlOrInvisibleCharacters(candidate),
+               !out.contains(candidate) {
                 out.append(candidate)
             }
             index = reason.index(after: close)

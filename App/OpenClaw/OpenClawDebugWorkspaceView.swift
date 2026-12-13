@@ -20,7 +20,7 @@ import UniformTypeIdentifiers
 enum OpenClawDebugScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawDebugModel(client: client, account: account)
-        let page = MorePageController(title: "Debug & Logs", identifier: "openclaw.debug.page", OpenClawDebugView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.debug, identifier: "openclaw.debug.page", OpenClawDebugView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.refresh() } }
         // The round refresh button and the "sections" jump menu sit in the bar on iPhone and iPad; the Mac has the
@@ -156,6 +156,8 @@ final class OpenClawDebugModel {
 
     var commands: [CommandRow] = []
     var commandSearch = ""
+    var commandError: String?
+    var readingCommands = false
 
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
@@ -332,7 +334,12 @@ final class OpenClawDebugModel {
     }
 
     func loadCommands() async {
-        if let cmds = try? await client.openClawNativeRequest("commands.list", params: .object(["includeArgs": .bool(true)]), timeout: .seconds(15)) {
+        guard !readingCommands else { return }
+        readingCommands = true
+        defer { readingCommands = false }
+        do {
+            let cmds = try await client.openClawNativeRequest("commands.list", params: .object(["includeArgs": .bool(true)]), timeout: .seconds(15))
+            commandError = nil
             commands = (cmds["commands"]?.array ?? []).compactMap { c in
                 guard let name = c["name"]?.string else { return nil }
                 let aliases = c["aliases"]?.array?.compactMap(\.string) ?? []
@@ -346,6 +353,8 @@ final class OpenClawDebugModel {
                     argsSummary: args.isEmpty ? nil : args
                 )
             }
+        } catch {
+            if !Task.isCancelled { commandError = OpenClawErrors.message(for: error) }
         }
     }
 
@@ -502,14 +511,17 @@ struct OpenClawDebugView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            OCPage(model.tab == .debug ? "Debug" : "Logs", maxWidth: 1280, actions: { headActions }) {
-                OCTabs(OpenClawDebugModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.debug.tabs") { $0.rawValue }
+            OCPage(maxWidth: 1280) {
+                HStack(spacing: dp(12)) {
+                    OCTabs(OpenClawDebugModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.debug.tabs") { $0.rawValue }
+                    headActions
+                }
                 switch model.tab {
                 case .debug:
                     notices
                     debugSections
                 case .logs:
-                    OpenClawDebugLogsTab(logs: model.logs, wide: wide)
+                    OpenClawLogStreamView(logs: model.logs, wide: wide)
                 }
             }
             .refreshable { await model.refresh() }
@@ -749,13 +761,25 @@ struct OpenClawDebugView: View {
             OpenClawDebugSectionHead("Event Log", hint: "Latest gateway events.") {
                 Button(model.eventsPaused ? "Resume" : "Pause") { model.eventsPaused.toggle() }
                     .ocButton()
-                Button("Clear") { model.events = [] }
-                    .ocButton()
+                Button("Clear") {
+                    model.events = []
+                    model.expandedEventId = nil
+                }
+                .ocButton()
+                .disabled(model.events.isEmpty)
             }
             OCSearchField("Filter events by name or payload…", text: $model.eventNameFilter)
             let shown = model.filteredEvents
-            if shown.isEmpty {
-                OCEmpty("No events yet.").ocCardBack()
+            if model.events.isEmpty {
+                OCEmpty(model.eventsPaused ? "Event stream paused" : "No events yet",
+                        message: model.eventsPaused ? "Resume to receive new events." : "New gateway events will appear here.",
+                        systemImage: model.eventsPaused ? "pause.circle" : "waveform.path.ecg")
+                    .ocCardBack()
+            } else if shown.isEmpty {
+                OCEmpty("No matching events", systemImage: "magnifyingglass") {
+                    Button("Clear Search") { model.eventNameFilter = "" }.ocButton()
+                }
+                .ocCardBack()
             } else {
                 OCRows {
                     ForEach(shown) { event in
@@ -903,8 +927,22 @@ struct OpenClawDebugView: View {
             let shown = model.filteredCommands
             OpenClawDebugSectionHead("Commands", hint: "Slash commands this gateway offers · \(shown.count)")
             OCSearchField("Search commands…", text: $model.commandSearch)
-            if shown.isEmpty {
-                OCEmpty("No slash commands advertised.").ocCardBack()
+            if let error = model.commandError {
+                OCNotice(error, tone: .bad) {
+                    Button("Try Again") { Task { await model.loadCommands() } }.ocButton().disabled(model.readingCommands)
+                }
+            }
+            if model.commands.isEmpty {
+                if model.readingCommands {
+                    ProgressView("Loading commands…").frame(maxWidth: .infinity)
+                } else if model.commandError == nil {
+                    OCEmpty("No slash commands advertised.").ocCardBack()
+                }
+            } else if shown.isEmpty {
+                OCEmpty("No matching commands", systemImage: "magnifyingglass") {
+                    Button("Clear Search") { model.commandSearch = "" }.ocButton()
+                }
+                .ocCardBack()
             } else {
                 OCRows {
                     ForEach(shown) { command in
@@ -1227,7 +1265,7 @@ private struct OpenClawDebugToolRow<Controls: View>: View {
 
 /// The gateway's file log, as the web's Logs page: Export visible, the Filter card (file, search, the six levels,
 /// Auto-follow) and the lines in one card. The 2 s tail and the 2,000-line buffer are the model's.
-private struct OpenClawDebugLogsTab: View {
+struct OpenClawLogStreamView: View {
     @Bindable var logs: OpenClawGatewayControlModel
     var wide: Bool
 
@@ -1237,16 +1275,25 @@ private struct OpenClawDebugLogsTab: View {
         let visible = logs.filteredLogs
         let shown = Array(visible.suffix(Self.shownLines).reversed())
         VStack(alignment: .leading, spacing: dp(14)) {
-            head(visible: visible)
-            if let err = logs.errorMessage {
-                OCNotice(err, tone: .bad)
+            if let err = logs.logError {
+                OCNotice(err, tone: .bad) {
+                    Button("Try Again") { Task { await logs.pollLogsTail(reset: logs.logCursor == nil) } }
+                        .ocButton().disabled(logs.readingLogs)
+                }
             }
             if let warn = logs.logTruncatedWarning {
                 OCNotice(warn, tone: .warn)
             }
-            filterCard(shown: shown.count)
-            if shown.isEmpty {
-                OCEmpty("No log lines match the active filters.").ocCardBack()
+            filterCard(visible: visible)
+            if logs.logEntries.isEmpty {
+                if logs.logError == nil {
+                    emptyStream.ocCardBack()
+                }
+            } else if shown.isEmpty {
+                OCEmpty("No matching log entries", message: "Try a different search or include more levels.", systemImage: "line.3.horizontal.decrease") {
+                    Button("Clear Filters") { clearFilters() }.ocButton()
+                }
+                .ocCardBack()
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown) { entry in
@@ -1260,22 +1307,38 @@ private struct OpenClawDebugLogsTab: View {
         }
     }
 
-    @ViewBuilder private func head(visible: [OpenClawLogSupport.LogEntry]) -> some View {
-        let export = ShareLink(item: logs.exportFilteredLogsText()) { Text("Export visible") }
-            .disabled(visible.isEmpty)
-        if wide {
-            OpenClawDebugSectionHead("Logs", hint: "Gateway file logs (JSONL).") {
-                export.ocButton()
+    @ViewBuilder private var emptyStream: some View {
+        if logs.readingLogs && logs.logFile.isEmpty {
+            OCEmpty("Loading gateway logs…") { ProgressView() }
+        } else if logs.logTailPaused {
+            OCEmpty("Log updates paused", systemImage: "pause.circle") {
+                Button("Resume") { logs.logTailPaused = false }.ocButton()
             }
         } else {
-            OpenClawDebugSectionHead("Logs", hint: "Gateway file logs (JSONL).")
-            export.ocButton(.secondary, fullWidth: true)
+            OCEmpty("No log entries yet", message: "New entries will appear here, newest first.", systemImage: "text.alignleft")
         }
     }
 
-    private func filterCard(shown: Int) -> some View {
+    private func clearFilters() {
+        logs.logSearch = ""
+        logs.enabledLogLevels = Set(OpenClawLogSupport.Level.allCases)
+    }
+
+    private func filterCard(visible: [OpenClawLogSupport.LogEntry]) -> some View {
         OCCard(spacing: 10) {
-            Text("Filter").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
+            OCChipFlow {
+                Toggle("Auto-follow", isOn: Binding(get: { !logs.logTailPaused }, set: { logs.logTailPaused = !$0 }))
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .ocSwitch()
+                    .fixedSize()
+                ShareLink(item: visible.map(\.raw).joined(separator: "\n")) {
+                    Label("Export (\(visible.count.formatted()))", systemImage: "square.and.arrow.up")
+                }
+                .ocButton()
+                .disabled(visible.isEmpty)
+                .accessibilityLabel("Export all \(visible.count) matching log entries")
+            }
             if !logs.logFile.isEmpty {
                 Text("File: \(logs.logFile)")
                     .font(Font.hqSystem(.caption, design: .monospaced))
@@ -1284,6 +1347,7 @@ private struct OpenClawDebugLogsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             OCSearchField("Search logs", text: $logs.logSearch)
+                .accessibilityIdentifier("openclaw.logs.search")
             OCChipFlow {
                 ForEach(OpenClawLogSupport.Level.allCases) { level in
                     let on = logs.enabledLogLevels.contains(level)
@@ -1298,14 +1362,10 @@ private struct OpenClawDebugLogsTab: View {
                     .accessibilityValue(on ? "On" : "Off")
                 }
             }
-            HStack(spacing: dp(10)) {
-                Toggle("Auto-follow", isOn: Binding(get: { !logs.logTailPaused }, set: { logs.logTailPaused = !$0 }))
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel)
-                    .ocSwitch()
-                    .fixedSize()
-                Spacer(minLength: 0)
-                OCHint("\(shown.formatted()) of \(logs.logEntries.count.formatted()) buffered\(wide ? " · 2 s tail" : "")")
+            if visible.count > Self.shownLines {
+                OCHint("Showing the newest \(Self.shownLines) of \(visible.count.formatted()) matches. Export includes all matches.")
+            } else {
+                OCHint("\(visible.count.formatted()) of \(logs.logEntries.count.formatted()) buffered · \(logs.logTailPaused ? "Paused" : "Updates every 2 seconds")")
             }
         }
     }
@@ -1370,7 +1430,7 @@ private struct OpenClawDebugLogsTab: View {
 enum OpenClawLiveWorkspaceScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawLiveWorkspaceModel(client: client, account: account)
-        let page = MorePageController(title: "Live Workspace", identifier: "openclaw.live-workspace.page", OpenClawLiveWorkspaceView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.live, identifier: "openclaw.live-workspace.page", OpenClawLiveWorkspaceView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
         page.onAppear = { [weak model] in
@@ -1468,9 +1528,10 @@ final class OpenClawLiveWorkspaceModel {
     var selectedNodeId = ""
     var selectedWorkerId = ""
     var desktopControl = true
-    var desktopWsPath: String?
-    var desktopAuthMode: String?
-    var desktopHasAudio = false
+    // The observer path contains a single-use token. Never expose it in a label, log or error.
+    @ObservationIgnored private var desktopWsPath: String?
+    @ObservationIgnored private var desktopAttempt = UUID()
+    private(set) var desktopDisplay: OpenClawDesktopDisplay?
     var desktopNeedsCredentials = false
     var desktopAuthHint: String?
     var desktopUsernameDraft = ""
@@ -1531,7 +1592,7 @@ final class OpenClawLiveWorkspaceModel {
         }
         if let cs = try? await client.openClawNativeRequest("computer.status", params: .object([:]), timeout: .seconds(10)) {
             let gen = cs["generation"]?.int.map { "gen \($0)" } ?? ""
-            let available = cs["available"]?.bool == true ? "Available" : "Ready"
+            let available = cs["available"]?.bool == true ? "Available" : "Unavailable"
             computerStatusSummary = gen.isEmpty ? available : "\(available) · \(gen)"
         }
     }
@@ -1731,9 +1792,10 @@ final class OpenClawLiveWorkspaceModel {
     // MARK: Desktop (`desktop.observe` / `launch` / auto `desktop.release`)
 
     func observeDesktop() async {
-        guard isAdmin else { return }
-        // Always release any active desktop lease BEFORE starting a new observe!
-        await releaseDesktopIfActive()
+        guard isAdmin, !busy, desktopDisplay == nil else { return }
+        let attempt = UUID()
+        desktopAttempt = attempt
+        let requestedControl = desktopControl
 
         guard let params = OpenClawLiveSupport.buildDesktopObserveParams(
             sourceKind: desktopSourceKind,
@@ -1747,18 +1809,39 @@ final class OpenClawLiveWorkspaceModel {
             return
         }
 
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        busy = true
+        errorMessage = nil
+        noticeMessage = nil
+        desktopPasswordDraft = ""
+        defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("desktop.observe", params: params, timeout: .seconds(25))
-            // SECURITY: Immediately clear password draft & NEVER log or store `vncPassword`!
-            desktopPasswordDraft = ""
+            guard let path = RosterText.trimmed(res["wsPath"]) else {
+                if attempt == desktopAttempt { errorMessage = "The gateway didn’t return a desktop stream." }
+                return
+            }
+            guard attempt == desktopAttempt, !Task.isCancelled else {
+                await releaseObserver(path)
+                return
+            }
+            guard res["transport"]?.string == "rfb",
+                  let url = OpenClawDesktopDisplay.observerURL(base: account.baseURL, path: path) else {
+                errorMessage = "The gateway returned an unsupported desktop stream."
+                await releaseObserver(path)
+                return
+            }
             desktopNeedsCredentials = false
             desktopAuthHint = nil
-            desktopWsPath = RosterText.trimmed(res["wsPath"])
-            desktopAuthMode = RosterText.trimmed(res["auth"])
-            desktopHasAudio = res["audio"] != nil && res["audio"] != .null
-            noticeMessage = "Remote desktop session ready (will auto-release on close/background)."
+            desktopWsPath = path
+            let control = requestedControl && res["control"]?.bool == true
+            let socket = ScreenSocket(OpenClawWebSurfacePolicy.noRedirectSession.webSocketTask(with: url))
+            desktopDisplay = OpenClawDesktopDisplay(socket: socket, control: control) { [weak self] failure in
+                guard let self, self.desktopAttempt == attempt else { return }
+                self.errorMessage = failure
+                Task { await self.releaseDesktopIfActive() }
+            }
         } catch {
+            guard attempt == desktopAttempt, !Task.isCancelled else { return }
             let req = OpenClawLiveSupport.desktopCredentialsRequirement(from: error)
             if req.required {
                 desktopNeedsCredentials = true
@@ -1782,24 +1865,33 @@ final class OpenClawLiveWorkspaceModel {
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
+    private func releaseObserver(_ path: String) async {
+        _ = try? await client.openClawNativeRequest("desktop.release", params: .object(["wsPath": .string(path)]), timeout: .seconds(12))
+    }
+
+    func clearDesktopCredentials() {
+        desktopUsernameDraft = ""
+        desktopPasswordDraft = ""
+        desktopNeedsCredentials = false
+        desktopAuthHint = nil
+    }
+
     func releaseDesktopIfActive() async {
-        guard let wsPath = desktopWsPath else { return }
+        desktopAttempt = UUID()
+        clearDesktopCredentials()
+        desktopDisplay?.stop()
+        desktopDisplay = nil
+        guard let path = desktopWsPath else { return }
         desktopWsPath = nil
-        desktopAuthMode = nil
-        desktopHasAudio = false
-        _ = try? await client.openClawNativeRequest("desktop.release", params: .object(["wsPath": .string(wsPath)]), timeout: .seconds(12))
+        await releaseObserver(path)
     }
 
     func releaseDesktopExplicit() async {
-        guard let wsPath = desktopWsPath else { return }
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.openClawNativeRequest("desktop.release", params: .object(["wsPath": .string(wsPath)]), timeout: .seconds(15))
-            desktopWsPath = nil
-            desktopAuthMode = nil
-            desktopHasAudio = false
-            noticeMessage = "Released desktop session."
-        } catch { errorMessage = OpenClawErrors.message(for: error) }
+        guard desktopDisplay != nil else { return }
+        busy = true
+        defer { busy = false }
+        await releaseDesktopIfActive()
+        noticeMessage = "Desktop disconnected."
     }
 }
 
@@ -1814,8 +1906,7 @@ struct OpenClawLiveWorkspaceView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: dp(12)) {
                 if wide {
-                    OCPageHead(title: "Live Workspace",
-                               subtitle: "A terminal, browser and desktop on the gateway that you and your agents share.") { EmptyView() }
+                    OCPageHead(subtitle: "A terminal, browser and desktop on the gateway that you and your agents share.") { EmptyView() }
                 }
                 OCTabs(OpenClawLiveWorkspaceModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.live.tabs") { $0.rawValue }
                 if let notice = model.noticeMessage {
@@ -1846,6 +1937,7 @@ struct OpenClawLiveWorkspaceView: View {
         .tint(OCColor.accentText)
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
+                model.desktopDisplay?.cover()
                 Task { await model.releaseDesktopIfActive() }
             }
         }
@@ -1931,25 +2023,23 @@ private struct OpenClawLiveTerminalTab: View {
 
     private var strip: some View {
         HStack(alignment: .center, spacing: dp(6)) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .center, spacing: dp(6)) {
-                    ForEach(model.terminalTabs) { tab in
-                        OpenClawLiveTabChip(
-                            title: tab.title,
-                            systemImage: "apple.terminal",
-                            badge: tab.agentOwned ? "agent" : nil,
-                            status: tab.status,
-                            selected: tab.id == model.currentTerminalId,
-                            closeLabel: "Close terminal session: \(tab.title)",
-                            onSelect: { model.selectTab(tab) },
-                            onClose: { model.closeTab(tab) }
-                        )
-                    }
-                    stripButton("plus", "New terminal session") { Task { await model.openNewTerminal() } }
-                        .disabled(model.busy)
+            OpenClawLiveTabs(selection: model.currentTerminalId) {
+                ForEach(model.terminalTabs) { tab in
+                    OpenClawLiveTabChip(
+                        title: tab.title,
+                        systemImage: "apple.terminal",
+                        badge: tab.agentOwned ? "agent" : nil,
+                        status: tab.status,
+                        selected: tab.id == model.currentTerminalId,
+                        closeLabel: "Close terminal session: \(tab.title)",
+                        onSelect: { model.selectTab(tab) },
+                        onClose: { model.closeTab(tab) }
+                    )
+                    .id(tab.id)
                 }
             }
-            Spacer(minLength: 0)
+            stripButton("plus", "New terminal session") { Task { await model.openNewTerminal() } }
+                .disabled(model.busy)
             stripButton("paperclip", "Add files to terminal") { model.showingFilePicker = true }
                 .disabled(model.currentTerminal == nil || model.currentTerminal?.uploading == true)
             if DeviceWord.isMac {
@@ -2120,7 +2210,7 @@ private struct OpenClawLiveDesktopTab: View {
     @Bindable var model: OpenClawLiveWorkspaceModel
     var wide: Bool
 
-    private var connected: Bool { model.desktopWsPath != nil }
+    private var connected: Bool { model.desktopDisplay != nil }
     private var onWorker: Bool { model.desktopSourceKind == "environment" }
 
     var body: some View {
@@ -2135,16 +2225,26 @@ private struct OpenClawLiveDesktopTab: View {
         }
         .refreshable { await model.loadAll() }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: model.desktopSourceKind) { _, _ in model.clearDesktopCredentials() }
+        .onChange(of: model.selectedNodeId) { _, _ in model.clearDesktopCredentials() }
+        .onDisappear {
+            model.desktopDisplay?.cover()
+            Task { await model.releaseDesktopIfActive() }
+        }
     }
 
     // MARK: Phone
 
     @ViewBuilder private var phoneLayout: some View {
-        OCSeg("Source", options: sourceOptions, selection: $model.desktopSourceKind, fills: true)
-            .labelsHidden()
-        OCRows {
-            machineRow
-            OCToggleRow("Interactive control", subtitle: "Off means watch only.", isOn: $model.desktopControl)
+        if !connected {
+            OCSeg("Source", options: sourceOptions, selection: $model.desktopSourceKind, fills: true)
+                .labelsHidden()
+                .disabled(model.busy)
+            OCRows {
+                machineRow
+                OCToggleRow("Interactive control", subtitle: "Off means watch only.", isOn: $model.desktopControl)
+            }
+            .disabled(model.busy)
         }
         picture
         if connected && onWorker {
@@ -2156,17 +2256,8 @@ private struct OpenClawLiveDesktopTab: View {
             }
             .disabled(model.busy)
         }
-        if connected || model.computerStatusSummary != nil {
-            OCRows {
-                if let path = model.desktopWsPath {
-                    OCRow("RFB path", value: path, monoValue: true)
-                    if let auth = model.desktopAuthMode { OCRow("Auth", value: auth) }
-                    OCRow("Audio stream", value: model.desktopHasAudio ? "Available (48 kHz PCM)" : "Unavailable")
-                }
-                if let status = model.computerStatusSummary {
-                    OCRow("Computer control", value: status)
-                }
-            }
+        if let status = model.computerStatusSummary {
+            OCRows { OCRow("Computer control", value: status) }
         }
         if connected {
             Button("Release") { Task { await model.releaseDesktopExplicit() } }
@@ -2174,7 +2265,7 @@ private struct OpenClawLiveDesktopTab: View {
                 .disabled(model.busy)
                 .accessibilityLabel("Release desktop session")
         }
-        OCHint("The desktop is released when you leave this page or put HQ in the background.")
+        OCHint("Leaving Desktop or putting HQ in the background disconnects the session.")
             .frame(maxWidth: .infinity, alignment: .center)
             .multilineTextAlignment(.center)
     }
@@ -2183,18 +2274,25 @@ private struct OpenClawLiveDesktopTab: View {
 
     @ViewBuilder private var wideLayout: some View {
         HStack(spacing: dp(10)) {
-            OCSeg("Source", options: sourceOptions, selection: $model.desktopSourceKind)
-            machineMenu(bare: false)
-            Spacer(minLength: 0)
-            HStack(spacing: dp(8)) {
-                Text("Control").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).accessibilityHidden(true)
-                Toggle("Interactive control", isOn: $model.desktopControl)
-                    .labelsHidden()
-                    .ocSwitch()
-                    .accessibilityLabel("Interactive control")
-                    .accessibilityHint("Off means watch only")
+            if !connected {
+                Group {
+                    OCSeg("Source", options: sourceOptions, selection: $model.desktopSourceKind)
+                    machineMenu(bare: false)
+                    Spacer(minLength: 0)
+                    HStack(spacing: dp(8)) {
+                        Text("Control").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).accessibilityHidden(true)
+                        Toggle("Interactive control", isOn: $model.desktopControl)
+                            .labelsHidden()
+                            .ocSwitch()
+                            .accessibilityLabel("Interactive control")
+                            .accessibilityHint("Off means watch only")
+                    }
+                    .fixedSize()
+                }
+                .disabled(model.busy)
+            } else {
+                Spacer(minLength: 0)
             }
-            .fixedSize()
             if connected {
                 if onWorker {
                     Button("Launch Browser") { Task { await model.launchWorkerDesktopApp("browser") } }
@@ -2223,14 +2321,7 @@ private struct OpenClawLiveDesktopTab: View {
     }
 
     private var factsLine: String {
-        var facts: [String] = []
-        if let path = model.desktopWsPath {
-            facts.append("RFB path \(path)")
-            if let auth = model.desktopAuthMode { facts.append("Auth: \(auth)") }
-            facts.append("Audio stream: \(model.desktopHasAudio ? "Available (48 kHz PCM)" : "Unavailable")")
-        }
-        if let status = model.computerStatusSummary { facts.append("Computer control: \(status)") }
-        return facts.joined(separator: " · ")
+        model.computerStatusSummary.map { "Computer control · \($0)" } ?? ""
     }
 
     // MARK: Shared pieces
@@ -2281,12 +2372,8 @@ private struct OpenClawLiveDesktopTab: View {
 
     /// Where the screen goes: the sign-in block until a session is open, then the open session.
     @ViewBuilder private var picture: some View {
-        if connected {
-            OCEmpty("Desktop session open",
-                    message: "The gateway is holding this desktop for you. HQ does not draw the screen yet; the session's details are below.",
-                    systemImage: "display")
-                .frame(maxWidth: .infinity, minHeight: wide ? dp(320) : nil)
-                .ocCardBack()
+        if let display = model.desktopDisplay {
+            OpenClawDesktopPicture(display: display)
         } else {
             signIn
                 .frame(maxWidth: wide ? dp(420) : .infinity)
@@ -2328,4 +2415,129 @@ private struct OpenClawLiveDesktopTab: View {
             .accessibilityLabel(model.busy ? "Connecting" : "Connect to desktop")
         }
     }
+}
+
+// MARK: - OpenClaw desktop observer
+
+/// Gateway-authenticated RFB uses the same binary frames as HQ's native screen viewer. The gateway
+/// performs the login. HQ never reads the optional VNC secret or sends a new set of HTTP credentials.
+@MainActor @Observable
+final class OpenClawDesktopDisplay {
+    @ObservationIgnored let stage = ScreenStageView(frame: .zero)
+    @ObservationIgnored private var stream: ScreenStream?
+    @ObservationIgnored private var releasePointer: Data?
+    let control: Bool
+    private(set) var ready = false
+    private(set) var aspect: CGFloat = 1.6
+
+    nonisolated static func observerURL(base: URL, path: String) -> URL? {
+        guard let parts = URLComponents(string: path),
+              parts.percentEncodedPath == "/desktop/observe", parts.scheme == nil, parts.host == nil,
+              parts.fragment == nil, let query = parts.queryItems, query.count == 1,
+              query.first?.name == "token", query.first?.value?.isEmpty == false else { return nil }
+        return OpenClawBrowserControllerModel.resolveWebSocketURL(base: base, pathOrURL: path)
+    }
+
+    init(socket: any ScreenSocketing, control: Bool, onFailure: @escaping @MainActor @Sendable (String) -> Void) {
+        self.control = control
+        stage.screenLabel = "OpenClaw desktop"
+        stage.accessibilityIdentifier = "openclaw.desktop.screen"
+        stage.onPointer = { [weak self] mask, x, y in
+            guard let self, self.control, self.ready, !self.stage.covered else { return }
+            self.releasePointer = mask == 0 ? nil : RFBMessage.pointer(mask: 0, x: x, y: y)
+            self.stream?.send(RFBMessage.pointer(mask: mask, x: x, y: y))
+        }
+        let stream = ScreenStream(socket: socket, onReady: { _, _ in }, onFrame: { [weak self] image, width, height, _ in
+            guard let self, self.stream != nil else { return }
+            self.stage.show(image, width: width, height: height)
+            if !self.ready {
+                self.ready = true
+                self.stage.control = self.control
+            }
+            let aspect = CGFloat(width) / CGFloat(max(1, height))
+            if aspect != self.aspect { self.aspect = aspect }
+        }, onEnd: { [weak self] end in
+            guard let self, self.stream != nil else { return }
+            self.stop()
+            switch end {
+            case .failed("no-security"):
+                onFailure("This desktop requires a separate VNC login. Open it in the OpenClaw Control UI.")
+            case .stuck, .noPicture:
+                onFailure("The desktop stopped responding. Connect again to resume.")
+            default:
+                onFailure("The desktop stream ended. Check the connection and connect again.")
+            }
+        })
+        self.stream = stream
+        stream.start()
+    }
+
+    func cover() {
+        stage.covered = true
+        stage.control = false
+    }
+
+    func stop() {
+        cover()
+        stage.clearPicture()
+        stream?.stop(handBack: true, flush: releasePointer.map { [$0] } ?? [])
+        stream = nil
+        ready = false
+    }
+
+    func send(_ messages: [Data]) {
+        guard ready, control, !stage.covered else { return }
+        for message in messages { stream?.send(message) }
+    }
+}
+
+private struct OpenClawDesktopPicture: View {
+    let display: OpenClawDesktopDisplay
+    @State private var typing = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            OCChip(display.control ? "Interactive control" : "View only", tone: .accent, dot: true)
+            OpenClawDesktopStage(display: display)
+                .aspectRatio(min(2.4, max(0.75, display.aspect)), contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: OCLook.radius(.card), style: .continuous))
+                .overlay {
+                    if !display.ready {
+                        ProgressView("Connecting to desktop…")
+                            .tint(.white).foregroundStyle(.white)
+                    }
+                }
+            if display.ready && display.control {
+                OCHint("Drag to move the pointer. Tap to click or scroll with two fingers.")
+                HStack(spacing: dp(8)) {
+                    TextField("Type on desktop", text: $typing)
+                        .ocField()
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.send)
+                        .onSubmit(send)
+                    Button("Send", action: send).ocButton().disabled(!canSend)
+                    Button("Enter") { display.send(ScreenKeys.chord(ScreenKeys.Named.enter.keysym)) }.ocButton()
+                }
+                if !typing.isEmpty && !canSend { OCHint("Send up to \(ScreenKeys.typingSlice) characters at a time.") }
+            } else if display.ready {
+                OCHint("Pinch to zoom. Drag to pan around the desktop.")
+            }
+        }
+    }
+
+    private var canSend: Bool { !typing.isEmpty && typing.unicodeScalars.count <= ScreenKeys.typingSlice }
+
+    private func send() {
+        guard canSend else { return }
+        display.send(ScreenKeys.text(typing))
+        typing = ""
+    }
+}
+
+private struct OpenClawDesktopStage: UIViewRepresentable {
+    let display: OpenClawDesktopDisplay
+
+    func makeUIView(context: Context) -> ScreenStageView { display.stage }
+    func updateUIView(_ uiView: ScreenStageView, context: Context) {}
 }

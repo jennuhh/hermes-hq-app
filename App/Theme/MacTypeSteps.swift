@@ -1,10 +1,6 @@
-// [type-steps] Owner 2026-11-14: "I think that the font size and weights that we use in some places, even on the,
-// like, the sidebar are wrong and are part of what makes me feel like the app is not polished enough."
-// A trial, not the shipping look: the Mac draws the iPad layout at 77 %, so the iPad text styles × the look's Mac base
-// (`ThemeState.macBase`) land on in-between sizes on the screen (11.6, 12.7, 13.9, 14.2, 16.2, 17.7, 19.6, 24.6 pt).
-// With `-HQTypeSteps snapped` (a Debug build's launch arguments, read once a launch, never saved) every size HQFont
-// makes lands on a whole screen point instead: each text style on its step in `steps` below, and literal sizes on the
-// nearest whole point. Off (the default, and always in Release) every font is exactly as before.
+// The Mac snaps text styles to whole screen points after the look and UI Scale are applied.
+// Only Debug builds can opt out with -HQTypeSteps off. A screen point is a window point with the
+// Mac idiom and 1 / 0.77 window points with the older iPad idiom.
 
 import UIKit
 
@@ -28,14 +24,7 @@ nonisolated enum MacTypeSteps {
         #endif
     }()
 
-    /// Each text style's size on the screen at UI Scale 100 %, today → snapped (the proposal; type/PROPOSALS.md).
-    /// Normal (Desktop Look off) | Desktop Look:
-    ///   largeTitle 30.0 → 30 | 21.9 → 22      title1 24.6 → 24 | 20.0 → 20      title2 19.6 → 20 | 18.1 → 18
-    ///   title3     17.7 → 17 | 16.2 → 16      headline 15.0 → 15 | 15.0 → 15   body   15.0 → 15 | 15.0 → 15
-    ///   callout    14.2 → 14 | 13.9 → 14      subheadline 13.5 → 13 | 13.5 → 13
-    ///   footnote   11.6 → 12 | 12.7 → 12      caption1 (footnote) 11.6 → 12 | 11.9 → 12
-    ///   caption2 (footnote) 11.6 → 12 | 11.2 → 11
-    /// Every role keeps its own step except the Desktop Look's footnote and caption1, 0.8 pt apart today.
+    /// Base steps at 100%. Apply the legibility floor after scaling and rounding.
     static func step(_ style: UIFont.TextStyle, desktopLook: Bool) -> CGFloat? {
         switch style {
         case .largeTitle, .extraLargeTitle, .extraLargeTitle2: desktopLook ? 22 : 26
@@ -57,12 +46,19 @@ nonisolated enum MacTypeSteps {
         return max(1, (size * catalyst).rounded()) / catalyst
     }
 
-    /// A text style's size snapped to its Sand whole-point step × UI Scale (respecting `ThemeState.macBase` under Mac idiom).
+    /// Body and smaller text must remain at least as legible as metadata. Keep the floor in screen points
+    /// so the earlier legibility pass cannot be undone by a low scale or a caption's snapped step.
+    static func screenPoints(_ style: UIFont.TextStyle, desktopLook: Bool, factor: CGFloat) -> CGFloat? {
+        guard let step = step(style, desktopLook: desktopLook) else { return nil }
+        return max(12, (step * factor).rounded())
+    }
+
+    /// Snap once in screen points, then convert back to the active window's units.
     static func style(_ style: UIFont.TextStyle, size: CGFloat, state: ThemeState) -> CGFloat {
         guard on else { return size }
-        guard let step = step(style, desktopLook: state.desktopLook) else { return whole(size) }
         let factor = CGFloat(Double(state.uiScalePercent) / 100 * ThemeState.macBody)
-        return max(1, (step * factor).rounded()) / catalyst
+        guard let points = screenPoints(style, desktopLook: state.desktopLook, factor: factor) else { return whole(size) }
+        return points / catalyst
     }
 
     /// A font made elsewhere in HQFont, on a whole point.

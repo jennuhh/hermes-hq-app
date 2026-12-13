@@ -68,7 +68,7 @@ final class SkillPageModel {
             case .code(_, _, let text, _): out.append(text)
             case .table(let table): out.append(table.flat)
             case .mermaid(let diagram): out.append(NSAttributedString(string: diagram.source))
-            case .spacer, .linkChip, .pageCard, .phoneProposal: break
+            case .spacer, .linkChip, .pageCard, .videoCard, .phoneProposal: break
             case .media(let refs): out.append(NSAttributedString(string: refs.map(\.label).joined(separator: ", ")))   // [attachments]
             }
         }

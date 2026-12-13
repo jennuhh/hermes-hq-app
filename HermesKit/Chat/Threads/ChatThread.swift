@@ -299,10 +299,43 @@ nonisolated enum ThreadRules {
 
     /// The threads of one chat by the index of the message each hangs under, oldest thread first under one message.
     static func byAnchor(_ threads: [ChatThread], in messages: [ChatMessage]) -> [Int: [ChatThread]] {
+        guard !threads.isEmpty else { return [:] }
         var out: [Int: [ChatThread]] = [:]
+        var byID: [String: Int] = [:], byRow: [Int: Int] = [:]
+        var users: [(Date, Int)] = []
+        for (i, m) in messages.enumerated() {
+            byID[m.id] = i
+            if let row = m.rowId { byRow[row] = i }
+            if m.role == .user, let at = m.timestamp { users.append((at, i)) }
+        }
+        // Stable under repeated IDs, folded rows and non-monotone page overlaps. Row anchors select the
+        // last occurrence at or before the requested row, except an exact match always wins.
+        var orderedRows: [(key: Int, value: Int)]?
+        var user = 0
         for thread in threads.sorted(by: { $0.startedAt < $1.startedAt }) {
-            guard let index = anchorIndex(of: thread, in: messages) else { continue }
-            out[index, default: []].append(thread)
+            while user < users.count && users[user].0 <= thread.startedAt { user += 1 }
+            let index: Int?
+            if let id = thread.anchorMessageId, let direct = byID[id] { index = direct }
+            else if let row = thread.anchorRow, !byRow.isEmpty {
+                if let exact = byRow[row] { index = exact }
+                else {
+                    if orderedRows == nil {
+                        var largest = -1
+                        orderedRows = byRow.sorted { $0.key < $1.key }.map {
+                            largest = max(largest, $0.value)
+                            return ($0.key, largest)
+                        }
+                    }
+                    let rows = orderedRows ?? []
+                    var low = 0, high = rows.count
+                    while low < high {
+                        let mid = (low + high) / 2
+                        if rows[mid].key <= row { low = mid + 1 } else { high = mid }
+                    }
+                    index = low > 0 ? rows[low - 1].value : nil
+                }
+            } else { index = user > 0 ? users[user - 1].1 : nil }
+            if let index { out[index, default: []].append(thread) }
         }
         return out
     }

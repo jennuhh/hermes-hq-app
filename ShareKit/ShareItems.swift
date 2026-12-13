@@ -7,6 +7,7 @@
 
 import Foundation
 import CoreGraphics
+import Darwin
 import UniformTypeIdentifiers
 
 /// One thing shared into the sheet, ready to send: text and links go into the prompt, photos and files are staged as
@@ -58,6 +59,8 @@ nonisolated enum ShareItemLoader {
 
     /// The name an item that could not be read goes by when it has none of its own.
     static let namelessItem = "an item"
+    /// Maximum text/link providers read per share so an untrusted host cannot exhaust Share Extension memory.
+    static let maxTextItems = 20
 
     /// Reads every provider of `inputs` into `folder` (`tmp/dispatch-share-<UUID>`), each staged file in its own
     /// `<UUID>/` folder. `limit`: the attachment limit; a file over it is measured and named, never copied (and a video
@@ -81,23 +84,36 @@ nonisolated enum ShareItemLoader {
                              picture: PictureReader?) async -> (items: [SharedItem], failures: [String], skipped: ShareSkipped) {
         var items: [SharedItem] = [], failures: [String] = []
         var images = 0, files = 0
+        var textProviders = 0, sharedTextChars = 0
         var skipped = ShareSkipped()
         for input in inputs {
             let providers = input.attachments ?? []
             for provider in providers {
                 if Task.isCancelled { return (items, failures, skipped) }      // Cancel reads nothing more
-                // Past the cap, a photo or a file is not read at all (no decode, no copy): it is only counted.
-                switch slot(of: provider) {
+                // Past the cap, a photo, file, or text/link provider is not read at all (no decode, no copy).
+                let kind = slot(of: provider)
+                switch kind {
                 case .image? where images >= ShareRules.maxImages: skipped.photos += 1; continue
                 case .file? where files >= ShareRules.maxFiles: skipped.files += 1; continue
+                case nil where textProviders >= Self.maxTextItems || sharedTextChars >= ShareRules.maxSharedText:
+                    continue
                 default: break
                 }
+                let remainingText = max(0, ShareRules.maxSharedText - sharedTextChars)
+                if kind == nil { textProviders += 1 }
                 do {
-                    guard let item = try await load(provider, folder: folder, limit: limit, picture: picture) else { continue }
+                    guard let item = try await load(provider, folder: folder, limit: limit, textLimit: remainingText, picture: picture) else { continue }
                     if item.kind == .image { images += 1 }
                     if item.kind == .file { files += 1 }
                     // Safari shares a page's link more than once (URL and text): keep one.
-                    if let text = item.sharedText, items.contains(where: { $0.sharedText == text }) { continue }
+                    if let text = item.sharedText {
+                        if items.contains(where: { $0.sharedText == text }) { continue }
+                        if text.count > remainingText {
+                            // Never truncate a URL mid-link; text items are already clamped to `remainingText`.
+                            continue
+                        }
+                        sharedTextChars += text.count
+                    }
                     items.append(item)
                 } catch let failure as Failure {
                     failures.append(failure.name)
@@ -106,9 +122,18 @@ nonisolated enum ShareItemLoader {
                 }
             }
             // A share with no attachment but a caption (some apps) still has words to send.
-            if providers.isEmpty, let text = input.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty, !items.contains(where: { $0.sharedText == text }) {
-                items.append(SharedItem(kind: .text(String(text.prefix(ShareRules.maxSharedText)))))
+            if providers.isEmpty,
+               textProviders < Self.maxTextItems,
+               sharedTextChars < ShareRules.maxSharedText,
+               let text = input.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                let remaining = ShareRules.maxSharedText - sharedTextChars
+                let clamped = String(text.prefix(remaining))
+                textProviders += 1
+                if !clamped.isEmpty, !items.contains(where: { $0.sharedText == clamped }) {
+                    sharedTextChars += clamped.count
+                    items.append(SharedItem(kind: .text(clamped)))
+                }
             }
         }
         return (items, failures, skipped)
@@ -135,7 +160,7 @@ nonisolated enum ShareItemLoader {
         }
     }
 
-    private static func load(_ provider: NSItemProvider, folder: URL, limit: Int, picture: PictureReader?) async throws -> SharedItem? {
+    private static func load(_ provider: NSItemProvider, folder: URL, limit: Int, textLimit: Int, picture: PictureReader?) async throws -> SharedItem? {
         let suggested = provider.suggestedName
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             return try await image(provider, folder: folder, reader: picture)
@@ -161,7 +186,9 @@ nonisolated enum ShareItemLoader {
             return try await file(provider, type: .data, folder: folder, limit: limit)
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) || provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
-            guard let text = await loadText(provider)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            guard textLimit > 0,
+                  let text = await loadText(provider, maxCharacters: textLimit)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return nil }
             if let url = link(text) { return SharedItem(kind: .link(url)) }
             return SharedItem(kind: .text(text))
         }
@@ -185,10 +212,12 @@ nonisolated enum ShareItemLoader {
     /// Turns a picture that arrived as an object into a bitmap (see `load`). Nil: not a picture it knows.
     typealias PictureReader = @Sendable (Any) -> CGImage?
 
-    /// One picture's outcome on one way of reading it: staged, no good (unreadable), or not offered this way.
+    /// One picture's outcome on one way of reading it: staged, no good (unreadable), rejected (unsafe file/symlink),
+    /// or not offered this way.
     private enum Picture: Sendable {
         case staged(Staged)
         case unreadable
+        case rejected
         case notThisWay
     }
 
@@ -218,7 +247,31 @@ nonisolated enum ShareItemLoader {
                 // The provider's file exists only during this callback.
                 autoreleasepool {
                     guard let url else { return continuation.resume(returning: .notThisWay) }
+                    guard Self.isRegularNonSymlinkFile(url), !Self.isInsideOwnProtectedContainer(url) else {
+                        return continuation.resume(returning: .rejected)
+                    }
                     continuation.resume(returning: stage { try ShareMedia.jpeg(at: url) })
+                }
+            }
+        }
+        // Inspect loadItem before loadDataRepresentation: Foundation's loadDataRepresentation can implicitly coerce a
+        // raw host-supplied file:// NSURL item by reading it in-process, whereas loadItem exposes the raw URL so we
+        // can reject anything outside this extension's own temp directory before any file bytes are read.
+        if case .staged = picture {} else if case .rejected = picture {} else {
+            picture = await withCheckedContinuation { continuation in
+                provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { value, _ in
+                    autoreleasepool {
+                        if let url = value as? URL, url.isFileURL {
+                            guard Self.isSafeExtensionTempFile(url) else { return continuation.resume(returning: .rejected) }
+                            continuation.resume(returning: stage { try ShareMedia.jpeg(at: url) })
+                        } else if let data = value as? Data {
+                            continuation.resume(returning: stage { try ShareMedia.jpeg(data: data) })
+                        } else if let value, let bitmap = reader?(value) {
+                            continuation.resume(returning: stage { try ShareMedia.jpeg(of: bitmap) })
+                        } else {
+                            continuation.resume(returning: .notThisWay)
+                        }
+                    }
                 }
             }
         }
@@ -228,26 +281,8 @@ nonisolated enum ShareItemLoader {
                 _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
                     autoreleasepool {
                         guard let data, !data.isEmpty else { return continuation.resume(returning: .notThisWay) }
-                        // Bytes that are not a picture after all (an object's archive) are no verdict: the next way is tried.
                         let staged = stage { try ShareMedia.jpeg(data: data) }
                         if case .staged = staged { continuation.resume(returning: staged) } else { continuation.resume(returning: .notThisWay) }
-                    }
-                }
-            }
-        }
-        if case .staged = picture {} else {
-            picture = await withCheckedContinuation { continuation in
-                provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { value, _ in
-                    autoreleasepool {
-                        if let url = value as? URL, url.isFileURL {
-                            continuation.resume(returning: stage { try ShareMedia.jpeg(at: url) })
-                        } else if let data = value as? Data {
-                            continuation.resume(returning: stage { try ShareMedia.jpeg(data: data) })
-                        } else if let value, let bitmap = reader?(value) {
-                            continuation.resume(returning: stage { try ShareMedia.jpeg(of: bitmap) })
-                        } else {
-                            continuation.resume(returning: .notThisWay)
-                        }
                     }
                 }
             }
@@ -270,14 +305,8 @@ nonisolated enum ShareItemLoader {
                     // A name without an extension takes the provider file's own.
                     name = ShareRules.safeName(suggested ?? url.lastPathComponent, fallbackExtension: url.pathExtension)
                     let target = directory.appendingPathComponent(name)
-                    let bytes = size(url)
-                    guard bytes > 0 else { throw Failure(name: name) }      // nothing in it: nothing to send
-                    // Too large to send: named and measured for the sheet's "larger than" line, never copied.
-                    guard bytes <= limit else { return continuation.resume(returning: Staged(file: target, bytes: bytes, copied: false)) }
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    try FileManager.default.copyItem(at: url, to: target)
-                    try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: target.path)
-                    continuation.resume(returning: Staged(file: target, bytes: size(target), copied: true))
+                    let result = try Self.copyRegularFile(from: url, to: target, directory: directory, limit: limit, name: name)
+                    continuation.resume(returning: Staged(file: target, bytes: result.bytes, copied: result.copied))
                 } catch {
                     try? FileManager.default.removeItem(at: directory)
                     continuation.resume(throwing: Failure(name: name))
@@ -309,22 +338,180 @@ nonisolated enum ShareItemLoader {
     }
 
     /// At most `ShareRules.maxSharedText` characters (a text file is read only that far): the prompt is no place for more.
-    private static func loadText(_ provider: NSItemProvider) async -> String? {
+    /// Inspects `loadItem` first to reject raw host-supplied `file://` URLs outside this extension's temp directory
+    /// (since `loadDataRepresentation` can implicitly coerce a raw `NSURL` item by reading it in-process), then falls
+    /// back to `loadDataRepresentation` / `loadFileRepresentation` with `O_NOFOLLOW` and protected-container checks.
+    private static func loadText(_ provider: NSItemProvider, maxCharacters: Int = ShareRules.maxSharedText) async -> String? {
         let type = provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) ? UTType.plainText : UTType.text
-        let limit = ShareRules.maxSharedText
-        return await withCheckedContinuation { continuation in
+        let limit = min(max(0, maxCharacters), ShareRules.maxSharedText)
+        guard limit > 0 else { return nil }
+        let maxBytes = limit * 4
+        func clamp(_ text: String?) -> String? {
+            text.map { $0.count > limit ? String($0.prefix(limit)) : $0 }
+        }
+        enum TextLoad: Sendable { case text(String), rejected, missing }
+        // 1. Inspect direct item first so raw `file://` URLs outside our temp dir are rejected before any read occurs.
+        let fromItem: TextLoad = await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { value, _ in
-                var text: String?
-                if let value = value as? String { text = value }
-                else if let value = value as? NSAttributedString { text = value.string }
-                else if let data = value as? Data { text = String(decoding: data.prefix(limit * 4), as: UTF8.self) }
-                else if let url = value as? URL, url.isFileURL, let handle = try? FileHandle(forReadingFrom: url) {
-                    text = (try? handle.read(upToCount: limit * 4)).map { String(decoding: $0, as: UTF8.self) }
-                    try? handle.close()
+                if let value = value as? String {
+                    continuation.resume(returning: .text(value))
+                } else if let value = value as? NSAttributedString {
+                    continuation.resume(returning: .text(value.string))
+                } else if let data = value as? Data {
+                    continuation.resume(returning: .text(String(decoding: data.prefix(maxBytes), as: UTF8.self)))
+                } else if let url = value as? URL, url.isFileURL {
+                    guard Self.isSafeExtensionTempFile(url),
+                          let data = Self.readRegularFilePrefix(at: url, maxBytes: maxBytes) else {
+                        return continuation.resume(returning: .rejected)
+                    }
+                    continuation.resume(returning: .text(String(decoding: data, as: UTF8.self)))
+                } else {
+                    continuation.resume(returning: .missing)
                 }
-                continuation.resume(returning: text.map { $0.count > limit ? String($0.prefix(limit)) : $0 })
             }
         }
+        switch fromItem {
+        case .text(let value): return clamp(value)
+        case .rejected: return nil
+        case .missing: break
+        }
+        // 2. Provider-staged file representation (verified regular non-symlink file outside protected containers).
+        let fromFile: String? = await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                guard let url, Self.isRegularNonSymlinkFile(url), !Self.isInsideOwnProtectedContainer(url),
+                      let data = Self.readRegularFilePrefix(at: url, maxBytes: maxBytes), !data.isEmpty else {
+                    return continuation.resume(returning: nil)
+                }
+                continuation.resume(returning: String(decoding: data, as: UTF8.self))
+            }
+        }
+        if let fromFile { return clamp(fromFile) }
+        // 3. In-memory data representation.
+        let fromData: String? = await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                guard let data, !data.isEmpty else { return continuation.resume(returning: nil) }
+                continuation.resume(returning: String(decoding: data.prefix(maxBytes), as: UTF8.self))
+            }
+        }
+        return clamp(fromData)
+    }
+
+    /// True when `url` resolves inside this process's own `Library/`, `Documents/`, or App Group container —
+    /// locations a legitimate host app sharing a file via ExtensionKit never originates from.
+    static func isInsideOwnProtectedContainer(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+        var roots: [URL] = []
+        roots.append(contentsOf: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask))
+        roots.append(contentsOf: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask))
+        if let appGroup = ShareIdentity.appGroup,
+           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
+            roots.append(container)
+        }
+        for root in roots {
+            let rootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            if resolved == rootPath || resolved.hasPrefix(prefix) { return true }
+        }
+        return false
+    }
+
+    /// True only when `url` is a regular, non-symlink, non-directory file.
+    static func isRegularNonSymlinkFile(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true && values.isDirectory != true
+    }
+
+    /// True only when `url` is a regular non-symlink file whose canonicalized path lies strictly inside `tempRoot`.
+    static func isSafeExtensionTempFile(_ url: URL, tempRoot: URL = FileManager.default.temporaryDirectory) -> Bool {
+        guard isRegularNonSymlinkFile(url) else { return false }
+        let rootPath = tempRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return resolvedPath.hasPrefix(prefix)
+    }
+
+    /// Opens `url` with `O_RDONLY | O_NOFOLLOW`, verifies `S_IFREG`, and reads up to `maxBytes`.
+    private static func readRegularFilePrefix(at url: URL, maxBytes: Int) -> Data? {
+        guard maxBytes > 0 else { return nil }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        var out = Data()
+        var buffer = [UInt8](repeating: 0, count: min(64 * 1024, maxBytes))
+        while out.count < maxBytes {
+            let remaining = maxBytes - out.count
+            let count = buffer.withUnsafeMutableBytes { ptr -> Int in
+                Darwin.read(fd, ptr.baseAddress, min(ptr.count, remaining))
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if count == 0 { break }
+            out.append(buffer, count: count)
+        }
+        return out
+    }
+
+    /// Copies a regular non-symlink file via `open(O_RDONLY | O_NOFOLLOW)` + `fstat` streaming up to `limit` bytes.
+    /// Rejects symlinks, directories, files inside this process's protected containers, empty files, and files that
+    /// grow past `limit` while being read.
+    private static func copyRegularFile(from source: URL, to target: URL, directory: URL, limit: Int, name: String) throws -> (bytes: Int, copied: Bool) {
+        guard isRegularNonSymlinkFile(source), !isInsideOwnProtectedContainer(source) else { throw Failure(name: name) }
+        let inFD = Darwin.open(source.path, O_RDONLY | O_NOFOLLOW)
+        guard inFD >= 0 else { throw Failure(name: name) }
+        defer { Darwin.close(inFD) }
+        var st = stat()
+        guard Darwin.fstat(inFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw Failure(name: name) }
+        guard st.st_size > 0, st.st_size <= Int64(Int.max) else { throw Failure(name: name) }
+        let measured = Int(st.st_size)
+        guard measured <= limit else { return (measured, false) }
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outFD = Darwin.open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard outFD >= 0 else { throw Failure(name: name) }
+        var total = 0
+        do {
+            defer { Darwin.close(outFD) }
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let readCount = buffer.withUnsafeMutableBytes { ptr in
+                    Darwin.read(inFD, ptr.baseAddress, ptr.count)
+                }
+                if readCount < 0 {
+                    if errno == EINTR { continue }
+                    throw Failure(name: name)
+                }
+                if readCount == 0 { break }
+                total += readCount
+                guard total <= limit else { throw Failure(name: name) }
+                var written = 0
+                while written < readCount {
+                    let w = buffer.withUnsafeBytes { ptr -> Int in
+                        guard let base = ptr.baseAddress else { return -1 }
+                        return Darwin.write(outFD, base.advanced(by: written), readCount - written)
+                    }
+                    if w < 0 {
+                        if errno == EINTR { continue }
+                        throw Failure(name: name)
+                    }
+                    written += w
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+        guard total > 0 else {
+            try? FileManager.default.removeItem(at: target)
+            throw Failure(name: name)
+        }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: target.path)
+        return (total, true)
     }
 
     static func size(_ file: URL) -> Int { (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }

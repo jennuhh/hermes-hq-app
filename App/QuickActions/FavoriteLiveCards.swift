@@ -824,13 +824,15 @@ struct FavoriteJobCard: View {
         let info = model.job(jobKey)
         let title = tile.name.isEmpty ? (info?.title ?? tile.jobName ?? "Job") : tile.name
         let running = info?.running ?? model.runningTiles.contains(tile.id)
-        let failed = info.map { JobWords.lastRunFailed($0.job) } ?? false
+        let failed = info?.attention.failed ?? false
+        let dismissed = info?.attention.dismissed ?? false
         let paused = info.map { JobActions.isPaused($0.job) } ?? false
-        let dotColor: Color = running ? Color.hqTint : failed ? Color.hqRed : paused ? Color.hqLabel3 : Color.hqGreen
+        let dotColor: Color = running ? Color.hqTint : failed ? Color.hqRed : paused || dismissed ? Color.hqLabel3 : Color.hqGreen
         let statusText: String = {
             if running { return "Running…" }
             if failed { return "Last run failed" }
             if paused { return "Paused" }
+            if dismissed { return info?.attention.overdue == nil ? "Scheduled" : "Overdue" }
             if let job = info?.job, let note = JobWords.lastRunNote(job) { return note }
             return "Scheduled"
         }()
@@ -1282,7 +1284,7 @@ struct FavoriteApprovalsCard: View {
 
                     if first.isApproval {
                         HStack(spacing: dp(8)) {
-                            Button { model.answerApproval(first.id, choice: .once) } label: {
+                            Button { model.answerApproval(first.id, choice: .once, expectedDigest: first.approvalDigest) } label: {
                                 Label("Allow", systemImage: "checkmark")
                                     .font(Font.hq(.caption, weight: .semibold))
                                     .foregroundStyle(Color.hqOnTintFill)
@@ -1294,7 +1296,7 @@ struct FavoriteApprovalsCard: View {
                             .buttonStyle(.plain)
                             .disabled(first.answering)
 
-                            Button { model.answerApproval(first.id, choice: .deny) } label: {
+                            Button { model.answerApproval(first.id, choice: .deny, expectedDigest: first.approvalDigest) } label: {
                                 Text("Deny")
                                     .font(Font.hq(.caption, weight: .semibold))
                                     .foregroundStyle(Color.hqRed)

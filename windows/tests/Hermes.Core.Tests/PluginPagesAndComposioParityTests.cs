@@ -62,6 +62,58 @@ public class PluginPagesAndComposioParityTests
     }
 
     [Fact]
+    public void GBrainChoosesOnlyAnAvailableDashboardForTheRequestedBot()
+    {
+        var pages = PluginDashboardPage.Read("""
+            [{"name":"hermes-hq-gbrain","label":"GBrain","tab":{"path":"gbrain"},"entry":"dist/index.js"}]
+            """);
+        var listed = DashboardPagesMerge.Merge(new Dictionary<string, IReadOnlyList<PluginDashboardPage>>
+        {
+            ["default"] = PluginDashboardPage.Read(SamplePluginListJson),
+            ["ivy"] = pages, ["otto"] = pages, ["hidden"] = pages,
+        }, ["default", "ivy", "otto"]);
+        string[] visible = ["default", "ivy", "otto"];
+        Assert.Equal("ivy", GBrainHome.InitialProfile(listed, visible, null));
+        Assert.Equal("otto", GBrainHome.InitialProfile(listed, visible, "otto"));
+        Assert.Equal("default", GBrainHome.InitialProfile(listed, visible, "default"));
+        Assert.Null(GBrainHome.InitialProfile(listed, visible, "hidden"));
+        Assert.Null(GBrainHome.InitialProfile(listed, [], null));
+        Assert.Equal("default", GBrainHome.InitialProfile([], visible, null));
+        Assert.Contains("\"readOnly\":true", PluginPageBridge.BuildHostHtml(pages[0], "ivy", "", "", readOnly: true));
+        Assert.True(PluginPageBridge.Permits("GET", GBrainHome.PluginName, true));
+        Assert.True(PluginPageBridge.Permits("POST", "memory-wiki", true));
+        foreach (var method in new[] { "POST", "PUT", "PATCH", "DELETE" })
+        {
+            Assert.False(PluginPageBridge.Permits(method, GBrainHome.PluginName, true));
+            Assert.True(PluginPageBridge.Permits(method, GBrainHome.PluginName, false));
+        }
+    }
+
+    [Fact]
+    public void GBrainCatalogHonorsFiltersAndSetupHonorsReadOnlyAndEnabledState()
+    {
+        Assert.True(GBrainHome.ShowIn(new MarketplaceState(MarketplaceKind.All)));
+        var state = new MarketplaceState(MarketplaceKind.Plugins, "g brain");
+        Assert.True(GBrainHome.ShowIn(state));
+        state.Categories.Add("tools");
+        Assert.False(GBrainHome.ShowIn(state));
+        state.Categories.Clear();
+        state.Categories.Add("memory");
+        Assert.True(GBrainHome.ShowIn(state));
+        state.Tiers.Add(MarketplaceTier.Verified);
+        Assert.False(GBrainHome.ShowIn(state));
+        Assert.False(GBrainHome.ShowIn(new MarketplaceState(MarketplaceKind.Skills, "gbrain")));
+        Assert.False(GBrainHome.ShowIn(new MarketplaceState(MarketplaceKind.All, "music")));
+        var off = PluginInfo.Read(J.Parse("""{"name":"hermes-hq-gbrain","key":"git:hermes-hq-gbrain","status":"disabled"}"""))!;
+        Assert.Equal("GBrain", off.Title);
+        Assert.Null(GBrainHome.SetupAction(off, true));
+        Assert.Null(GBrainHome.SetupAction(null, true));
+        Assert.Null(GBrainHome.SetupAction(off with { Enabled = true }, false));
+        Assert.Equal(new PluginAction.Toggle(off.Key!, true), GBrainHome.SetupAction(off, false));
+        Assert.Equal(new PluginAction.Install("mrcharlesiv/hermes-hq-plugins/hermes-hq-gbrain", false, true, null), GBrainHome.SetupAction(null, false));
+    }
+
+    [Fact]
     public void DashboardPagesAssetPathsScopeNonDefaultProfilesAndStripDots()
     {
         Assert.Equal("/dashboard-plugins/memory-wiki/dist/index.js",

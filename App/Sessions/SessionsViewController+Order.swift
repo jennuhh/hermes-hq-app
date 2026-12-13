@@ -64,7 +64,7 @@ extension SessionsViewController {
         reload(animated: true)
     }
 
-    /// The Reorder page's rows: the groups as the list draws them, then the projects (or bots) with no chat listed now.
+    /// By default, list the visible groups first, then the projects (or bots) with no chat listed now.
     private func groupOrderItems(bots: Bool) -> [SessionGroupOrderPage.Item] {
         guard let store else { return [] }
         var titles: [String: String] = [:]
@@ -79,8 +79,11 @@ extension SessionsViewController {
             guard let key = bots ? SessionListPipeline.botProfile(group.id) : SessionListPipeline.projectKey(group.id) else { continue }
             if titles[key] == nil { titles[key] = group.title }
         }
+        // The visible groups alone can't restore a move involving a filtered or discovered project.
+        // Apply the saved order to the complete sheet, leaving activity priority on the Sessions list.
         let keys = shown + all.filter { !shown.contains($0) }
-        return keys.map { key in
+        let saved = bots ? store.device.botGroupOrder : store.device.projectOrder
+        return SessionManualOrder.ordered(keys, id: { $0 }, by: saved).map { key in
             let isHome = !bots && key == SessionProjects.homeKey
             return SessionGroupOrderPage.Item(
                 key: key, title: titles[key] ?? key,

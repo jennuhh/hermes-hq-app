@@ -63,6 +63,11 @@ public static class J
     public static JsonArray? Arr(this JsonNode? node, string key) => node.Get(key) as JsonArray;
     public static JsonObject? Obj(this JsonNode? node, string key) => node.Get(key) as JsonObject;
 
+    public static JsonNode? ParseUtf8(ReadOnlySpan<byte> bytes)
+    {
+        try { return JsonNode.Parse(bytes); } catch (JsonException) { return null; }
+    }
+
     public static JsonNode? Parse(string text)
     {
         try { return JsonNode.Parse(text); } catch (JsonException) { return null; }

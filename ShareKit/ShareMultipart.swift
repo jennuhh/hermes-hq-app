@@ -3,6 +3,7 @@
 // `MultipartBody.build` writes (parity: Tests/Share/ShareMultipartTests.swift).
 
 import Foundation
+import Darwin
 
 nonisolated enum ShareMultipart {
     enum Failure: Error, Equatable {
@@ -44,14 +45,27 @@ nonisolated enum ShareMultipart {
             let out = try FileHandle(forWritingTo: output)
             defer { try? out.close() }
             try out.write(contentsOf: head(destination: destination, filename: filename, boundary: boundary))
-            guard let input = try? FileHandle(forReadingFrom: source) else { throw Failure.unreadable }
-            defer { try? input.close() }
+            guard source.isFileURL else { throw Failure.unreadable }
+            let inFD = Darwin.open(source.path, O_RDONLY | O_NOFOLLOW)
+            guard inFD >= 0 else { throw Failure.unreadable }
+            defer { Darwin.close(inFD) }
+            var st = stat()
+            guard Darwin.fstat(inFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw Failure.unreadable }
             var count = 0
-            while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let readCount = buffer.withUnsafeMutableBytes { ptr in
+                    Darwin.read(inFD, ptr.baseAddress, ptr.count)
+                }
+                if readCount < 0 {
+                    if errno == EINTR { continue }
+                    throw Failure.unreadable
+                }
+                if readCount == 0 { break }
                 try Task.checkCancellation()
-                count += chunk.count
+                count += readCount
                 guard count <= limit else { throw Failure.tooLarge }
-                try out.write(contentsOf: chunk)
+                try out.write(contentsOf: Data(bytes: buffer, count: readCount))
             }
             try Task.checkCancellation()
             try out.write(contentsOf: tail(boundary: boundary))

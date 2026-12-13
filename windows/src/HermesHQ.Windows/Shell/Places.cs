@@ -41,6 +41,7 @@ public static class Places
         new("spawn-tree", "Spawn Tree", "", Tools, typeof(PlaceholderPage), ["subagents", "helpers"]),
         new("star-map", "Star Map", "", Tools, typeof(PlaceholderPage), ["memory", "skills"]),
         new("marketplace", "Marketplace", "", Tools, typeof(PlaceholderPage), ["plugins", "store"]),
+        new("gbrain", "GBrain", "\uE8F1", Tools, typeof(PlaceholderPage), MoreSearch.PageKeywords["gbrain"]),
         new("profiles", "Bot Profiles", "", Tools, typeof(PlaceholderPage), ["soul", "persona"]),
         new("messaging", "Messaging", "", Tools, typeof(PlaceholderPage), ["telegram", "whatsapp", "slack"]),
         new("capabilities", "Capabilities", "", Tools, typeof(PlaceholderPage), ["skills", "connectors", "tools"]),

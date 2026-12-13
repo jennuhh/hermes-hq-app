@@ -65,14 +65,19 @@ nonisolated enum ProjectShortcutCatalog {
         defaults.removeObject(forKey: storeKey)
     }
 
-    /// The stored project `wanted` names: its folder (a trailing "/" or not), else its name (any case).
-    static func resolve(_ wanted: String, in records: [ProjectShortcutRecord]) -> ProjectShortcutRecord? {
+    /// Exact folder keys win. A shared display name requires a choice between the corresponding roots.
+    static func candidates(_ wanted: String, in records: [ProjectShortcutRecord]) -> [ProjectShortcutRecord] {
         let text = wanted.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        var folder = text                     // as `SessionProjects.folderKey` (main-actor isolated): no trailing "/"
-        while folder.count > 1, folder.hasSuffix("/") { folder.removeLast() }
-        if let hit = records.first(where: { $0.key == folder }) { return hit }
-        return records.first { $0.name.caseInsensitiveCompare(text) == .orderedSame }
+        guard !text.isEmpty else { return [] }
+        let folder = SessionProjects.folderKey(text)
+        if let hit = records.first(where: { $0.key == folder }) { return [hit] }
+        var seen = Set<String>()
+        return records.filter { $0.name.caseInsensitiveCompare(text) == .orderedSame && seen.insert($0.key).inserted }
+    }
+
+    static func resolve(_ wanted: String, in records: [ProjectShortcutRecord]) -> ProjectShortcutRecord? {
+        let matches = candidates(wanted, in: records)
+        return matches.count == 1 ? matches.first : nil
     }
 }
 

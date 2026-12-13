@@ -103,6 +103,7 @@ nonisolated enum ArtifactFiles {
         if record.value.hasPrefix("data:") { return try decodeDataURL(record.value) }
         if isHosted(record) { return try await RemoteImageFetch.fetch(record.value) }
         let json = try await PagesREST.json(client, "GET", "/api/fs/read-data-url", query: query(record), timeout: 60)
+        try Task.checkCancellation()
         guard let dataURL = json["dataUrl"]?.string ?? json["data_url"]?.string else {
             throw PagesMessageError("This image could not be read.")
         }

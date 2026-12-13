@@ -37,6 +37,7 @@ import Intents
     /// Milliseconds since 1970.
     func now() -> Double
     func sleep(ms: Int) async
+    func waitForRoute(until deadline: Double, ready: () -> Bool) async
     /// DECISION I8: one alert at a time; a newer one replaces it.
     func show(_ notice: IntentsNoticeContent)
     func dismissNotice()
@@ -57,19 +58,36 @@ import Intents
     // Home Screen quick actions (§9.4).
     /// The profile of a chat the Sessions list holds, nil when it does not hold that id.
     func sessionProfile(_ stored: String) -> String?
-    /// Opens a listed chat: on top (≤ 3 s) and, when the gateway answers quickly (≤ 4 s more) that it no longer has
-    /// the chat, closed again.
+    /// Return once safely displayed. A deletion known by then closes the chat; later failures stay in the chat.
     func openSessionChat(stored: String, profile: String) async -> IntentsSessionOpen
     /// Opens a group chat by its room key, as a tapped alert does; `.gone` when this gateway has no such room (UX study #265).
     func openRoom(_ key: String) async -> IntentsSessionOpen
     /// The Sessions tab with its search field focused and empty (DECISION I6).
     func openSearch()
+    func openBotChat(_ bot: Bot, until deadline: Double) async throws -> (any IntentsChat)?
+    func openSessionChat(stored: String, profile: String, until deadline: Double) async -> IntentsSessionOpen
+    func openRoom(_ key: String, until deadline: Double) async -> IntentsSessionOpen
+}
+
+extension IntentsHost {
+    func openBotChat(_ bot: Bot, until deadline: Double) async throws -> (any IntentsChat)? {
+        try await openBotChat(bot)
+    }
+    func openSessionChat(stored: String, profile: String, until deadline: Double) async -> IntentsSessionOpen {
+        await openSessionChat(stored: stored, profile: profile)
+    }
+    func openRoom(_ key: String, until deadline: Double) async -> IntentsSessionOpen { await openRoom(key) }
+
+    /// Simulated hosts advance their own clocks. The live host subscribes to scene and roster events.
+    func waitForRoute(until deadline: Double, ready: () -> Bool) async {
+        while !ready(), !Task.isCancelled, now() < deadline { await sleep(ms: 100) }
+    }
 }
 
 /// How opening a listed chat (or a group chat, by its room key) ended (§9.4).
 nonisolated enum IntentsSessionOpen: Equatable, Sendable {
     case opened
-    /// No chat with that id was on top 3 s later.
+    /// The destination was not safely displayed before the route deadline.
     case failed
     /// The gateway no longer has it: the screen was closed again, so no blank or stale chat is left on show.
     case gone
@@ -316,12 +334,8 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
     }
 
     private func ready(_ host: any IntentsHost, within seconds: Int) async -> Bool {
-        for _ in 0..<(seconds * 10) {
-            if host.isReady { return host.isActive }
-            guard host.isActive else { return false }
-            await host.sleep(ms: 100)
-        }
-        return host.isReady && host.isActive
+        await host.waitForRoute(until: host.now() + Double(seconds) * 1000) { host.isReady || !host.isActive }
+        return !Task.isCancelled && host.isReady && host.isActive
     }
 
     private func fail(_ host: any IntentsHost, _ message: String, legacy: Bool) {
@@ -387,7 +401,7 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
         var bot = host.bot(forKey: key)
         if bot == nil, !host.rosterLoaded {
             // A cold launch: the roster is on its way.
-            for _ in 0..<100 where !host.rosterLoaded && host.isActive { await host.sleep(ms: 100) }
+            await host.waitForRoute(until: host.now() + 10_000) { host.rosterLoaded || !host.isActive }
             bot = host.bot(forKey: key)
         }
         if bot == nil {
@@ -401,7 +415,11 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
         }
         guard let bot else { throw IntentsFailure(IntentsText.botUnavailable(name)) }
         // Nothing is pushed while the app is not on screen (the roster wait above can outlast the owner's patience).
-        guard await backInFront(host) else { throw IntentsAway() }
+        guard await backInFront(host), host.isReady else { throw IntentsAway() }
+        guard let activeAccount = host.account, VoiceBotCatalog.sameAccount(account, activeAccount) else {
+            throw IntentsFailure(IntentsText.otherAccount)
+        }
+        try Task.checkCancellation()
         onEvent?("open " + bot.id)
         guard let chat = try await host.openBotChat(bot) else {
             if !(await backInFront(host)) { throw IntentsAway() }
@@ -413,9 +431,11 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
 
     /// The chat's own recorder, locked (hands-free), once its composer can take it (≤ 5 s; port of `startMemoIn`,
     /// W:src/ui-voice/entry-live.ts:59-70).
-    func startMemo(in chat: any IntentsChat, _ host: any IntentsHost, allowed: () -> Bool) async throws {
+    func startMemo(in chat: any IntentsChat, _ host: any IntentsHost, until deadline: Double? = nil, allowed: () -> Bool) async throws {
         for attempt in 0...50 {
-            if !host.isActive { _ = await backInFront(host) }
+            if let deadline {
+                guard !Task.isCancelled, host.now() < deadline else { throw IntentsFailure(IntentsText.fieldNotReady) }
+            } else if !host.isActive { _ = await backInFront(host) }
             guard allowed() else { throw IntentsFailure(IntentsText.canceled) }
             if chat.composerReady {
                 chat.beginHandsFreeMemo()
@@ -535,9 +555,10 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
         let ran = await exclusively {
             guard let host = self.host else { return }
             var queued = false
+            var deadline = host.now() + 10_000
             while true {
                 do {
-                    try await self.routeNow(action, id: id, epoch: epoch, fallback: fallback, host)
+                    try await self.routeNow(action, id: id, epoch: epoch, fallback: fallback, host, deadline: deadline)
                     self.onEvent?("routed " + action)
                     AppLog.note("intents", "shortcut \(action) done")
                 } catch is IntentsNotConnected {
@@ -547,7 +568,8 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
                     self.show(host, .shortcut(IntentsText.notReady()))
                     self.onEvent?("queued " + action)
                     AppLog.note("intents", "shortcut \(action) held: not connected yet")
-                    guard await self.tabsAppear(host, within: Self.replayCap) else {
+                    deadline = host.now() + Double(Self.replayCap)
+                    guard await self.tabsAppear(host, until: deadline) else {
                         AppLog.note("intents", "shortcut \(action) gave up: tabs never came up")
                         return
                     }
@@ -576,31 +598,31 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
     /// How long a held quick action waits for the tabs after "isn't connected yet" is said (UX study #264).
     static let replayCap = 10_000
 
-    /// The tabs came up, in front, within `ms`; leaving the app gives up (a replay on a later return would surprise).
-    private func tabsAppear(_ host: any IntentsHost, within ms: Int) async -> Bool {
-        let deadline = host.now() + Double(ms)
-        while host.now() < deadline {
-            guard host.isActive else { return false }
-            if host.isReady { return true }
-            await host.sleep(ms: 100)
-        }
-        return host.isActive && host.isReady
+    /// The tabs came up, in front, before the replay deadline; leaving the app gives up (a replay on a later return would surprise).
+    private func tabsAppear(_ host: any IntentsHost, until deadline: Double) async -> Bool {
+        await host.waitForRoute(until: deadline) { !host.isActive || host.isReady }
+        return !Task.isCancelled && host.isActive && host.isReady
     }
 
-    private func routeNow(_ action: String, id: String, epoch: String?, fallback: ShortcutTarget?, _ host: any IntentsHost) async throws {
-        let deadline = host.now() + 10_000
-        while !(host.isActive && host.isReady) {
-            // UX study #264: in front and signed in, the tabs just never came up (offline, a stalled launch): say that,
-            // not "open the app".
-            guard host.now() < deadline else {
-                if host.isActive && host.account != nil { throw IntentsNotConnected() }
-                throw IntentsFailure(IntentsText.openAppFirst())
-            }
-            await host.sleep(ms: 100)
+    private func routeNow(_ action: String, id: String, epoch: String?, fallback: ShortcutTarget?, _ host: any IntentsHost, deadline: Double) async throws {
+        await host.waitForRoute(until: deadline) { host.isActive && host.isReady }
+        try Task.checkCancellation()
+        guard host.isActive && host.isReady else {
+            if host.isActive && host.account != nil { throw IntentsNotConnected() }
+            throw IntentsFailure(IntentsText.openAppFirst())
         }
         guard let current = ShortcutPolicy.epoch(defaults), epoch == nil || epoch == current else {
             throw IntentsFailure(IntentsText.previousSignIn)
         }
+        let account = host.account
+        func checkRoute() throws {
+            try Task.checkCancellation()
+            guard host.account == account, ShortcutPolicy.epoch(defaults) == current else {
+                throw IntentsFailure(IntentsText.previousSignIn)
+            }
+            guard host.isReady, host.isActive, host.now() < deadline else { throw IntentsFailure(IntentsText.chatDidNotOpen) }
+        }
+        try checkRoute()
         if action == "search" {
             onEvent?("search")
             host.openSearch()
@@ -613,11 +635,11 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
         switch target.kind {
         case "bot":
             let key = target.botKey ?? ""
-            while host.bot(forKey: key) == nil {
-                guard host.now() < deadline else { throw IntentsFailure(IntentsText.botNotOnRoster) }
-                await host.sleep(ms: 100)
-            }
+            await host.waitForRoute(until: deadline) { !host.isActive || !host.isReady || host.bot(forKey: key) != nil || ShortcutPolicy.epoch(self.defaults) != current }
+            try Task.checkCancellation()
+            guard ShortcutPolicy.epoch(defaults) == current else { throw IntentsFailure(IntentsText.previousSignIn) }
             guard let bot = host.bot(forKey: key) else { throw IntentsFailure(IntentsText.botNotOnRoster) }
+            try checkRoute()
             if action == "memo" {
                 let take = host.takeInProgress
                 if take.active {
@@ -626,22 +648,28 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
                 }
             }
             onEvent?("open " + bot.id)
-            guard let chat = try await host.openBotChat(bot), chat.botKey == key else { throw IntentsFailure(IntentsText.chatDidNotOpen) }
+            guard let chat = try await host.openBotChat(bot, until: deadline), chat.botKey == key else { throw IntentsFailure(IntentsText.chatDidNotOpen) }
+            try checkRoute()
             guard action == "memo" else { return }
-            try await startMemo(in: chat, host, allowed: { chat.isTop && host.isActive })
+            try await startMemo(in: chat, host, until: deadline) {
+                chat.isTop && host.isActive && host.isReady && host.account == account && ShortcutPolicy.epoch(self.defaults) == current
+            }
             onEvent?("memo started " + bot.id)
             host.dismissNotice()
         case "session":
             let stored = target.sessionId ?? ""
-            var profile = host.sessionProfile(stored)
-            while profile == nil, host.now() < deadline {
-                await host.sleep(ms: 100)
-                profile = host.sessionProfile(stored)
+            let scoped = target.botKey.flatMap { VoiceBotCatalog.profile(key: $0) }
+            guard target.botKey == nil || scoped != nil else { throw IntentsFailure(IntentsText.chatGone()) }
+            if scoped == nil {
+                await host.waitForRoute(until: deadline) {
+                    !host.isActive || !host.isReady || host.sessionProfile(stored) != nil || ShortcutPolicy.epoch(self.defaults) != current
+                }
             }
-            guard let profile else { throw IntentsFailure(IntentsText.chatDidNotOpen) }
+            try checkRoute()
+            guard let profile = scoped ?? host.sessionProfile(stored) else { throw IntentsFailure(IntentsText.chatDidNotOpen) }
             onEvent?("open session " + stored)
-            switch await host.openSessionChat(stored: stored, profile: profile) {
-            case .opened: break
+            switch await host.openSessionChat(stored: stored, profile: profile, until: deadline) {
+            case .opened: try checkRoute()
             case .failed: throw IntentsFailure(IntentsText.chatDidNotOpen)
             case .gone: throw IntentsFailure(IntentsText.chatGone())
             case .kept: throw IntentsKept()
@@ -649,8 +677,8 @@ nonisolated struct IntentsFailure: Error, Equatable, Sendable {
         case "room":
             // UX study #265 (DECISION I7 deferred rooms only until group chats shipped): its room, by key.
             guard let key = target.group, !key.isEmpty else { throw IntentsFailure(IntentsText.roomGone) }
-            switch await host.openRoom(key) {
-            case .opened: break
+            switch await host.openRoom(key, until: deadline) {
+            case .opened: try checkRoute()
             case .kept: throw IntentsKept()
             case .failed, .gone: throw IntentsFailure(IntentsText.roomGone)
             }

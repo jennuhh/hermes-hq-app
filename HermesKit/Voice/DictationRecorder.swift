@@ -76,10 +76,18 @@ nonisolated struct DictationTake: Equatable, Sendable {
             guard !closed else { throw DictationCaptureError.cancelled }
             // Made on the audio queue, and only ever touched there.
             made = try await AudioWork.run {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+                )
                 let recorder = try AVAudioRecorder(url: url, settings: DictationRecorder.settings)
                 recorder.isMeteringEnabled = true
                 guard recorder.record() else { throw DictationCaptureError.failed("The microphone did not start recording.") }
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: url.path
+                )
                 return DictationRecorderBox(recorder)
             }
         } catch {
@@ -117,7 +125,13 @@ nonisolated struct DictationTake: Equatable, Sendable {
         closed = true
         self.box = nil
         let seconds = CACurrentMediaTime() - started
-        await AudioWork.perform { box.value.stop() }
+        await AudioWork.perform {
+            box.value.stop()
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: file.path
+            )
+        }
         AudioSessionCoordinator.shared.release(.dictation)
         return DictationTake(url: file, mime: Self.mime, seconds: seconds)
     }

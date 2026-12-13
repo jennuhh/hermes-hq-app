@@ -302,22 +302,17 @@ struct CloudComposeView: View {
                     .padding(.bottom, dp(24))
                 }
                 CloudLabel(text: CloudCopy.name)
-                TextField(CloudCopy.name, text: $model.name, prompt: Text(CloudCopy.namePlaceholder))
-                    .font(Font.hq(.title3))
-                    .textInputAutocapitalization(.words)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .focused($nameFocused)
-                    .padding(.horizontal, dp(16))
-                    .frame(minHeight: dp(54))
-                    .cloudCard()
-                    .accessibilityIdentifier("cloud-gateway.name")
-                if model.nameTaken {
-                    Text(CloudCopy.nameTaken)
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
+                HQField(label: CloudCopy.name, error: model.nameTaken ? CloudCopy.nameTaken : nil, showsLabel: false) {
+                    TextField(CloudCopy.name, text: $model.name, prompt: Text(CloudCopy.namePlaceholder))
+                        .font(Font.hq(.title3))
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($nameFocused)
                         .padding(.horizontal, dp(16))
-                        .padding(.top, dp(6))
+                        .frame(minHeight: dp(54))
+                        .cloudCard()
+                        .accessibilityIdentifier("cloud-gateway.name")
                 }
                 if let field = model.sizeField {
                     CloudLabel(text: CloudCopy.size).padding(.top, dp(14))

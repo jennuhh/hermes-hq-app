@@ -416,6 +416,25 @@ nonisolated enum DiagnosticsReport {
 
     // MARK: Copy Diagnostics
 
+    /// Hash-tags a bare gateway `host[:port]` for exported diagnostics so private Tailscale/LAN hostnames, IPs,
+    /// and custom ports are never leaked verbatim in Copy Diagnostics.
+    static func redactedAddress(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.caseInsensitiveCompare("Unknown") != .orderedSame else { return value }
+        if trimmed == "#-" || (trimmed.hasPrefix("#") && trimmed.count == 7 && trimmed.dropFirst().allSatisfy(\.isHexDigit)) {
+            return trimmed
+        }
+        let host: String
+        if trimmed.contains("://"), let parsed = URLComponents(string: trimmed)?.host, !parsed.isEmpty {
+            host = parsed
+        } else if let parsed = URLComponents(string: "https://\(trimmed)")?.host, !parsed.isEmpty {
+            host = parsed
+        } else {
+            host = trimmed
+        }
+        return AppLog.tag(host.lowercased())
+    }
+
     /// Plain text for a bug report: friendly labels with the raw metric names beside them, and full error times.
     /// Redacted line by line: a stray quote or a trailing key in one error must not swallow the lines after it.
     static func text(sections: [Section], errors: [ErrorGroup], earlier: [ErrorGroup] = [], reports: [NativeReport] = [], now: Date = Date()) -> String {
@@ -423,7 +442,10 @@ nonisolated enum DiagnosticsReport {
         for section in sections {
             lines.append(section.title)
             for row in section.rows {
-                lines.append("  \(row.label)\(row.raw != nil && row.raw != row.label ? " [\(row.raw!)]" : ""): \(row.value)")
+                let value = (section.title == "Gateway" && row.label == "Address")
+                    ? Self.redactedAddress(row.value)
+                    : row.value
+                lines.append("  \(row.label)\(row.raw != nil && row.raw != row.label ? " [\(row.raw!)]" : ""): \(value)")
             }
             if let list = section.list {
                 lines.append("  \(list.title):")

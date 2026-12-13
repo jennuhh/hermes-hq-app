@@ -9,7 +9,7 @@ namespace Hermes.Core.Settings;
 /// "action:clear-models" | "action:reset", the Mac's `.action(id)`).
 public sealed record SettingsSearchEntry(string Id, string Label, string Context, string[] Keywords, string Target, bool IsPage = false);
 
-/// Settings search (`src/settings-ios-list.tsx` searchResults): every word typed must match; pages come first; one row
+/// Settings search: every word typed must match. Exact labels come first, then pages, then other rows. One row
 /// per label and place; at most 60. The index is the Windows app's own rows, with the Mac's labels and keywords.
 public static class SettingsSearch
 {
@@ -25,19 +25,20 @@ public static class SettingsSearch
 
     public static IReadOnlyList<SettingsSearchEntry> Results(string query, IEnumerable<SettingsSearchEntry> entries, int limit = 60)
     {
-        var terms = Normalize(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (terms.Length == 0) return [];
+        var wanted = Normalize(query);
+        var terms = wanted.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (terms.Length == 0 || limit <= 0) return [];
         bool Matches(SettingsSearchEntry e)
         {
             var haystack = Normalize(string.Join(' ', new[] { e.Label, e.Context }.Concat(e.Keywords)));
             return terms.All(haystack.Contains);
         }
-        var list = entries.ToList();
+        // Enter opens the first hit. Rank exact labels before taking the smaller Ctrl+K result set too.
+        var matches = entries.Where(Matches).OrderByDescending(e => Normalize(e.Label) == wanted).ThenByDescending(e => e.IsPage);
         var seen = new HashSet<string>();
         var out_ = new List<SettingsSearchEntry>();
-        foreach (var e in list.Where(e => e.IsPage).Concat(list.Where(e => !e.IsPage)))
+        foreach (var e in matches)
         {
-            if (!Matches(e)) continue;
             if (!seen.Add(Normalize(e.Context) + "\0" + Normalize(e.Label))) continue;
             out_.Add(e);
             if (out_.Count == limit) break;
@@ -59,10 +60,10 @@ public static class SettingsSearch
         "tool-calls" or "row:fewer-timestamps" or "row:attachment-limit" or "row:file-browser" or "row:message-reactions"
             or "row:intro-splash" or "row:session-strip" or "row:send-while-busy" or "row:new-chat-asks-project"
             or "action:clear-models" => SettingsCategory.Chat,
-        "gateway" or "voice" or "sessions" or "browser-cloud" or "models" or "main-model" or "fallback-models"
+        "gateway" or "voice" or "voice:phone-calls" or "sessions" or "browser-cloud" or "models" or "main-model" or "fallback-models"
             or "auxiliary-models" or "moa" or "backup-reset" => SettingsCategory.Gateway,
         "vault" or "providers" or "provider-accounts" or "keys" or "billing" => SettingsCategory.Accounts,
-        "capabilities" or "more:profiles" or "more:messaging" or "more:webhooks" or "more:import-sessions"
+        "capabilities" or "more:profiles" or "more:messaging" or "more:webhooks" or "more:import-sessions" or "tile-model"
             or "row:plugin-update-checks" or "row:check-plugin-updates" => SettingsCategory.Tools,
         "about" or "diagnostics" or "licenses" or "about:detailed-log" or "about:perf-log" or "about:mark"
             or "discord" or "row:discord" => SettingsCategory.About,
@@ -70,6 +71,14 @@ public static class SettingsSearch
         _ when ProactivityBeta.SubpageFrom(target) != null => SettingsCategory.General,
         // Backup & Reset file actions moved under Hermes (Gateway) on desktop (SettingsNavigator.swift:16).
         _ when ActionId(target) is { } action => action == "clear-models" ? SettingsCategory.Chat : SettingsCategory.Gateway,
+        _ => null,
+    };
+
+    /// Settings shortcuts that open the very same page as a sidebar place.
+    public static string? SidebarPlace(string target) => target switch
+    {
+        "capabilities" => target,
+        _ when target.StartsWith("more:", StringComparison.Ordinal) => target["more:".Length..],
         _ => null,
     };
 
@@ -81,7 +90,8 @@ public static class SettingsSearch
         target.StartsWith(ActionPrefix, StringComparison.Ordinal) && target.Length > ActionPrefix.Length ? target[ActionPrefix.Length..] : null;
 
     public static readonly string[] ThemeKeywords =
-        ["theme", "skin", "colours", "colors", "desktop themes", "accent", "accent color", "rose pine", "high contrast"];
+        ["theme", "skin", "colours", "colors", "desktop themes", "accent", "accent color", "rose pine", "high contrast",
+            "factory light", "factory dark"];
 
     /// Everything Settings has on Windows, as the Mac's index words it (e27566897, b446e2abf, dcf89ffb1, 517927687).
     public static IReadOnlyList<SettingsSearchEntry> Index { get; } =
@@ -121,10 +131,13 @@ public static class SettingsSearch
         new("page:keys", "Keys", "Accounts & Keys", ["api keys", "tools", "tokens", "environment", "env"], "keys", true),
         new("page:billing", "Billing", "Accounts & Keys", ["balance", "credits", "plan", "nous portal", "usage"], "billing", true),
         new("page:capabilities", "Capabilities", "Bots & Tools", ["abilities", "skills", "connectors", "plugins", "toolsets", "what bots can do"], "capabilities", true),
+        new("page:tile-model", "Tile Model", "Bots & Tools", ["tiles", "dashboard", "fallback", "jobs model", "cron model"], "tile-model", true),
         new("more:profiles", "Bot Profiles", "Bots & Tools", ["bots", "personas", "profiles"], "more:profiles", true),
         new("more:messaging", "Messaging", "Bots & Tools", ["telegram", "slack", "whatsapp", "signal", "email", "sms", "platforms"], "more:messaging", true),
         new("more:webhooks", "Webhooks", "Bots & Tools", ["webhook", "hooks", "http", "events"], "more:webhooks", true),
         new("more:import-sessions", "Import Sessions", "Bots & Tools", ["history", "claude code", "codex", "chats"], "more:import-sessions", true),
+        new("app:plugin-update-checks", "Automatic Plugin Update Checks", "Bots & Tools", ["plugins", "updates", "background", "check automatically"], "row:plugin-update-checks"),
+        new("app:check-plugin-updates", "Check for Plugin Updates", "Bots & Tools", ["plugins", "updates", "manual"], "row:check-plugin-updates"),
         new("page:about", "About", "", ["version", "support", "privacy", "build", "app version"], "about", true),
         new("app:diagnostics", "Diagnostics", "About", ["errors", "bug report", "debug", "logs", "connection details", "copy"], "diagnostics"),
         // About opens with the row itself scrolled to and marked ("about:<row>").
@@ -138,9 +151,9 @@ public static class SettingsSearch
         new("app:high-contrast", "High Contrast", "Appearance", ["contrast", "accessibility", "borders", "crisp", "flat themes", "hermes look", "desktop look"], "row:high-contrast"),
         new("app:hermes-corners", SettingsWords.HermesCornersLabel, "Appearance", ["border radius", "corner radius", "corners", "rounded", "boxy", "square", "hermes corners", "hermes look", "desktop look"], "row:hermes-corners"),
         new("app:working-ring", WorkingRing.Label, "Appearance", ["working animation", "ring", "arc", "outline", "glow", "spinner", "busy", "running", "motion"], WorkingRing.RowTarget),
-        // [density] Beside Working Ring and before UI Scale, as the Mac's appRows (so "ui scale" finds Density, then UI Scale).
+        // Density is also useful when searching for UI Scale.
         new("app:density", DensityRow.Label, "Appearance", ["compact", "dense", "smaller rows", "fit more", "ui scale", "zoom", "smaller text"], DensityRow.RowTarget),
-        new("app:ui-scale", "UI Scale", "Theme", ["text size", "bigger text", "smaller text", "larger", "zoom", "make text bigger", "font", "font size", "type size"], "row:ui-scale"),
+        new("app:ui-scale", "UI Scale", "Appearance", ["theme", "text size", "bigger text", "smaller text", "larger", "zoom", "make text bigger", "font", "font size", "type size"], "row:ui-scale"),
         // [theme-pages] Immediately after UI Scale as the Mac's index.
         new("app:chat-bubbles", ChatBubbles.Label, "Appearance", ["bubble corners", "rounded corners", "message corners", "glass bubbles", "tinted bubbles"], ChatBubbles.Target),
         new("app:reply-bubbles", SettingsWords.ReplyBubblesLabel, "Chat Bubbles", ["reply bubbles", "plain replies", "bot bubbles", "no bubble", "full width"], "row:reply-bubbles"),
@@ -166,7 +179,7 @@ public static class SettingsSearch
         new("app:intro-splash", SettingsWords.IntroSplashLabel, "Chat", ["intro splash", "intro", "greeting", "empty chat", "face", "welcome"], "row:intro-splash"),
         new("app:file-browser", SettingsWords.FileBrowserLabel, "Chat", ["file browser", "files", "folder", "project folder", "workspace"], "row:file-browser"),
         new("app:session-strip", SettingsWords.SessionStripLabel, "Chat", ["session strip", "sessions", "chats", "switch chats", "pills", "top bar", "move between chats", "other sessions"], "row:session-strip"),
-        new("app:send-while-busy", SettingsWords.SendWhileBusyLabel, "Chat", ["steer", "queue", "send mode", "busy", "while running", "interrupt", SettingsWords.SendWhileBusyNote], "row:send-while-busy"),
+        new("app:send-while-busy", SettingsWords.SendWhileBusyLabel, "Chat", ["auto", "auto send", "background work", "delegate", "steer", "queue", "send mode", "busy", "while running", "interrupt", SettingsWords.SendWhileBusyNote], "row:send-while-busy"),
         new("app:new-chat-asks-project", SettingsWords.NewChatAsksProjectLabel, "Chat", ["new chat", "project", "no project", "ask", "choose project", "folder", SettingsWords.NewChatAsksProjectNote], "row:new-chat-asks-project"),
         new("app:message-reactions", "Message Reactions", "Chat", ["reactions", "tapback", "tapbacks", "emoji", "react", "like", SettingsWords.MessageReactionsNote], "row:message-reactions"),
         new("app:completion-sound", "Completion Sound", "General", ["sound", "chime", "cue", "reply finished"], "row:completion-sound"),
@@ -176,6 +189,7 @@ public static class SettingsSearch
         new("app:working-directory", "Working Directory", "Hermes", ["default project", "folder", "directory", "cwd", "terminal", "workspace"], "sessions"),
         new("app:new-chat-project", "Ctrl+N Project", "Chat", ["ctrl n", "shortcut", "default project", "folder", "workspace"], "sessions"),
         new("app:auto-archive", AutoArchive.Title, SettingsWords.SessionsPageTitle, ["archive", "old chats", "retention", "inactive"], "sessions"),
+        new("app:phone-calls", "Phone Calls Setup", "Voice", ["samplehost", "samplehst", "samplehost api key", "voice connection", "caller id", "outbound calling", "call recording"], "voice:phone-calls"),
         new("app:read-replies", "Read Replies Aloud", "Voice", ["read aloud", "speak replies", "auto speak", "voice", "tts"], "voice"),
         new("app:send-on-release", "Send Memo on Release", "Voice", ["voice memo", "hold to record", "review", "mic"], "voice"),
         new("app:browser-cloud", "Browser Use Cloud", "Hermes", ["browser", "cloud", "chrome", "watch browser", "api key"], "browser-cloud"),

@@ -4,6 +4,15 @@
 <!-- HQ Native's own record (HQ_IDENTITY = native): no push (the relay and the plugin take only the original topic), no
      App Group. Alerts are local, raised while the app runs. -->
 <dict>
+	<!-- Role-scoped Keychain access groups: primary app group first (app-only secrets: SSH, Portal, connectors, phone calls),
+	     plus scoped groups shared only with the extensions that need them (.push, .widgets, .share). -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).push</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).widgets</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).share</string>
+	</array>
 	<!-- [device-access] Settings › Device Access › Health (Simulator builds use this record too). -->
 	<key>com.apple.developer.healthkit</key>
 	<true/>

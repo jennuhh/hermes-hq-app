@@ -54,7 +54,8 @@ final class TileUpdates {
         }
         // The Jobs page's copy is newer after a change made there.
         if let store = store(for: accountId) {
-            jobs = jobs.map { store.job(key: $0.key) ?? $0 }
+            let updates = Dictionary(store.jobs.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            jobs = jobs.map { updates[$0.key] ?? $0 }
         }
         let job = TileJobs.match(path: path, profile: pin.profile, jobId: pin.jobId, jobs: jobs)
         return (job, read || job != nil)
@@ -72,10 +73,21 @@ final class TileUpdates {
     var anyUpdating: Bool { !updating.isEmpty }
 
     /// [tiles-v2] Reads the jobs for `profiles` concurrently in one pass so multi-bot accounts don't wait serially.
-    func prefetch(profiles: [String], accountId: String, client: (any GatewayClient)?) async {
-        guard let client else { return }
+    struct Pass {
+        let jobs: [String: [CronJob]]
+        let fallback: [CronJob]
+
+        func lookup(_ pin: ArtifactPin) -> (CronJob?, Bool) {
+            guard let path = pin.gatewayPath else { return (nil, true) }
+            let list = jobs[pin.profile]
+            let job = TileJobs.match(path: path, profile: pin.profile, jobId: pin.jobId, jobs: list ?? fallback)
+            return (job, list != nil || job != nil)
+        }
+    }
+
+    func prefetch(profiles: [String], accountId: String, client: (any GatewayClient)?) async -> Pass {
+        guard let client else { return Pass(jobs: [:], fallback: store(for: accountId)?.jobs ?? []) }
         let unique = Array(Set(profiles))
-        guard !unique.isEmpty else { return }
         var fetched: [(String, [CronJob])] = []
         await withChildTasks(of: (String, [CronJob]?).self) { group in
             for profile in unique {
@@ -85,20 +97,27 @@ final class TileUpdates {
             while let (profile, list) = await group.next() { if let list { fetched.append((profile, list)) } }
         }
         let now = Date()
+        let fallback = store(for: accountId)?.jobs ?? []
+        let updates = Dictionary(fallback.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var results: [String: [CronJob]] = [:]
         for (profile, list) in fetched {
             lists[accountId + "|" + profile] = (list, now)
+            results[profile] = list.map { updates[$0.key] ?? $0 }
         }
+        // A missing profile is a failed read. Keep this pass immutable while the
+        // caller reconciles individual pins, however long that takes.
+        return Pass(jobs: results, fallback: fallback)
     }
 
     /// [tiles-v2] All matched tile jobs for `pins` (one per unique job key), fetched concurrently per bot.
     func allJobs(for pins: [ArtifactPin], accountId: String, client: (any GatewayClient)?) async -> [CronJob] {
         let pages = pins.filter(\.isPage)
         guard !pages.isEmpty else { return [] }
-        await prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
+        let pass = await prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
         var seen: Set<String> = []
         var out: [CronJob] = []
         for pin in pages {
-            let (job, _) = await lookup(pin, accountId: accountId, client: client, fresh: Self.fresh)
+            let (job, _) = pass.lookup(pin)
             if let job, seen.insert(job.key).inserted { out.append(job) }
         }
         return out
@@ -117,9 +136,9 @@ final class TileUpdates {
         var reconciled: Set<String> = []
         let pages = pins.filter(\.isPage)
         for profile in Set(pages.map(\.profile)) { lists[accountId + "|" + profile] = nil }
-        await prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
+        let pass = await prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
         for pin in pages {
-            let (job, known) = await lookup(pin, accountId: accountId, client: client, fresh: 15)
+            let (job, known) = pass.lookup(pin)
             // Unread (offline): the mark stays as it was, never dropped for a guess.
             guard known else { continue }
             if let job, reconciled.insert(job.key).inserted,
@@ -456,11 +475,11 @@ final class TileUpdates {
         Task { [weak self, weak host] in
             guard let self else { return }
             let pages = pins.filter(\.isPage)
-            await self.prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
+            let pass = await self.prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
             var matched: [(ArtifactPin, CronJob)] = []
             var seen: Set<String> = []
             for pin in pages {
-                let (job, _) = await self.lookup(pin, accountId: accountId, client: client, fresh: Self.fresh)
+                let (job, _) = pass.lookup(pin)
                 if let job, !TileJobs.isPaused(job), seen.insert(job.key).inserted {
                     matched.append((pin, job))
                 }

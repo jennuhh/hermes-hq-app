@@ -100,6 +100,45 @@ struct VoiceInterruptTests {
         #expect(s.queuedMessages.isEmpty)
     }
 
+    @Test func lostVoiceCorrectionAcknowledgmentRevealsOneMessageAndPreservesTheRunningReply() async throws {
+        let (h, s) = try await running()
+        s.setLiveVoiceActive(true)
+        s.liveVoiceTurnActive = true
+        h.client.onCall { method, _ in
+            if method == "session.redirect" { throw RPCError.connectionLost(method) }
+            return [:]
+        }
+        s.sendDelegated("one more detail", voiceContext: "User: one more detail")
+        await s.typedSteerChain?.value
+        let bubble = try #require(h.lastUser)
+        #expect(bubble.plainText == "one more detail")
+        #expect(bubble.error == LiveChatSession.unconfirmedMark)
+        #expect(!s.voiceFoldedMessageIds.contains(bubble.id))
+        #expect(h.client.calls("session.interrupt").isEmpty)
+        #expect(h.client.calls("prompt.submit").count == 1)
+        #expect(s.queuedMessages.isEmpty && s.isRunning)
+    }
+
+    @Test func stopDuringAVoiceCorrectionKeepsARefusedRequestPaused() async throws {
+        let (h, s) = try await running()
+        let gate = Latch()
+        h.client.onCall { method, _ in
+            if method == "session.redirect" {
+                try await gate.wait()
+                return ["status": "rejected", "delivered": false]
+            }
+            return ["status": "interrupted"]
+        }
+        s.sendDelegated("late correction", voiceContext: "User: late correction")
+        #expect(await waitUntil { h.client.calls("session.redirect").count == 1 })
+        s.stop()
+        gate.open()
+        await s.typedSteerChain?.value
+        #expect(s.queuedMessages.map(\.text) == ["late correction"])
+        #expect(s.isQueueParked)
+        #expect(h.client.calls("prompt.submit").count == 1)
+    }
+
     @Test func aStopThatTakesTooLongStillDoesNotQueueTheWords() async throws {
         let (h, s) = try await running()
         s.stopHoldWindow = .milliseconds(100)

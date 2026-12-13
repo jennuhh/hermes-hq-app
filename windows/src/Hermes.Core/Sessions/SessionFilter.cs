@@ -149,7 +149,8 @@ public static class SessionFilterMenu
                 p.StatusFilter.Contains(o), new(SessionFilterActionKind.Status, o))).ToList(),
         };
         var newProject = new SessionFilterNode("sessions.filter.project.new", "New Project…") { Action = new(SessionFilterActionKind.NewProject) };
-        var projectRows = state.Projects.Select((e, i) => Check($"sessions.filter.project.{i}", e.Label, p.ProjectFilter.Contains(e.Key),
+        var suffixes = ProjectDirectory.Distinguish(state.Projects);
+        var projectRows = state.Projects.Select((e, i) => Check($"sessions.filter.project.{i}", ProjectDirectory.DisplayName(e, suffixes), p.ProjectFilter.Contains(e.Key),
             new(SessionFilterActionKind.Project, e.Key))).ToList();
         if (projectRows.Count == 0) projectRows = [newProject];
         else projectRows.Add(new SessionFilterNode("sessions.filter.project.create", "") { Inline = true, Children = [newProject] });

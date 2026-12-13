@@ -126,7 +126,8 @@ nonisolated enum BotExtrasRules {
                 #else
                 let presenter = host
                 #endif
-                confirmDelete(bot, editing: editing, from: presenter, source: source)
+                confirmDelete(bot, editing: editing, from: presenter, source: source,
+                              identity: (host as? BotsViewController)?.actionName(for: bot))
             }
         }
     }
@@ -190,9 +191,9 @@ nonisolated enum BotExtrasRules {
 
     /// Delete Bot, confirmed by an action sheet (no haptic as it shows). Its mute goes with it.
     static func confirmDelete(_ bot: Bot, editing: any BotEditing, from host: UIViewController, source: UIView?,
-                              done: (() -> Void)? = nil) {
+                              identity: String? = nil, done: (() -> Void)? = nil) {
         guard BotExtrasRules.canDelete(isDefault: editing.isDefault(bot)) else { return }
-        TextPrompt.confirm(title: BotExtrasRules.deleteTitle(bot.name),
+        TextPrompt.confirm(title: BotExtrasRules.deleteTitle(identity ?? bot.name),
                            message: BotExtrasRules.deleteMessage(bot.name, groupChats: BotMenuHooks.groupChats?(bot) ?? []),
                            action: "Delete Bot", style: .actionSheet, from: host, sourceView: source) { [weak host] in
             performDelete(bot, editing: editing, from: host, done: done)

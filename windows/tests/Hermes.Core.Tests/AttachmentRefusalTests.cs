@@ -69,6 +69,7 @@ public sealed partial class AttachmentRefusalTests
         public string Url { get; }
         /// [authority] gateway.ready says session_authority: true (set before the client connects).
         public bool Authority { get; init; }
+        public string? History { get; set; }
 
         public Loopback()
         {
@@ -140,6 +141,7 @@ public sealed partial class AttachmentRefusalTests
             var path = ctx.Request.Url!.AbsolutePath;
             var method = ctx.Request.HttpMethod;
             if (path == "/api/auth/ws-ticket") { await Json(ctx, """{"ticket":"synthetic-ticket"}"""); return; }
+            if (History is { } history && path.EndsWith("/messages")) { await Json(ctx, history); return; }
             if (path == "/api/files" && method == "GET")
             {
                 lock (_gate) _rest.Add("GET /api/files");
@@ -256,11 +258,11 @@ public sealed partial class AttachmentRefusalTests
         public List<string?> Returned { get; } = [];
         public string Scope => Chat.DraftScope;
 
-        public Rig(bool authority = false)
+        public Rig(bool authority = false, ITranscriptCache? cache = null)
         {
             Socket = new Loopback { Authority = authority };
             var account = new StoredAccount(Socket.Url, "synthetic");
-            Client = new HermesClient(new GatewaySession(GatewayAddress.Validated(Socket.Url), account, new MemoryTokenStore()));
+            Client = new HermesClient(new GatewaySession(GatewayAddress.Validated(Socket.Url), account, new MemoryTokenStore()), cache);
             Chat = Client.OpenChat("ivy", "20260929_120000_aabbcc03", "Ivy");
             Chat.SendReturned += why => { lock (Returned) Returned.Add(why); };
             Center = new AttachmentCenter(Client, Path.Combine(Folder, "account")) { AutoRetryDelay = TimeSpan.FromMilliseconds(200) };
@@ -284,8 +286,9 @@ public sealed partial class AttachmentRefusalTests
                 new PickedItem(MakeFile("photo.png", Pictures.Png(8, 6)), "photo.png", PickSource.Photo),
                 new PickedItem(MakeFile("report.txt", "synthetic report"u8.ToArray()), "report.txt", PickSource.File),
             ]);
-            Assert.True(await Until(() => Center.GetDraft(Scope).Attachments is { Count: 2 } all && all.All(a => a.IsUploaded)),
-                "the tray's photo and file uploaded");
+            Assert.True(await Until(() => Center.GetDraft(Scope).Attachments is { Count: 2 } all && all.All(a =>
+                Socket.Authority && a.Kind == DraftKind.Image ? a.Upload is UploadState.Waiting : a.IsUploaded)),
+                "the file is staged and the photo is ready for the negotiated transport");
         }
 
         public DraftAttachment Photo => Center.GetDraft(Scope).Attachments.First(a => a.Kind == DraftKind.Image);
@@ -378,6 +381,9 @@ public sealed partial class AttachmentRefusalTests
         await rig.Chat.SendAsync(text, taken, rig.Center).WaitAsync(TimeSpan.FromSeconds(15));
         var submits = rig.Socket.Calls("prompt.submit");
         Assert.Equal(3, submits.Count);
+        Assert.Equal(authority ? 1 : 2, rig.Socket.Rest.Count(line => line.StartsWith("POST upload ")));
+        Assert.NotEmpty(rig.Socket.Calls(authority ? "image.attach_bytes" : "image.attach"));
+        Assert.Empty(rig.Socket.Calls(authority ? "image.attach" : "image.attach_bytes"));
         var bubble = rig.Chat.Messages.Last(m => m.Role == Role.User);
         if (authority)
             Assert.All(submits, p => Assert.Equal(AuthorityWire.SubmissionId(bubble.Id), p.Str("submission_id")));

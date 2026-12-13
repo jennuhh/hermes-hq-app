@@ -41,6 +41,7 @@ extension LiveChatSession {
     /// `savedOlder` ([right-open]): the saved messages the caller already knows lie right before the page.
     func applyFirstPage(_ page: HistoryPage, _ folded: HydratedPage, keepCached: Bool = false, savedOlder: [ChatMessage]? = nil) {
         cancelOlderHistory()
+        cachePaintRevision += 1
         let older = savedOlder ?? (keepCached ? cachedOlderMessages(before: page) : [])
         heldPaint = nil
         noteStoredRows(page.rows)
@@ -337,14 +338,14 @@ extension LiveChatSession {
                 if at == 0 {
                     // Nothing older in this page: either the start, or our offset is stale. (A too-large page is re-read
                     // with a smaller limit, so compare with what was actually asked.)
-                    if !page.possiblyTruncated || page.rows.count < (page.requestedLimit ?? rows + 1) {
+                    if !page.possiblyTruncated || (!account.isOpenClaw && page.rows.count < (page.requestedLimit ?? rows + 1)) {
                         AppLog.trace("history", "older page \(lids): join row \(join) is the oldest, start reached")
                         hasOlder = false
                         dropCachedOlder()
                         return
                     }
                     AppLog.trace("history", "older page \(lids): join row \(join) first in a full page, offset stale; reading further back")
-                    offset += page.rows.count
+                    offset = account.isOpenClaw ? page.nextOffset : offset + page.rows.count
                     continue
                 }
                 AppLog.trace("history", "older page \(lids): joined on row \(join) at \(at), \(at) older rows to add")
@@ -354,7 +355,7 @@ extension LiveChatSession {
             if ids.compactMap({ $0 }).allSatisfy({ $0 > join }) {
                 // Rows were saved since we paged: the window moved newer; read further back.
                 AppLog.trace("history", "older page \(lids): all rows newer than join \(join) (rows saved since), reading further back")
-                offset += page.rows.count
+                offset = account.isOpenClaw ? page.nextOffset : offset + page.rows.count
                 continue
             }
             // No join (rows rewritten): keep only what is strictly older than what is shown.
@@ -378,11 +379,13 @@ extension LiveChatSession {
         var kept = rows
         // Same turn rule as the first page: don't split a turn when the cut keeps ≥ half (03 §4.4).
         var dropped = 0
-        if kept.count >= 4, let first = kept.firstIndex(where: { ["user", "system"].contains($0["role"]?.string ?? "") }),
+        let pageOffset = page.pagination?.offset ?? page.requestedOffset
+        let projected = account.isOpenClaw && page.nextOffset != pageOffset + page.rows.count
+        if !projected, kept.count >= 4, let first = kept.firstIndex(where: { ["user", "system"].contains($0["role"]?.string ?? "") }),
            first > 0, (kept.count - first) * 2 >= kept.count, page.possiblyTruncated {
             kept.removeFirst(first)
             dropped = first
-        } else if page.possiblyTruncated, let cut = savedTurnCut(kept) {
+        } else if !projected, page.possiblyTruncated, let cut = savedTurnCut(kept) {
             // [right-open] These rows begin inside a turn that a saved message on top already shows whole: that message
             // stays (a fold of the rows read here would put a piece of the turn in its place).
             if cut == kept.count {
@@ -426,8 +429,7 @@ extension LiveChatSession {
         }
         // Offsets: the page covers [offset, offset+count) from the newest end; its oldest kept row sits at
         // offset + count - 1 - dropped.
-        let pageOffset = page.pagination?.offset ?? page.requestedOffset
-        nextOffset = pageOffset + page.rows.count - dropped
+        nextOffset = projected ? page.nextOffset : pageOffset + page.rows.count - dropped
         oldestRowId = kept.lazy.compactMap(HistoryPage.rowId).first ?? oldestRowId
         kept.compactMap(HistoryPage.rowId).forEach { loadedRowIds.insert($0) }
         hasOlder = more
@@ -510,7 +512,7 @@ extension LiveChatSession {
                 added = Array(older.rows[..<at])
             } else if !older.rows.isEmpty, ids.compactMap({ $0 }).allSatisfy({ $0 > join }) {
                 // Rows were saved since the first read: the window moved newer; read further back.
-                p.nextOffset = (older.pagination?.offset ?? older.requestedOffset) + older.rows.count
+                p.nextOffset = client.account.isOpenClaw ? older.nextOffset : (older.pagination?.offset ?? older.requestedOffset) + older.rows.count
                 page.pagination = p
                 continue
             } else {
@@ -571,22 +573,24 @@ extension LiveChatSession {
         if refreshTask != nil {
             AppLog.trace("history", "tail read \(logIds) asked while one runs: one more pass after it (force=\(force || refreshAgainForce))")
             // One more pass after this one; a forced request stays forced (a turn-end or watchdog read is never a probe).
-            refreshAgain = true
+            refreshAgainRevision = terminalRevision
             refreshAgainForce = refreshAgainForce || force
             return
         }
         refreshGeneration += 1
-        let generation = refreshGeneration
+        // A foreign prompt read may be scheduled before complete but first run after
+        // it. Fence at scheduling time as well as across the network await.
+        let generation = refreshGeneration, revision = terminalRevision
         refreshTask = Task { [weak self] in
             guard let self else { return }
-            await self.refreshTail(force: force)
+            if revision == self.terminalRevision { await self.refreshTail(force: force) }
             guard generation == self.refreshGeneration else { return }
             self.refreshTask = nil
-            if self.refreshAgain {
+            if let revision = self.refreshAgainRevision {
                 let again = self.refreshAgainForce
-                self.refreshAgain = false
+                self.refreshAgainRevision = nil
                 self.refreshAgainForce = false
-                self.startRefresh(force: again)
+                if revision == self.terminalRevision { self.startRefresh(force: again) }
             }
         }
     }
@@ -607,29 +611,41 @@ extension LiveChatSession {
         // The reconnect's and the watchdog's reads run beside the one-at-a-time refresh: one that started later and has
         // already been applied holds newer rows, so this one is dropped instead of cutting them away.
         tailReadSerial += 1
-        let serial = tailReadSerial
+        let serial = tailReadSerial, terminal = terminalRevision, epoch = heldEpoch
+        let version = seed == nil && observedChange?.stored == stored ? observedChange?.version : nil
+        func fresh() -> Bool {
+            !Task.isCancelled && isCurrent() && readSessionId == stored && terminal == terminalRevision &&
+                epoch == heldEpoch && serial > tailReadApplied
+        }
+        func unchanged(_ page: HistoryPage) {
+            tailReadApplied = serial
+            tailReadFailures = 0
+            lastSyncAt = Date()
+            noteStoredRows(page.rows)
+            reportSeenAfterLeaving()
+            reconcileGap(stored: stored, version: version)
+        }
         let shownMatchesSync = lastSyncIds == messages.map(\.id)
         let probeServes = shownMatchesSync || (lastSyncAt.map { Date().timeIntervalSince($0) < 5 } ?? false)
         var seeded: (HistoryPage, HydratedPage, usedPlugin: Bool)?
         if let seed, !turn.busy, turn.streamId == nil { seeded = await seed.value }
+        guard fresh() else { return }
         if !force, let signature = newestSignature, probeServes, let (page, _, _) = seeded {
             // The seed's newest row answers what the limit-1 probe would.
             if page.isLatestTail, let row = page.rows.last, HistoryAPI.signature(row) == signature {
                 AppLog.trace("history", "tail read \(lids): seed's newest row is the one shown, nothing new")
-                lastSyncAt = Date()
-                noteStoredRows(page.rows)
-                reportSeenAfterLeaving()
+                unchanged(page)
                 return
             }
             AppLog.trace("history", "tail read \(lids): seed's newest row differs from the one shown, applying it")
         } else if !force, let signature = newestSignature, probeServes {
             let probe = HistoryRequest(storedSessionId: stored, profile: profileParam, limit: 1)
-            if let (page, _) = try? await HistoryAPI.fetch(client: client, request: probe, features: features),
+            let result = try? await HistoryAPI.fetch(client: client, request: probe, features: features)
+            guard fresh() else { return }
+            if let (page, _) = result,
                page.isLatestTail, let row = page.rows.last, HistoryAPI.signature(row) == signature {
                 AppLog.trace("history", "tail probe \(lids): newest row \(HistoryPage.rowId(row).map(String.init) ?? "-") is the one shown, nothing new, \(AppLog.ms(since: tailStart)) ms")
-                lastSyncAt = Date()
-                noteStoredRows(page.rows)
-                reportSeenAfterLeaving()
+                unchanged(page)
                 return
             }
             AppLog.trace("history", "tail probe \(lids): newest row changed (or probe failed), reading 24")
@@ -645,12 +661,12 @@ extension LiveChatSession {
         if let seeded { read = seeded } else {
             read = try? await HistoryAPI.fetchAndFold(client: client, request: small, features: features, cut: false)
         }
+        guard fresh() else { return }
         guard var (page, folded, _) = read else {
             tailReadFailures += 1
             AppLog.note("history", "tail read \(lids): 24-row read failed, \(AppLog.ms(since: tailStart)) ms; nothing changed")
             return
         }
-        tailReadFailures = 0
         var readFailed = false
         if page.possiblyTruncated && !reach(page.rows) {
             // The 24 rows don't reach the newest turn: read 120. If that read fails, the 24 rows are still the newest truth.
@@ -677,11 +693,8 @@ extension LiveChatSession {
             trimmed = start
         }
         if grew || trimmed > 0 { folded = await LiveChatSession.foldOffMain(page.rows, accountId: account.id) }
-        guard isCurrent() else { AppLog.trace("history", "tail read \(lids): superseded by a newer reconnect, dropped"); return }
-        guard serial > tailReadApplied else {
-            AppLog.trace("history", "tail read \(lids): a read started after it was applied first, dropped (\(serial) ≤ \(tailReadApplied))")
-            return
-        }
+        guard fresh() else { return }
+        tailReadFailures = 0
         tailReadApplied = serial
         let tailIds = page.rows.compactMap(HistoryPage.rowId)
         AppLog.trace("history", "tail read \(lids): \(page.rows.count) rows (\(tailIds.first.map(String.init) ?? "-")…\(tailIds.last.map(String.init) ?? "-")), grew=\(grew), \(trimmed) leading rows trimmed, more=\(page.possiblyTruncated), busy=\(turn.busy), seed=\(seeded != nil), \(AppLog.ms(since: tailStart)) ms")
@@ -697,6 +710,7 @@ extension LiveChatSession {
         let previousMessages = messages
         let before = messages.count
         let keptOlder = replaceTranscript(with: folded, replaceAll: false)
+        if !cutsLiveTurn, page.isLatestTail, !readFailed { reconcileGap(stored: stored, version: version) }
         if ThreadRules.hasNewFinishedReply(before: previousMessages, after: messages) { onMainReplyLanded?() }   // [threads] §9
         settleLostSends()                               // [sessions-m9] a marked send the page now holds did arrive
         AppLog.trace("history", "tail read applied \(lids): \(before) → \(messages.count) rows, \(keptOlder ? "older rows kept" : "page replaced the screen, paging restarts at offset \(page.nextOffset)")")
@@ -785,8 +799,11 @@ extension LiveChatSession {
         checkExternalWork("first page")                 // [external-turn]
     }
 
-    /// The turn's end read waits 1.2 s so the gateway's last `sessions.changed` produces one read (03 §4.6).
+    /// Coalesce same-turn signals on the next main-actor pass. The normal signature probe
+    /// avoids fetching a whole page if the tail was already reconciled.
     func scheduleTurnEndRead(force: Bool = false) {
+        changedPassTask?.cancel(); changedPassTask = nil; targetedPassOwed = false
+        if turnEndTask != nil && !force { return }
         turnEndTask?.cancel()
         let delay = turnEndReadDelay
         turnEndTask = Task { [weak self] in
@@ -804,27 +821,106 @@ extension LiveChatSession {
     /// that run saves is only announced by `sessions.changed`, and a read must not cut it as part of our turn.
     var turnNotOnGateway: Bool { turn.waitingForOwner != nil }
 
+    /// A profile sequence versions notifications, not rows. Only a change naming this chat
+    /// bypasses the generic throttle; the history signature still decides whether rows differ.
+    func acceptChange(_ payload: JSONValue) -> Bool {
+        let delta = SessionsChangedDelta.read(payload)
+        let name = profile.isEmpty ? "default" : profile
+        guard delta.fullRefresh != true, let stored = readSessionId else { scheduleChangedPass(); return true }
+        if let profiles = delta.profiles, !profiles.isEmpty, !profiles.contains(name) { return false }
+        guard let changes = delta.changes, !changes.isEmpty else { scheduleChangedPass(); return true }
+        let matching = changes.filter { $0.profile == name }
+        if matching.contains(where: { $0.fullRefresh || $0.sessionIds == nil }) { scheduleChangedPass(); return true }
+        let targets = matching.filter { change in
+            change.sessionIds?.contains(where: { $0 == stored || $0 == storedSessionId }) == true
+        }
+        guard let version = targets.map(\.seq).max() else { return false }
+        guard version > 0 else { scheduleChangedPass(); return true }
+        if let cursor = observedChange, cursor.stored == stored, version <= cursor.version { return false }
+        observedChange = (stored, version)
+        requestGapRead()
+        return true
+    }
+
+    private var outstandingGap: Bool {
+        guard let stored = readSessionId else { return false }
+        if foreignRowHint?.stored == stored { return true }
+        guard let seen = observedChange, seen.stored == stored else { return false }
+        return changeCursor?.stored != stored || (changeCursor?.version ?? 0) < seen.version
+    }
+
+    func requestGapRead() {
+        if gapRetry == nil, !turn.busy || turnNotOnGateway { scheduleChangedPass(targeted: true) }
+        retryOutstandingGap()
+    }
+
+    /// One trailing retry survives cancelled passes, concurrent reads, delayed persistence
+    /// and busy cuts. Repeated notifications cannot reset the backoff or stack timers.
+    func retryOutstandingGap() {
+        guard outstandingGap else {
+            gapRetry?.cancel(); gapRetry = nil; gapBackoff = 0
+            return
+        }
+        guard observing, gapRetry == nil, !chatGone else { return }
+        let delay = 250 << gapBackoff
+        gapRetry = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.gapRetry = nil
+            guard self.observing, self.outstandingGap else { return }
+            self.gapBackoff = min(6, self.gapBackoff + 1)
+            if self.openSettled, !self.reconnectOwnsTail, self.turnEndTask == nil,
+               self.changedPassTask == nil, self.refreshTask == nil, !self.turn.busy || self.turnNotOnGateway {
+                self.lastTargetedPass = Date()
+                self.startRefresh(force: self.foreignRowHint?.stored == self.readSessionId)
+            }
+            self.retryOutstandingGap()
+        }
+    }
+
+    private func reconcileGap(stored: String, version: Int?) {
+        guard !turn.busy && turn.streamId == nil || turnNotOnGateway else { return }
+        if let version, changeCursor?.stored != stored || version > (changeCursor?.version ?? 0) {
+            changeCursor = (stored, version)
+        }
+        if let hint = foreignRowHint, hint.stored == stored,
+           (OpenJoint.savedThrough(messages, meta: metaById) ?? 0) >= hint.row { foreignRowHint = nil }
+        retryOutstandingGap()
+    }
+
     /// `sessions.changed`: one open-chat pass per 10 s (leading edge when the gap has passed, else one trailing
     /// pass), none while our own turn runs or off screen; a read since the turn ended serves for 12 s (03 §7.7).
-    func scheduleChangedPass() {
-        // The turn-end read is owed (1.2 s after the turn ended): it is the one read for this tick too (03 §4.6).
-        guard observing, openSettled, changedPassTask == nil, turnEndTask == nil else { return }
-        if reconnectOwnsTail { return }      // [offline] §6.5: the reconnect's own read is the one for this tick
+    func scheduleChangedPass(targeted: Bool = false) {
+        guard observing, openSettled, turnEndTask == nil, !reconnectOwnsTail else { return }
+        if targeted && !targetedPassOwed {
+            changedPassTask?.cancel(); changedPassTask = nil
+            targetedPassOwed = true
+        }
+        guard changedPassTask == nil else { return }
         let gap = changedPassGap
         let now = Date()
         // [log review 2026-11-18] A new chat's reads answered "Session not found" every ten seconds until its first
         // turn was saved: reads that keep failing wait longer each time.
         let gapSeconds = (Double(gap.components.seconds) + Double(gap.components.attoseconds) / 1e18) * Double(1 << min(tailReadFailures, 3))
-        let wait = lastChangedPassAt.map { max(0, gapSeconds - now.timeIntervalSince($0)) } ?? 0
+        let fast = targeted && tailReadFailures == 0
+        let previous = fast ? lastTargetedPass : lastChangedPassAt
+        let interval = fast ? min(1, gapSeconds) : gapSeconds
+        let wait = previous.map { max(0, interval - now.timeIntervalSince($0)) } ?? 0
         changedPassTask = Task { [weak self] in
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard let self, !Task.isCancelled else { return }
             self.changedPassTask = nil
-            guard self.observing, !self.turn.busy || self.turnNotOnGateway, self.turnEndTask == nil else { return }
-            if let read = self.lastTurnEndReadAt, Date().timeIntervalSince(read) < 12 { return }
+            self.targetedPassOwed = false
+            guard self.observing, !self.reconnectOwnsTail, !self.turn.busy || self.turnNotOnGateway, self.turnEndTask == nil else { return }
+            if !targeted, let read = self.lastTurnEndReadAt, Date().timeIntervalSince(read) < 12 { return }
+            if targeted { self.lastTargetedPass = Date() }
             AppLog.trace("history", "sessions.changed pass \(self.logIds): tail read")
             self.lastChangedPassAt = Date()
-            self.startRefresh(force: false)
+            // A scoped final row beyond the screen proves a gap; skip the limit-one probe.
+            let hint = self.foreignRowHint
+            let knownGap = targeted && hint?.stored == self.readSessionId &&
+                (hint?.row ?? 0) > (OpenJoint.savedThrough(self.messages, meta: self.metaById) ?? 0)
+            self.startRefresh(force: knownGap)
         }
     }
 
@@ -863,6 +959,7 @@ extension LiveChatSession {
         }
         if let inflight = snap["inflight"]?.object { graftInflightTurn(inflight, running: running) }
         if let queued = snap["queued"]?["user"]?.nonEmptyString,
+           !hasQueuedPreview(queued),
            !messages.suffix(3).contains(where: { $0.role == .user && Hydration.userDisplayKey($0.plainText) == Hydration.userDisplayKey(queued) }) {
             localCounter += 1
             AppLog.trace("turn", "snapshot \(logIds): gateway's queued prompt not shown, bubble added")
@@ -874,6 +971,9 @@ extension LiveChatSession {
 
     private func graftInflightTurn(_ inflight: [String: JSONValue], running: Bool) {
         flushDeltas()
+        if running, let kind = inflight["display_kind"]?.nonEmptyString {
+            turn.reportingHelper = kind == "async_delegation_complete"
+        }
         let corrections = InflightCorrections(inflight)
         if let user = inflight["user"]?.nonEmptyString, let note = Self.inflightNote(user, inflight) {
             if running { turn.inflightUserKey = Hydration.userDisplayKey(user) }
@@ -1063,6 +1163,10 @@ extension LiveChatSession {
         if let held = heldEpoch, let epoch, held != epoch {   // backend restarted: replay impossible
             AppLog.trace("chat", "ready \(logIds): replay epoch changed (gateway restarted), cursor \(lastSeq.map(String.init) ?? "-") dropped, side tasks lost")
             lastSeq = nil
+            observedChange = nil; gapRetry?.cancel(); gapRetry = nil; gapBackoff = 0
+            changeCursor = nil; lastTargetedPass = nil; lastCompletedRow = nil
+            foreignRowHint = nil; turnCursor = nil; previousTurnCursor = nil
+            invalidateIdleProbe()
             sideTasksLost()                                  // and a /btw or /bg that was out died with it
         }
         if let epoch { heldEpoch = epoch }
@@ -1096,7 +1200,7 @@ extension LiveChatSession {
         // [perf] An idle chat with no cursor reads its tail by REST after the activate anyway: that read (plain REST, no
         // socket needed) starts now and runs beside the activate round trip. Applied only on fresh state (`refreshTail`).
         var prefetch: TailSeed?
-        let prefetchStored = readSessionId
+        let prefetchStored = readSessionId, prefetchTerminal = terminalRevision, prefetchApplied = tailReadApplied
         if lastSeq == nil, !firstPageOwed, let stored = prefetchStored, !turn.busy, turn.streamId == nil, !menus.wholeReloadOwed {
             let request = HistoryRequest(storedSessionId: stored, profile: profileParam, limit: 24)
             let client = client, features = perfFeatures
@@ -1120,7 +1224,11 @@ extension LiveChatSession {
                     } else if !turn.busy { turn.idleConfirmed = true }
                 }
                 if turn.busy, isLive { armWatchdog() }
-                if !turn.busy { scheduleQueueDrain(after: turn.idleConfirmed ? .zero : queueDrainFallback) }
+                if turn.busy {
+                    drainQueueHead()
+                } else {
+                    scheduleQueueDrain(after: turn.idleConfirmed ? .zero : queueDrainFallback, checkIdle: true)
+                }
                 scheduleFlush()
                 // A reply that finished while the link was paused left no frame. With no read of the tail here, read it
                 // now, not 1.2 s on (build 292: the screen showed it only after a reopen); forced when the turn was
@@ -1146,7 +1254,7 @@ extension LiveChatSession {
                 AppLog.trace("chat", "reconnect activate \(logIds): running=\(snapshot?["running"]?.bool == true), \(snapshot?["session_id"]?.nonEmptyString.map { $0 != rid ? "new runtime \(AppLog.tag($0))" : "same runtime" } ?? "same runtime")")
                 if let r = snapshot?["session_id"]?.nonEmptyString, r != rid { bindRuntime(snapshot!) }
                 else {
-                    if let snapshot { activityBound(snapshot, runtimeId: rid) }      // [activity] rebound: re-read
+                    if let snapshot { applyServerQueue(from: snapshot); activityBound(snapshot, runtimeId: rid) }      // [activity] rebound: re-read
                     activated = true
                 }
                 releaseActivateHeld()
@@ -1298,7 +1406,8 @@ extension LiveChatSession {
             if !firstPageOwed {
                 // The early read serves only when nothing moved under it: same stored chat, and no turn running or just
                 // ended with a reply the page may predate (those read now; the 1.2 s look-again covers the rest).
-                let seedFits = readSessionId == prefetchStored && snapshot?["running"]?.bool != true
+                let seedFits = prefetchTerminal == terminalRevision && prefetchApplied == tailReadApplied &&
+                    readSessionId == prefetchStored && snapshot?["running"]?.bool != true
                     && (snapshot?["inflight"]?["assistant"]?.string ?? "").isEmpty
                 AppLog.trace("history", "reconnect \(logIds): REST tail read (force=\(!idleUnchanged), seed \(prefetch == nil ? "none" : seedFits ? "used" : "unfit"), ended=\(ended))")
                 await refreshTail(force: !idleUnchanged, isCurrent: current, seed: seedFits ? prefetch : nil)
@@ -1446,7 +1555,10 @@ extension LiveChatSession {
                 }
             }
             scheduleFlush()
-            scheduleQueueDrain(after: queueDrainFallback)
+            if !turn.busy {
+                let confirmed = entry != nil && (status == "idle" || (status.isEmpty && entry?["running"]?.bool == false))
+                scheduleQueueDrain(after: confirmed ? .zero : queueDrainFallback)
+            }
             return
         }
         if !Task.isCancelled { watchdogTask = nil }

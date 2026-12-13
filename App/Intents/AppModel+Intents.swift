@@ -15,7 +15,7 @@ extension AppModel {
     }
 
     /// The account was activated (every launch, a fresh sign-in, a gateway switch).
-    func intentsDidActivate(_ account: GatewayAccount) {
+    func intentsDidActivate(_ account: GatewayAccount, refreshCatalog: Bool = true) {
         let stored = signIn.store.stored(account)
         let url = stored?.url ?? account.baseURL.absoluteString, username = stored?.username ?? account.username ?? ""
         let wiring = IntentsWiring.shared
@@ -46,7 +46,7 @@ extension AppModel {
         if let first = JobShortcutCatalog.jobs().first, !VoiceBotCatalog.sameAccount(first.account, VoiceBotCatalog.account(url: url, username: username)) {
             JobShortcutCatalog.clear()               // [shortcuts]
         }
-        intentsListsChanged()
+        if refreshCatalog { intentsListsChanged() }
         IntentsRuntime.shared.kick()                 // a request that launched the app
     }
 
@@ -120,15 +120,23 @@ extension AppModel {
     /// lists that never loaded).
     fileprivate var intentsTargets: [ShortcutTarget]? {
         guard account != nil else { return nil }
-        let bots = bots, sessions = sessions
+        let bots = routeBots, sessions = routeSessions
         if bots.isEmpty, sessions.isEmpty, (botStore?.phase ?? .none) < .slim { return nil }
         // UX study #265: group chats too (DECISION I7 waited only for them to exist), by their last message.
         let rooms = groupStore?.rooms ?? []
         let extra = rooms.map { ShortcutTarget(id: "room:" + $0.key, name: $0.name, kind: "room", group: $0.key) }
         var activity: [String: Double] = [:]
         for room in rooms { if let last = room.log.last { activity["room:" + room.key] = last.at / 1000 } }
+        // Carry the owner in the existing optional botKey field. A later list page
+        // may omit the chat or contain the same stored ID under another profile.
+        let owners = Dictionary(grouping: sessions, by: \.id)
         return ShortcutCatalogBuilder.targets(bots: bots, sessions: sessions, visits: IntentsWiring.shared.visits,
-                                              extra: extra, extraActivity: activity)
+                                              extra: extra, extraActivity: activity).compactMap { target in
+            guard target.kind == "session", let id = target.sessionId else { return target }
+            guard let rows = owners[id], let row = rows.first, rows.allSatisfy({ $0.profile == row.profile }) else { return nil }
+            return ShortcutTarget(id: target.id, name: target.name, kind: target.kind, sessionId: id,
+                                  botKey: VoiceBotCatalog.key(profile: row.profile))
+        }
     }
 
     /// A donated conversation the system handed back (§10.3): the path a tapped alert takes.

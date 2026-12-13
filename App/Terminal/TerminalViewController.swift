@@ -16,6 +16,7 @@
 
 import SwiftTerm
 import UIKit
+import UniformTypeIdentifiers
 
 final class TerminalViewController: UIViewController, TerminalViewDelegate {
     enum State: Equatable {
@@ -94,10 +95,13 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     static let background = UIColor(red: 0.075, green: 0.078, blue: 0.09, alpha: 1)
     static let foreground = UIColor(white: 0.9, alpha: 1)
 
-    /// Strips surrounding whitespace and rejects empty or multi-line input so an initial command never injects extra lines.
+    /// Strips surrounding whitespace and rejects empty input, multi-line strings, ASCII control characters,
+    /// and Unicode bidi/invisible formatting characters so an initial command cannot disguise or inject input.
     static func sanitizeInitialCommand(_ command: String?) -> String? {
-        guard let raw = command?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        guard let raw = command?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty, raw.count <= 300 else { return nil }
         guard !raw.contains(where: { $0.isNewline || $0 == "\0" }) else { return nil }
+        guard !ModelFallback.containsControlOrInvisibleCharacters(raw) else { return nil }
         return raw
     }
 
@@ -671,8 +675,32 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         guard tab.phase == .live, !relocked, let command = tab.pendingCommand else { return }
         tab.pendingCommand = nil
         tab.commandTask = nil
-        tab.connection?.send(Data((command + "\r").utf8))
-        AppLog.note("terminal", "ran initial command")
+        // SECURITY: Always require explicit user confirmation showing the exact command before writing `\r` to the PTY.
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "Run Command in Terminal?",
+            message: "Confirm running this command on \(HostWord.phrase):\n\n\(command)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            self?.focus()
+        })
+        alert.addAction(UIAlertAction(title: "Prefill Only", style: .default) { [weak self, weak tab] _ in
+            guard let self, let tab, tab.phase == .live, !self.relocked else { return }
+            tab.connection?.send(Data(command.utf8))
+            AppLog.note("terminal", "prefilled initial command without executing")
+            self.focus()
+        })
+        let run = UIAlertAction(title: "Run Command", style: .default) { [weak self, weak tab] _ in
+            guard let self, let tab, tab.phase == .live, !self.relocked else { return }
+            tab.connection?.send(Data((command + "\r").utf8))
+            Haptics.play(.light)
+            AppLog.note("terminal", "ran confirmed initial command")
+            self.focus()
+        }
+        alert.addAction(run)
+        alert.preferredAction = run
+        present(alert, animated: true)
     }
 
     private func confirmOverflowCommand(_ command: String, in tab: TerminalTab) {
@@ -1284,17 +1312,15 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     private func paste(_ text: String) {
         guard isLive, !text.isEmpty else { return }
         let bracketed = terminal.terminalContentSnapshot(region: .history(maximumScrollbackRows: -1))?.inputState.bracketedPasteMode ?? false
-        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard !bracketed, lines.count > 1 else { return pasteNow(text) }
-        let count = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
-        let alert = UIAlertController(title: count == 1 ? "Paste and Run?" : "Paste \(count) Lines?",
-                                      message: "Each line runs as soon as it’s pasted, as if you typed it and pressed Return.",
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.focus() })
-        let go = UIAlertAction(title: "Paste", style: .default) { [weak self] _ in self?.pasteNow(text) }
-        alert.addAction(go)
-        alert.preferredAction = go
-        present(alert, animated: true)
+        guard let count = TerminalOSCPolicy.pasteLineCountNeedingConfirmation(text, bracketedPasteMode: bracketed) else {
+            return pasteNow(text)
+        }
+        guard presentedViewController == nil else { return }
+        TerminalOSCPolicy.presentMultiLinePasteAlert(lineCount: count, from: self, onConfirm: { [weak self] in
+            self?.pasteNow(text)
+        }, onCancel: { [weak self] in
+            self?.focus()
+        })
     }
 
     private func pasteNow(_ text: String) {
@@ -1506,9 +1532,10 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
 
     func setTerminalTitle(source: TerminalView, title: String) {
         guard let tab = tab(for: source) else { return }
-        tab.title = title
+        let clean = TerminalOSCPolicy.sanitizeTitle(title)
+        tab.title = clean
         strip.update(titles: tabTitles, current: current)
-        if tab === self.frontTab, !relocked { navigationItem.subtitle = title.isEmpty ? nil : title }
+        if tab === self.frontTab, !relocked { navigationItem.subtitle = clean.isEmpty ? nil : clean }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
@@ -1520,20 +1547,30 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     func scrolled(source: TerminalView, position: Double) {}
 
     func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-        UIApplication.shared.open(url)
+        guard !relocked, source === terminal, presentedViewController == nil else { return }
+        guard let url = TerminalOSCPolicy.validatedOpenLink(link) else { return }
+        TerminalOSCPolicy.presentOpenLinkAlert(for: url, from: self) { [weak self] in self?.focus() }
     }
 
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
-    /// A program in the shell copied (OSC 52: tmux, vim, `pbcopy` stand-ins): onto this device's clipboard.
+    /// A program in the shell copied (OSC 52: tmux, vim, `pbcopy` stand-ins): require confirmation and write local-only.
     func clipboardCopy(source: TerminalView, content: Data) {
-        guard !relocked, source === terminal else { return }
-        guard let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
-        UIPasteboard.general.string = text
-        AppLog.trace("terminal", "a program copied \(content.count) bytes")
-        // Audit 09-20: never in silence, since the clipboard it replaced may go on to the Mac (Universal Clipboard).
-        HQToast.copied("Copied by the Shell", in: self)
+        guard !relocked, source === terminal, presentedViewController == nil else { return }
+        guard let text = TerminalOSCPolicy.validatedClipboardPayload(content) else {
+            AppLog.trace("terminal", "refused OSC 52 copy (\(content.count) bytes)")
+            return
+        }
+        TerminalOSCPolicy.presentClipboardCopyAlert(for: text, byteCount: content.count, from: self, onConfirm: { [weak self] in
+            TerminalOSCPolicy.copyLocalOnly(text)
+            AppLog.trace("terminal", "a program copied \(content.count) bytes (local-only)")
+            if let self {
+                HQToast.copied("Copied by the Shell", in: self)
+                self.focus()
+            }
+        }, onCancel: { [weak self] in
+            self?.focus()
+        })
     }
 }
 
@@ -1596,6 +1633,7 @@ final class HQTerminalView: TerminalView {
         var options = TerminalOptions.default
         options.cursorStyle = .steadyBlock
         options.scrollback = 5000
+        options.maximumOscBytes = TerminalOSCPolicy.maximumOscBytes
         super.init(frame: frame, font: font, options: options)
         pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
         reportsTextBeforeInput = true   // a held delete keeps repeating (see hasText)
@@ -1665,6 +1703,14 @@ final class TerminalTextController: UIViewController {
         textView.isSelectable = true
         textView.text = text
         textView.font = TerminalSettings.font()
+        if TerminalSettings.face == .hack {
+            Task { [weak self] in
+                await TerminalSettings.prepareFont(.hack)
+                guard let self, TerminalSettings.face == .hack else { return }
+                let resolved = TerminalSettings.font()
+                if textView.font != resolved { textView.font = resolved }
+            }
+        }
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(12), bottom: dp(24), right: dp(12))
         textView.accessibilityIdentifier = "terminal.text"
@@ -1741,5 +1787,141 @@ enum TerminalConsentWords {
         }
         out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
         return out
+    }
+}
+
+/// Security boundaries shared by Hermes Terminal and OpenClaw Terminal for OSC 0/2/8/52 and multi-line paste.
+nonisolated enum TerminalOSCPolicy {
+    static let maximumOscBytes = 128 * 1024
+    static let maximumClipboardBytes = 64 * 1024
+    static let maximumTitleLength = 120
+
+    static func isDisallowedScalar(_ scalar: UnicodeScalar) -> Bool {
+        let v = scalar.value
+        if v <= 0x1F || (v >= 0x7F && v <= 0x9F) { return true }
+        if v == 0x00AD || v == 0x061C || v == 0xFEFF { return true }
+        if (0x200B...0x200F).contains(v) { return true }
+        if (0x2028...0x202E).contains(v) { return true }
+        if (0x2060...0x2069).contains(v) { return true }
+        return false
+    }
+
+    static func sanitizeTitle(_ raw: String, maxLength: Int = maximumTitleLength) -> String {
+        guard maxLength > 0 else { return "" }
+        var cleaned = String()
+        cleaned.reserveCapacity(min(raw.count, maxLength))
+        var lastWasSpace = true
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if v == 0x09 || v == 0x0A || v == 0x0D || v == 0x20 || v == 0x2028 || v == 0x2029 {
+                if !lastWasSpace {
+                    cleaned.append(" ")
+                    lastWasSpace = true
+                }
+                continue
+            }
+            if isDisallowedScalar(scalar) { continue }
+            cleaned.append(Character(scalar))
+            lastWasSpace = false
+        }
+        let trimmed = cleaned.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count > maxLength else { return trimmed }
+        return String(trimmed.prefix(maxLength)).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func validatedOpenLink(_ raw: String) -> URL? {
+        guard !raw.isEmpty, raw.utf8.count <= 4096 else { return nil }
+        guard !raw.unicodeScalars.contains(where: isDisallowedScalar) else { return nil }
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    static func displayDestination(for url: URL) -> String {
+        let host = sanitizeTitle(url.host ?? "", maxLength: 120)
+        let full = sanitizeTitle(url.absoluteString, maxLength: 300)
+        if host.isEmpty { return full }
+        return "\(host)\n\n\(full)"
+    }
+
+    static func validatedClipboardPayload(_ content: Data, maxBytes: Int = maximumClipboardBytes) -> String? {
+        guard !content.isEmpty, content.count <= maxBytes else { return nil }
+        guard let text = String(data: content, encoding: .utf8), !text.isEmpty else { return nil }
+        return text
+    }
+
+    static func clipboardPreview(_ text: String, maxLength: Int = 140) -> String {
+        let clean = sanitizeTitle(text, maxLength: maxLength)
+        if text.count > maxLength && !clean.isEmpty {
+            return clean + "…"
+        }
+        return clean
+    }
+
+    static func pasteLineCountNeedingConfirmation(_ text: String, bracketedPasteMode: Bool) -> Int? {
+        guard !bracketedPasteMode, !text.isEmpty else { return nil }
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.count > 1 else { return nil }
+        let count = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
+        return max(1, count)
+    }
+
+    @MainActor static func copyLocalOnly(_ text: String) {
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true]
+        )
+    }
+
+    @MainActor static func presentOpenLinkAlert(for url: URL, from host: UIViewController, onCancel: (() -> Void)? = nil) {
+        let alert = UIAlertController(
+            title: "Open Link from Terminal?",
+            message: displayDestination(for: url),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in onCancel?() })
+        let open = UIAlertAction(title: "Open", style: .default) { [weak host] _ in
+            guard let host else { return }
+            LinkOpener.open(url, from: host)
+        }
+        alert.addAction(open)
+        alert.preferredAction = open
+        host.present(alert, animated: true)
+    }
+
+    @MainActor static func presentClipboardCopyAlert(for text: String, byteCount: Int, from host: UIViewController,
+                                                     onConfirm: @escaping () -> Void, onCancel: (() -> Void)? = nil) {
+        let preview = clipboardPreview(text)
+        let sizeText = ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .memory)
+        let message = preview.isEmpty
+            ? "A program in the terminal wants to copy \(sizeText) to this device’s clipboard (local only)."
+            : "A program in the terminal wants to copy \(sizeText) to this device’s clipboard (local only):\n\n\(preview)"
+        let alert = UIAlertController(
+            title: "Allow Shell to Copy?",
+            message: message,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in onCancel?() })
+        let copy = UIAlertAction(title: "Copy", style: .default) { _ in onConfirm() }
+        alert.addAction(copy)
+        alert.preferredAction = copy
+        host.present(alert, animated: true)
+    }
+
+    @MainActor static func presentMultiLinePasteAlert(lineCount: Int, from host: UIViewController,
+                                                      onConfirm: @escaping () -> Void, onCancel: (() -> Void)? = nil) {
+        let alert = UIAlertController(
+            title: lineCount == 1 ? "Paste and Run?" : "Paste \(lineCount) Lines?",
+            message: "Each line runs as soon as it’s pasted, as if you typed it and pressed Return.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in onCancel?() })
+        let go = UIAlertAction(title: "Paste", style: .default) { _ in onConfirm() }
+        alert.addAction(go)
+        alert.preferredAction = go
+        host.present(alert, animated: true)
     }
 }

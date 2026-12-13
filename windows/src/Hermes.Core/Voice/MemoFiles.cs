@@ -61,26 +61,74 @@ public sealed class MemoPaths(string supportBase, string cachesBase, IMemoFolder
     public string NewRecording(string key, string ext) =>
         Path.Combine(Memos(key), Guid.NewGuid().ToString().ToUpperInvariant(), $"{RecordingName}.{ext}");
 
-    /// A path this device owns (under memos/): a local file, never a gateway path.
-    public bool IsLocal(string path)
+    /// A path this device owns (under memos/): canonicalized, no `..`/UNC/device/symlink escape, never a gateway path.
+    public bool IsLocal(string path) => IsUnderDirectory(path, MemosRoot);
+
+    /// True if `path` is a non-UNC, non-traversal path whose canonical and symlink-resolved forms both stay strictly
+    /// inside `root` (trailing-separator prefix check: `OrdinalIgnoreCase` on Windows, `Ordinal` on Unix).
+    internal static bool IsUnderDirectory(string path, string root)
     {
-        foreach (var root in new[] { MemosRoot, Real(MemosRoot) })
-            if (path.StartsWith(root + "/", StringComparison.Ordinal) || path.StartsWith(root + "\\", StringComparison.Ordinal))
-                return true;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(root)) return false;
+        if (IsUncOrDevicePath(path) || HasTraversalSegment(path)) return false;
+        var normalizedInput = NormalizeSeparators(path);
+        if (!Path.IsPathRooted(normalizedInput)) return false;
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var fullPath = Path.GetFullPath(normalizedInput);
+            var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(NormalizeSeparators(root)));
+            var realRoot = Path.TrimEndingDirectorySeparator(Real(fullRoot));
+            if (!StartsWithDirectory(fullPath, fullRoot, comparison) && !StartsWithDirectory(fullPath, realRoot, comparison))
+                return false;
+            var realPath = Real(fullPath);
+            return StartsWithDirectory(realPath, realRoot, comparison);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsUncOrDevicePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0')) return true;
+        var trimmed = path.TrimStart();
+        return trimmed.Length >= 2 && (trimmed[0] is '\\' or '/') && (trimmed[1] is '\\' or '/');
+    }
+
+    private static bool HasTraversalSegment(string path)
+    {
+        foreach (var segment in path.Split(['/', '\\']))
+            if (segment == "..") return true;
         return false;
+    }
+
+    private static string NormalizeSeparators(string path) =>
+        Path.DirectorySeparatorChar == '/' ? path.Replace('\\', '/') : path.Replace('/', '\\');
+
+    private static bool StartsWithDirectory(string fullPath, string directoryRoot, StringComparison comparison)
+    {
+        var prefix = directoryRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? directoryRoot
+            : directoryRoot + Path.DirectorySeparatorChar;
+        return fullPath.StartsWith(prefix, comparison);
     }
 
     /// A recording's path in this install. The app's data folder can move (a reinstall, a moved profile on Windows; an
     /// update on iOS), so a path saved by an earlier launch is rebuilt under today's memos folder (everything after its
-    /// last "/memos/").
+    /// last "/memos/"). Rejects traversal, rooted escapes, UNC/device paths, and anything outside `MemosRoot`.
     public string Rebase(string path)
     {
-        if (File.Exists(path)) return path;
-        var at = Math.Max(path.LastIndexOf("/memos/", StringComparison.Ordinal), path.LastIndexOf("\\memos\\", StringComparison.Ordinal));
-        if (at < 0) return path;
-        var tail = path[(at + "/memos/".Length)..].Split('/', '\\');
+        if (string.IsNullOrWhiteSpace(path) || IsUncOrDevicePath(path)) return "";
+        if (IsLocal(path) && File.Exists(path)) return path;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var at = Math.Max(path.LastIndexOf("/memos/", comparison), path.LastIndexOf("\\memos\\", comparison));
+        if (at < 0) return "";
+        var tail = path[(at + "/memos/".Length)..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (tail.Length == 0 || tail.Any(seg => seg is "." or ".." || seg.Contains(':') || Path.IsPathRooted(seg)))
+            return "";
         var moved = Path.Combine([MemosRoot, .. tail]);
-        return File.Exists(moved) ? moved : path;
+        return IsLocal(moved) && File.Exists(moved) ? moved : "";
     }
 
     /// Creates `folder` if needed and protects it (and so everything in it), every time.
@@ -125,8 +173,9 @@ public sealed class MemoPaths(string supportBase, string cachesBase, IMemoFolder
     public void Remove(string path)
     {
         if (!IsLocal(path)) return;
-        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        var folder = Path.GetDirectoryName(path);
+        var canonical = Path.GetFullPath(NormalizeSeparators(path));
+        try { File.Delete(canonical); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        var folder = Path.GetDirectoryName(canonical);
         var account = folder is null ? null : Path.GetDirectoryName(folder);
         var root = account is null ? null : Path.GetDirectoryName(account);
         if (folder is null || root is null || !SamePath(root, MemosRoot)) return;
@@ -272,7 +321,7 @@ public sealed class MemoDraftStore
             var list = loaded[scope];
             // A draft whose recording is gone (cleared, a crash mid-save) is no draft.
             var kept = list.Select(d => d with { Memo = d.Memo with { Path = paths.Rebase(d.Memo.Path) } })
-                .Where(d => File.Exists(d.Memo.Path)).ToList();
+                .Where(d => d.Memo.Path.Length > 0 && paths.IsLocal(d.Memo.Path) && File.Exists(d.Memo.Path)).ToList();
             if (!kept.SequenceEqual(list))
             {
                 changed = true;
@@ -471,43 +520,78 @@ public sealed class MemoPlaybackCache
 {
     public const int DefaultMaxFiles = 64;
     public const int DefaultMaxBytes = 128 << 20;
+    public const long DefaultMaxDownloadBytes = 50L << 20;
+
+    private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "m4a", "mp3", "wav", "ogg", "opus", "webm", "aac", "flac",
+    };
 
     public string Folder { get; }
     public int MaxFiles { get; }
     public int MaxBytes { get; }
+    public long MaxDownloadBytes { get; }
     private readonly MemoPaths _paths;
     private readonly object _gate = new();
     private readonly Dictionary<string, string> _aliases = [];
     private readonly Dictionary<string, Task<string>> _flights = [];
 
-    public MemoPlaybackCache(MemoPaths paths, string accountKey, int maxFiles = DefaultMaxFiles, int maxBytes = DefaultMaxBytes)
+    public MemoPlaybackCache(MemoPaths paths, string accountKey, int maxFiles = DefaultMaxFiles, int maxBytes = DefaultMaxBytes,
+        long maxDownloadBytes = DefaultMaxDownloadBytes)
     {
         _paths = paths;
         Folder = paths.Caches(accountKey);
         MaxFiles = maxFiles;
         MaxBytes = maxBytes;
+        MaxDownloadBytes = maxDownloadBytes > 0 ? maxDownloadBytes : DefaultMaxDownloadBytes;
     }
 
-    /// The cache file for a gateway path: <sha256(path)>.<lower-case extension>.
+    /// The cache file for a gateway path: <sha256(path)>.<allowlisted audio extension> (or no extension when the
+    /// path has none; disallowed or unsafe extensions default to `.m4a`).
     public string CacheUrl(string path)
     {
-        var ext = PathExtension(path).ToLowerInvariant();
+        var ext = SafeCacheExtension(path);
         return Path.Combine(Folder, MemoPaths.Hex(path) + (ext.Length == 0 ? "" : "." + ext));
     }
 
-    /// NSString.pathExtension: after the last "." of the last "/" component (none for ".name" or "name.").
+    /// Extracts and validates an audio extension from the last `/` or `\` component, rejecting invalid characters,
+    /// NTFS ADS colons (`:`), and any extension outside the strict audio allowlist (`m4a`, `mp3`, `wav`, `ogg`,
+    /// `opus`, `webm`, `aac`, `flac`). Returns `""` when absent or disallowed.
     internal static string PathExtension(string path)
     {
-        var name = path.TrimEnd('/');
-        name = name[(name.LastIndexOf('/') + 1)..];
+        var raw = RawExtension(path);
+        if (raw.Length == 0) return "";
+        foreach (var ch in raw)
+        {
+            if (ch == ':' || !char.IsAsciiLetterOrDigit(ch)) return "";
+        }
+        return AllowedAudioExtensions.Contains(raw) ? raw.ToLowerInvariant() : "";
+    }
+
+    /// Cache file extension: allowlisted audio extension as-is, `""` when the path had no extension, or `"m4a"` when
+    /// an untrusted/disallowed extension (e.g. `.exe`, `.bat`, NTFS ADS `:stream`) was supplied.
+    internal static string SafeCacheExtension(string path)
+    {
+        var raw = RawExtension(path);
+        if (raw.Length == 0) return "";
+        var allowed = PathExtension(path);
+        return allowed.Length > 0 ? allowed : "m4a";
+    }
+
+    private static string RawExtension(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return "";
+        var name = path.TrimEnd('/', '\\');
+        var sep = name.LastIndexOfAny(['/', '\\']);
+        if (sep >= 0) name = name[(sep + 1)..];
         var dot = name.LastIndexOf('.');
         return dot <= 0 || dot == name.Length - 1 ? "" : name[(dot + 1)..];
     }
 
-    /// A local file for `path` without the network: the file itself (local), an alias, or a cache hit (touched).
+    /// A local file for `path` without the network: the file itself (canonicalized local or temp), an alias, or a cache hit (touched).
     public string? Local(string path)
     {
-        if (_paths.IsLocal(path) || path.StartsWith(Path.GetTempPath(), StringComparison.Ordinal))
+        if (_paths.IsLocal(path) || MemoPaths.IsUnderDirectory(path, Path.GetTempPath()))
             return File.Exists(path) ? path : null;
         string? alias;
         lock (_gate) alias = _aliases.GetValueOrDefault(path);
@@ -538,7 +622,8 @@ public sealed class MemoPlaybackCache
         Evict();
     }
 
-    /// Downloads `path` (`GET /api/fs/download?path=&profile=`), one flight per path, written off the UI thread.
+    /// Downloads `path` (`GET /api/fs/download?path=&profile=`), one flight per path, streamed/bounded under
+    /// `MaxDownloadBytes` (default 50 MiB) off the UI thread.
     public Task<string> FetchAsync(string path, string? profile, IMemoGateway client)
     {
         if (Local(path) is { } hit) return Task.FromResult(hit);
@@ -547,22 +632,41 @@ public sealed class MemoPlaybackCache
             if (_flights.TryGetValue(path, out var running)) return running;
             var made = Task.Run(async () =>
             {
+                string? temp = null;
                 try
                 {
                     var query = new List<KeyValuePair<string, string>> { new("path", path) };
                     if (!string.IsNullOrEmpty(profile)) query.Add(new("profile", profile));
-                    var data = await client.RestAsync("GET", "/api/fs/download", query, null, CancellationToken.None);
-                    if (data.Length == 0) throw new GatewayException("http", "HTTP 204", 204, "empty");
                     _paths.Ensure(Folder);
                     var target = CacheUrl(path);
-                    var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    await File.WriteAllBytesAsync(temp, data);
+                    temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    if (client is HermesMemoGateway gw)
+                    {
+                        await gw.Session.DownloadToFileAsync("/api/fs/download", query, temp, MaxDownloadBytes, ct: CancellationToken.None);
+                        if (!File.Exists(temp) || new FileInfo(temp).Length == 0)
+                            throw new GatewayException("http", "HTTP 204", 204, "empty");
+                    }
+                    else
+                    {
+                        var data = await client.RestAsync("GET", "/api/fs/download", query, null, CancellationToken.None);
+                        if (data.Length == 0) throw new GatewayException("http", "HTTP 204", 204, "empty");
+                        if (data.LongLength > MaxDownloadBytes)
+                            throw new GatewayException("too-large", "The voice memo is too large.", 413);
+                        await File.WriteAllBytesAsync(temp, data);
+                    }
                     File.Move(temp, target, overwrite: true);
+                    temp = null;
                     Evict();
                     return target;
                 }
                 finally
                 {
+                    if (temp != null)
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
                     lock (_gate) _flights.Remove(path);
                 }
             });

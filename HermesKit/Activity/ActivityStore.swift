@@ -819,7 +819,8 @@ final class ActivityObservation {
     // MARK: Goal (§6)
 
     private func readControl(_ rid: String) {
-        guard !controlUnsupported, chats[rid]?.control.capability != .unsupported else { return }
+        // OpenClaw goals use sessions.goal.*, never the Hermes control snapshot.
+        guard !client.account.isOpenClaw, !controlUnsupported, chats[rid]?.control.capability != .unsupported else { return }
         Task { [weak self] in await self?.readControlNow(rid) }
     }
 

@@ -22,7 +22,8 @@ final class PromptSpyChat: ChatSessionModel, ChatPrompting {
     func start() {}
     func stopObserving() {}
     func loadOlder() {}
-    func send(_ text: String) {}
+    private(set) var sent: [String] = []
+    func send(_ text: String) { sent.append(text) }
     func stop() {}
 
     let link: PromptChatLink

@@ -361,7 +361,6 @@ struct MessagingRow: View {
 // MARK: - A platform's page
 
 struct MessagingPlatformView: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let model: MessagingModel
     let platformId: String
     @State private var advancedOpen = false
@@ -448,6 +447,7 @@ struct MessagingPlatformView: View {
                 }
                 ForEach(platform.keys) { key in keyRow(key, platform) }
             } header: { HQSectionLabel { Text("Keys") } }
+            .hqFormGroup(platform.keys.map { ($0.label, Self.value($0)) })
             if !platform.advancedKeys.isEmpty {
                 Section {
                     DisclosureGroup(isExpanded: $advancedOpen) {
@@ -455,6 +455,7 @@ struct MessagingPlatformView: View {
                     } label: {
                         Text("Advanced").foregroundStyle(Color.hqLabel)
                     }
+                    .hqFormGroup(platform.advancedKeys.map { ($0.label, Self.value($0)) })
                     .accessibilityIdentifier("messaging.advanced")
                 }
             }
@@ -520,23 +521,17 @@ struct MessagingPlatformView: View {
 
     @ViewBuilder
     private func keyRow(_ key: MessagingEnvVar, _ platform: MessagingPlatform) -> some View {
-        let value = Text(Self.value(key)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-        let content = HStack(spacing: dp(12)) {
+        let content = HStack(spacing: dp(8)) {
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(key.label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+                HQFormRow(value: Self.value(key), valueFont: Font.hq(.subheadline)) {
+                    Text(key.label).foregroundStyle(Color.hqLabel)
+                }
                 if !key.description.isEmpty {
                     Text(key.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // At the largest text sizes the value goes under the words instead of squeezing them.
-                if typeSize.isAccessibilitySize { value.fixedSize(horizontal: false, vertical: true) }
             }
-            Spacer(minLength: 8)
-            if !typeSize.isAccessibilitySize { value.lineLimit(1).layoutPriority(1) }
-            if !model.readOnly {
-                SettingsChevron()
-                    .accessibilityHidden(true)
-            }
+            if !model.readOnly { SettingsChevron().fixedSize() }
         }
         .padding(.vertical, dp(6))
         .contentShape(Rectangle())

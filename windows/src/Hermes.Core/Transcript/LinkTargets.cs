@@ -16,7 +16,7 @@ public enum LinkTargetKind
     Page,
     /// mailto:, tel:, sms:, facetime: — the system's own app.
     System,
-    /// A `file://` link: a file on the gateway computer, by its path; opened in the app's own viewer.
+    /// A file on the gateway computer, by its path. Never a Windows shell or browser URL.
     File,
     /// A page on the gateway computer itself (localhost, 127.0.0.0/8, ::1, 0.0.0.0).
     Loopback,
@@ -104,6 +104,8 @@ public static class LinkTargets
                 return new LinkTarget(LinkTargetKind.System, url);
             case "file":
                 return FilePath(url) is { } path ? new LinkTarget(LinkTargetKind.File, Path: path) : LinkTarget.Refused;
+            case "sandbox":
+                return SandboxPath(url.OriginalString) is { } file ? new LinkTarget(LinkTargetKind.File, Path: file) : LinkTarget.Refused;
             default:
                 return LinkTarget.Refused;
         }
@@ -114,6 +116,23 @@ public static class LinkTargets
         Uri.TryCreate(url, UriKind.Absolute, out var u) ? Target(u) : LinkTarget.Refused;
 
     private static readonly Regex WindowsDrive = new(@"^[A-Za-z]:[\\/]", RegexOptions.CultureInvariant);
+
+    /// A generated file in an assistant reply. Validate the original spelling before Uri folds
+    /// dot segments or interprets a host. Only the chat's authenticated gateway reads this path.
+    public static string? SandboxPath(string? raw)
+    {
+        const string prefix = "sandbox:";
+        if (raw == null || !raw.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            || Encoding.UTF8.GetByteCount(raw) > 4096 || raw.IndexOfAny(['?', '#']) >= 0
+            || raw.Contains("%2f", StringComparison.OrdinalIgnoreCase)) return null;
+        var path = raw[prefix.Length..];
+        if (path.StartsWith("///", StringComparison.Ordinal)) path = path[2..];
+        if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal)
+            || Artifacts.ArtifactCollector.PercentDecode(path) is not { } decoded
+            || decoded.Any(c => c is '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format)
+            || decoded[1..].Split('/').Any(part => part is "" or "." or "..")) return null;
+        return decoded;
+    }
 
     /// The path a `file://` link names on the gateway computer ("file:///Users/me/report.html", "file://localhost/…",
     /// "file:///C:/Users/me/report.html" → "C:/Users/me/report.html"); null for another computer's file or no path.

@@ -502,16 +502,15 @@ struct WebhookDetailView: View {
                         }
                     }
                 } header: { HQSectionLabel { Text("Webhook URL") } }
+                let details = facts(route)
                 Section {
-                    fact("Events", route.events.isEmpty ? "All Events" : route.events.joined(separator: ", "))
-                    fact("Deliver To", WebhookDeliver.label(route.deliver))
-                    if route.deliverOnly { fact("Deliver Payload Only", "Yes") }
-                    if !route.skills.isEmpty { fact("Skills", route.skills.joined(separator: ", ")) }
-                    fact("Secret", route.secretSet ? "Set" : "Not Set")
-                    if let created = route.createdAt {
-                        fact("Created", created.formatted(date: .abbreviated, time: .shortened))
+                    ForEach(details, id: \.title) { fact in
+                        InfoRow(fact.title, value: fact.value)
+                            .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
+                            .hqMacFormRowHeight()
                     }
                 }
+                .hqFormGroup(details.map { ($0.title, $0.value) })
                 if !route.description.isEmpty {
                     Section {
                         Text(route.description).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(6))
@@ -545,23 +544,18 @@ struct WebhookDetailView: View {
         }
     }
 
-    private func fact(_ title: String, _ value: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).foregroundStyle(Color.hqLabel)
-                Spacer(minLength: 12)
-                Text(value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
-            }
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text(title).foregroundStyle(Color.hqLabel)
-                Text(value).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-            }
+    private func facts(_ route: WebhookRoute) -> [(title: String, value: String)] {
+        var rows = [
+            ("Events", route.events.isEmpty ? "All Events" : route.events.joined(separator: ", ")),
+            ("Deliver To", WebhookDeliver.label(route.deliver))
+        ]
+        if route.deliverOnly { rows.append(("Deliver Payload Only", "Yes")) }
+        if !route.skills.isEmpty { rows.append(("Skills", route.skills.joined(separator: ", "))) }
+        rows.append(("Secret", route.secretSet ? "Set" : "Not Set"))
+        if let created = route.createdAt {
+            rows.append(("Created", created.formatted(date: .abbreviated, time: .shortened)))
         }
-        // [macpass-settings2] The Mac form's row height, as Bot Profiles' facts: the extra 4 pt made these rows a third
-        // taller than every other Settings row.
-        .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
-        .hqMacFormRowHeight()
-        .accessibilityElement(children: .combine)
+        return rows
     }
 }
 

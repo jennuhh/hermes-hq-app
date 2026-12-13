@@ -173,7 +173,11 @@ public sealed partial class ChatSession
         _ = why;   // the Mac's log line: Windows' Core keeps no chat trace here
         Changed?.Invoke();
         if ((was == null) != (source == null)) ExternalWorkChanged?.Invoke(source != null);
-        if (source == null && was != null && readAfter && !_closed) _ = RefreshQuietly();
+        if (source == null && was != null && !_closed)
+        {
+            if (readAfter) _ = RefreshQuietly();
+            if (_client.Rpc.SessionAuthority && !Busy) Outgoing.TurnEnded(confirmed: true);
+        }
     }
 
     /// A history read's rows: the newest stored time moves on; rows it hadn't seen may be another process's turn.

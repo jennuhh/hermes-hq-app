@@ -3,7 +3,120 @@
 
 import UIKit
 
+nonisolated enum IntentDisplay {
+    static func result(visible: Bool, gone: Bool) -> IntentsSessionOpen? {
+        if gone { return .gone }
+        return visible ? .opened : nil
+    }
+}
+
+extension Notification.Name {
+    static let intentTabsReady = Notification.Name("hq.intents.tabsReady")
+    static let intentChatChanged = Notification.Name("hq.intents.chatChanged")
+}
+
+/// Observe the actual terminal callback, including failures that never produce a
+/// visit. Forward launch restoration's callback and remove this hook on completion.
+@MainActor enum IntentOpenWatch {
+    static func terminal(_ live: LiveChatSession) -> IntentsSessionOpen? {
+        if live.chatGone { return .gone }
+        guard live.openFinished else { return nil }
+        return live.openError == nil && live.openSettled ? .opened : .failed
+    }
+
+    static func install(on live: LiveChatSession, receive: @escaping (IntentsSessionOpen) -> Void) {
+        if let result = terminal(live) { receive(result); return }
+        let previous = live.onOpenStateChange
+        live.onOpenStateChange = { [weak live] in
+            guard let live else { return }
+            if let result = terminal(live) {
+                live.onOpenStateChange = previous
+                receive(result)
+            }
+            previous?()
+        }
+    }
+}
+
 @MainActor final class LiveIntentsHost: IntentsHost {
+    @MainActor private final class TransitionGate { var waiting = false }
+
+    /// Register before sampling state, coalesce bursts, and tear down every observer on
+    /// success, timeout or task cancellation. No wakeups while a slow gateway is idle.
+    private func observe(until deadline: Double, transition: UIViewControllerTransitionCoordinator? = nil,
+                         ready: () -> Bool) async {
+        let (stream, events) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [.intentTabsReady, .intentChatChanged, SessionStrip.listChanged,
+                                          UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+                                          UIApplication.didEnterBackgroundNotification, UIWindow.didBecomeVisibleNotification]
+        let observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in events.yield(()) }
+        }
+        // A reference avoids mutating a captured local from an escaping transition completion.
+        let gate = TransitionGate()
+        if let transition {
+            gate.waiting = true
+            if !transition.animate(alongsideTransition: nil, completion: { _ in
+                gate.waiting = false
+                events.yield(())
+            }) { gate.waiting = false }
+        }
+        let delay = max(0, deadline - now())
+        let timeout = Task {
+            try? await Task.sleep(for: .milliseconds(delay))
+            events.finish()
+        }
+        defer {
+            observers.forEach { center.removeObserver($0) }
+            timeout.cancel()
+            events.finish()
+        }
+        events.yield(())
+        for await _ in stream {
+            if Task.isCancelled || (!gate.waiting && ready()) { return }
+        }
+    }
+
+    func waitForRoute(until deadline: Double, ready: () -> Bool) async {
+        guard !ready(), !Task.isCancelled, deadline > now() else { return }
+        await observe(until: deadline, ready: ready)
+    }
+
+    private func current(_ root: MainTabController, _ client: any GatewayClient, until deadline: Double) -> Bool {
+        !Task.isCancelled && isActive && isReady && now() < deadline && self.root === root &&
+            model?.client === client && model?.account?.id == client.account.id
+    }
+
+    private func displayed(_ screen: ChatViewController, root: MainTabController, until deadline: Double) async -> IntentsSessionOpen {
+        guard let live = screen.session as? LiveChatSession else { return .failed }
+        let transition = screen.transitionCoordinator ?? screen.navigationController?.transitionCoordinator
+        var displayed = false
+        IntentOpenWatch.install(on: live) { [weak self, weak live, weak screen, weak root] result in
+            NotificationCenter.default.post(name: .intentChatChanged, object: nil)
+            guard displayed, result != .opened, let self, let root, let live, let screen,
+                  self.root === root, self.model?.client === live.client, self.model?.account?.id == live.account.id,
+                  (screen.session as? LiveChatSession) === live, root.chatOnShow === screen,
+                  screen.viewIfLoaded?.window != nil else { return }
+            screen.showNotice(result == .gone ? IntentsText.chatGone() : IntentsText.chatDidNotOpen)
+        }
+        await observe(until: deadline, transition: transition) {
+            !self.current(root, live.client, until: deadline) || live.chatGone ||
+                (root.chatOnShow === screen && screen.viewIfLoaded?.window != nil)
+        }
+        guard current(root, live.client, until: deadline), (screen.session as? LiveChatSession) === live,
+              root.chatOnShow === screen, screen.viewIfLoaded?.window != nil,
+              screen.navigationController?.transitionCoordinator == nil else { return .failed }
+        if let result = IntentOpenWatch.terminal(live), result != .opened {
+            if result == .gone, let navigation = screen.navigationController, navigation.topViewController === screen {
+                navigation.popViewController(animated: false)
+            }
+            return result
+        }
+        displayed = true
+        return .opened
+    }
+
     private weak var model: AppModel?
 
     init(model: AppModel) { self.model = model }
@@ -37,13 +150,13 @@ import UIKit
         IntentsEvents.note(event)
     }
 
-    var isReady: Bool { model?.account != nil && root?.view.window != nil }
+    var isReady: Bool { model?.account != nil && model?.client != nil && root?.viewIfLoaded?.window != nil }
 
     var rosterLoaded: Bool { model?.botsLoaded ?? false }
 
     func bot(forKey key: String) -> Bot? {
         guard let profile = VoiceBotCatalog.profile(key: key) else { return nil }
-        return model?.bots.first { $0.id == profile }
+        return model?.routeBots.first { $0.id == profile }
     }
 
     func refreshRoster() async {
@@ -56,30 +169,35 @@ import UIKit
     // MARK: The bot's chat
 
     func openBotChat(_ bot: Bot) async throws -> (any IntentsChat)? {
-        guard let root else { return nil }
-        if let top = topChat(of: root), LiveIntentsChat.botProfile(top) == bot.id, settled(top) {
+        try await openBotChat(bot, until: now() + 10_000)
+    }
+
+    func openBotChat(_ bot: Bot, until deadline: Double) async throws -> (any IntentsChat)? {
+        guard let model, let root, let client = model.client, current(root, client, until: deadline) else { return nil }
+        func member() -> Bot? {
+            model.routeBots.first { $0.id == bot.id && $0.canonicalSessionId == bot.canonicalSessionId }
+        }
+        guard member() != nil else { return nil }
+        let key = bot.canonicalSessionId.map { RouteSession(client: client, profile: bot.id, stored: $0) }
+        if let key, await key.verify(timeout: (deadline - now()) / 1000) != .opened { return nil }
+        guard current(root, client, until: deadline), member() != nil else { return nil }
+        if let top = topChat(of: root), LiveIntentsChat.botProfile(top) == bot.id, settled(top),
+           let live = top.session as? LiveChatSession, live.client === client, live.account.id == client.account.id,
+           key?.matches(live) == true {
+            guard await displayed(top, root: root, until: deadline) == .opened else { return nil }
             return LiveIntentsChat(screen: top)
         }
-        // As a tapped alert does (`openNotifiedChat`): whatever is presented goes, the Bots tab shows its list. A sheet
-        // holding unsaved edits asks first (UX study #263); kept, the chat doesn't open and nothing is said.
-        guard await root.clearForRoute() else { throw IntentsKept() }
-        root.select(.bots)
-        let bots = root.botsViewController
-        bots.navigationController?.popToRootViewController(animated: false)
-        bots.open(bot.id)
-        // ≤ 3 s for the chat to be on top with its push finished. On a cold launch the list may not have its rows
-        // yet, and `open` ignores a call while its own push waits: ask again every 300 ms while no chat is on top.
-        for step in 1...30 {
-            try? await Task.sleep(for: .milliseconds(100))
-            guard let navigation = bots.navigationController, root.shownTab == .bots else { continue }
-            if let chat = navigation.paneChat {
-                // Whatever chat it is: the runtime refuses one that is not this bot's ("…changed before recording could start").
-                if settled(chat) { return LiveIntentsChat(screen: chat) }
-            } else if step % 3 == 0 {
-                bots.open(bot.id)
-            }
-        }
-        return nil
+        guard current(root, client, until: deadline), member() != nil else { return nil }
+        guard await root.clearForRoute(until: deadline, valid: { self.current(root, client, until: deadline) && member() != nil }) else { throw IntentsKept() }
+        guard current(root, client, until: deadline), let selected = member(),
+              let live = model.chat(for: selected) as? LiveChatSession, live.client === client,
+              live.account.id == client.account.id, live.profile == bot.id, !live.chatGone,
+              key?.matches(live) ?? (live.storedSessionId == nil) else { return nil }
+        model.cancelPendingAlert()
+        TasksHub.cancelPendingOpen()
+        guard let chat = model.presentRouteChat(live, bot: true, root: root),
+              await displayed(chat, root: root, until: deadline) == .opened else { return nil }
+        return LiveIntentsChat(screen: chat)
     }
 
     private func topChat(of root: MainTabController) -> ChatViewController? {
@@ -145,38 +263,61 @@ import UIKit
 
     // MARK: Quick actions
 
-    func sessionProfile(_ stored: String) -> String? { model?.sessions.first { $0.id == stored }?.profile }
+    func sessionProfile(_ stored: String) -> String? {
+        guard let model else { return nil }
+        let profiles = Set(model.routeSessions.filter { $0.id == stored }.map(\.profile) +
+                           model.routeBots.filter { $0.canonicalSessionId == stored }.map(\.id))
+        return profiles.count == 1 ? profiles.first : nil
+    }
 
     func openSessionChat(stored: String, profile: String) async -> IntentsSessionOpen {
-        guard let model, let root else { return .failed }
-        // A sheet holding unsaved edits asks first (UX study #263), before the 3 s below start; kept, nothing opens.
-        // Not when the chat is already on top: `openNotifiedChat` only reads its tail then.
-        let onTop = topChat(of: root).flatMap { $0.session as? LiveChatSession }
-            .map { $0.storedSessionId == stored || $0.resolvedStoredId == stored } ?? false
-        if !onTop, !(await root.clearForRoute()) { return .kept }
-        model.openNotifiedChat(stored: stored, profile: profile)
-        var screen: ChatViewController?
-        for _ in 0..<30 where screen == nil {
-            try? await Task.sleep(for: .milliseconds(100))
-            if let top = topChat(of: root), settled(top), let live = top.session as? LiveChatSession,
-               live.storedSessionId == stored || live.resolvedStoredId == stored { screen = top }
+        await openSessionChat(stored: stored, profile: profile, until: now() + 10_000)
+    }
+
+    func openSessionChat(stored: String, profile: String, until deadline: Double) async -> IntentsSessionOpen {
+        guard let model, let root, let client = model.client, current(root, client, until: deadline) else { return .failed }
+        let key = RouteSession(client: client, profile: profile, stored: stored)
+        func listed() -> SessionSummary? { model.routeSessions.first { $0.id == stored && $0.profile == profile } }
+        func member() -> Bool { listed() != nil || model.routeBots.contains { $0.id == profile } }
+        await waitForRoute(until: deadline) { member() || !self.current(root, client, until: deadline) }
+        guard current(root, client, until: deadline), member() else { return .failed }
+        let result = await key.verify(timeout: (deadline - now()) / 1000)
+        guard current(root, client, until: deadline), member() else { return .failed }
+        guard result == .opened else { return result }
+        if let top = root.chatOnShow, let live = top.session as? LiveChatSession, key.matches(live), !live.chatGone {
+            model.cancelPendingAlert()
+            live.probeTailSoon(after: .milliseconds(1500), force: true)
+            top.landOnNewestReply()
+            return await displayed(top, root: root, until: deadline)
         }
-        guard let screen, let live = screen.session as? LiveChatSession else { return .failed }
-        // The Home Screen item may be older than the chat: when the gateway answers (quickly) that it no longer has it,
-        // the screen, painted from the cache or empty, is closed again and the owner is told. A slow gateway is not
-        // waited for: the chat stays, as when its row is tapped.
-        for _ in 0..<40 where !live.openFinished && !live.chatGone { try? await Task.sleep(for: .milliseconds(100)) }
-        guard live.chatGone else { return .opened }
-        if let navigation = screen.navigationController, navigation.topViewController === screen {
-            navigation.popViewController(animated: false)
-        }
-        AppLog.note("intents", "the chat is gone")
-        return .gone
+        guard await root.clearForRoute(until: deadline, valid: { self.current(root, client, until: deadline) && member() }) else { return .kept }
+        guard current(root, client, until: deadline), member() else { return .failed }
+        let session = listed() ?? SessionSummary(id: stored, profile: profile, title: "", preview: nil,
+                                                 lastActive: nil, source: nil, unread: false, isRunning: false)
+        let bot = model.routeBots.first { $0.id == profile && $0.canonicalSessionId == stored }
+        let destination = bot.map { model.chat(for: $0) } ?? model.chat(for: session)
+        guard let live = destination as? LiveChatSession, key.matches(live), !live.chatGone else { return .failed }
+        model.cancelPendingAlert()
+        TasksHub.cancelPendingOpen()
+        ChatViewController.landsNext = (stored, CACurrentMediaTime())
+        guard let screen = model.presentRouteChat(live, bot: bot != nil, root: root) else { return .failed }
+        return await displayed(screen, root: root, until: deadline)
     }
 
     func openRoom(_ key: String) async -> IntentsSessionOpen {
-        guard let model, let root, model.groupStore?.room(key) != nil else { return .gone }
-        guard await root.clearForRoute() else { return .kept }
+        await openRoom(key, until: now() + 10_000)
+    }
+
+    func openRoom(_ key: String, until deadline: Double) async -> IntentsSessionOpen {
+        guard let model, let root, let client = model.client, current(root, client, until: deadline),
+              let room = model.routeRoom(key) else { return .gone }
+        guard await root.clearForRoute(until: deadline, valid: {
+            self.current(root, client, until: deadline) && model.routeRoom(key)?.uid.value == room.uid.value
+        }) else { return .kept }
+        guard current(root, client, until: deadline) else { return .failed }
+        guard model.routeRoom(key)?.uid.value == room.uid.value else { return .gone }
+        model.cancelPendingAlert()
+        TasksHub.cancelPendingOpen()
         root.select(.bots)
         root.botsViewController.navigationController?.popToRootViewController(animated: false)
         model.openRoom(key, from: nil)

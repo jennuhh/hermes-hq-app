@@ -258,4 +258,88 @@ import Testing
         #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.13.1", install: .object(["ok": false, "consent_required": true])))) == .unavailable)
         #expect(await PushSetupOffer.updateBrowser(store: nil) == .unavailable)
     }
+
+    /// First-time HQ add-on setup must pass `force: true` for the main bot, every secondary bot, and the browser
+    /// add-on so Hermes's community-source "caution" security scan (RPC 5026) doesn't reject fresh installs and stall
+    /// on the bot-chat fallback.
+    @Test func firstTimeSetupForcesPastCautionScanForAllBotsAndBrowser() async {
+        let client = FakeGatewayClient()
+        let installedByProfile = LockedBox<[String: Bool]>([:])
+        let pushSource = PushSetupOffer.pluginSource
+        client.onCall { method, params in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            let profile = params["profile"]?.string ?? "default"
+            switch params["action"]?.string {
+            case "list":
+                if installedByProfile.value[profile] == true {
+                    return .object(["plugins": .array([.object([
+                        "name": .string(PushPolicy.pluginName),
+                        "version": .string(PushPolicy.wantedVersion),
+                        "status": "enabled",
+                    ])])])
+                }
+                return .object(["plugins": .array([])])
+            case "install":
+                guard params["force"]?.bool == true else {
+                    throw RPCError(code: 5026, message: "Security scan blocked plugin install: Requires confirmation (caution verdict, 78 findings)\n\nScan: hermes-hq-push (mrcharlesiv/hermes-hq-plugins/hermes-hq-push/community)  Verdict: CAUTION")
+                }
+                if params["identifier"]?.string == pushSource {
+                    installedByProfile.withLock { $0[profile] = true }
+                    return .object(["ok": true, "plugin_name": .string(PushPolicy.pluginName)])
+                }
+                return .object(["ok": true, "plugin_name": .string(PushSetupOffer.browserPlugin)])
+            default:
+                return .object(["ok": true])
+            }
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: FileManager.default.temporaryDirectory.appending(path: "fresh-setup-\(UUID().uuidString)", directoryHint: .isDirectory))
+
+        let pushResult = await PushSetupOffer.installDirectly(
+            store: store,
+            force: false,
+            main: true,
+            others: ["default", "otto", "ivy"],
+            routeChecks: 0
+        )
+        #expect(pushResult == .needsRestart)
+        let browserInstalled = await PushSetupOffer.installBrowser(store: store)
+        #expect(browserInstalled)
+
+        let installs = client.calls("plugins.manage").map(\.params).filter { $0["action"]?.string == "install" }
+        let pushInstalls = installs.filter { $0["identifier"]?.string == pushSource }
+        #expect(pushInstalls.map { $0["profile"]?.string } == ["default", "otto", "ivy"])
+        #expect(pushInstalls.allSatisfy { $0["force"]?.bool == true && $0["enable"]?.bool == true })
+
+        let browserInstalls = installs.filter { $0["identifier"]?.string == BrowserSetupPrompt.source }
+        #expect(browserInstalls.count == 1)
+        #expect(browserInstalls.first?["profile"]?.string == "default")
+        #expect(browserInstalls.first?["force"]?.bool == true && browserInstalls.first?["enable"]?.bool == true)
+    }
+
+    @Test func cautionScanBlockMatcherDistinguishesCautionFromDangerous() {
+        let caution = RPCError(
+            code: 5026,
+            message: "Security scan blocked plugin install: Requires confirmation (caution verdict, 78 findings)\n\nScan: hermes-hq-push  Verdict: CAUTION"
+        )
+        let dangerous = RPCError(
+            code: 5026,
+            message: "Security scan blocked plugin install: Blocked (dangerous verdict, 2 findings)\n\nScan: evil  Verdict: DANGEROUS"
+        )
+        let other5026 = RPCError(code: 5026, message: "install failed: clone error")
+        let otherCode = RPCError(code: 4090, message: "caution verdict")
+
+        #expect(CapabilitiesStore.isCautionScanBlock(caution))
+        #expect(!CapabilitiesStore.isCautionScanBlock(dangerous))
+        #expect(!CapabilitiesStore.isCautionScanBlock(other5026))
+        #expect(!CapabilitiesStore.isCautionScanBlock(otherCode))
+    }
+}
+
+private nonisolated final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: T
+    init(_ initial: T) { storage = initial }
+    var value: T { lock.withLock { storage } }
+    func withLock<R>(_ body: (inout T) -> R) -> R { lock.withLock { body(&storage) } }
 }

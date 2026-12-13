@@ -74,6 +74,8 @@ nonisolated struct SessionListInput: Sendable {
     var projectOrder: [String] = []
     var botOrder: [String] = []
     var favoriteProjects: Set<String> = []
+    /// Star order is stable until the user reorders their projects.
+    var favoriteOrder: [String] = []
     /// [project-pills] Archived projects (keys): with project pills, their chats are off the list until Show › Archived
     /// (or the project is picked).
     var archivedProjects: Set<String> = []
@@ -103,6 +105,8 @@ nonisolated struct SessionListInput: Sendable {
     /// [sessions-shape] A project's row opens its page (the app, not the tests of a project opening in place): under
     /// Group By Project a closed project keeps its live chats under its row.
     var liveUnderProjects = false
+    /// A pushed project has room for a decision section before the pinned chats.
+    var projectRowsOpenPages = false
     /// OpenClaw gateway: uses OpenClaw's untitled Main Chat top slot + Adaptive Zones / Custom Groups pipeline.
     var openClaw = false
     var openClawGroups: [OpenClawCustomGroup] = []
@@ -248,6 +252,29 @@ nonisolated enum SessionListPipeline {
     static func chipCounts(_ input: SessionListInput) -> [SessionStatusChip: Int] {
         var counts: [SessionStatusChip: Int] = [:]
         let picked = input.prefs.pills == .projects ? input.prefs.projectFilter.intersection(input.projects.map(\.key)) : []
+        if picked.count == 1, let project = picked.first, !isFlat(input.prefs) {
+            // A project's Done list also includes quiet chats moved there by rule. An archived
+            // conversation with a new question, reply or running turn instead contributes to a live count.
+            let pins = input.projectPins[project] ?? []
+            var seen = Set<String>()
+            for row in input.live + withArchivedOutside(input).archived {
+                guard input.botFilter == nil || input.botFilter == row.profile,
+                      input.prefs.statusFilter.isEmpty || input.prefs.statusFilter.contains(row.status),
+                      SessionProjects.key(cwd: row.cwd, profile: row.profile, projectsByProfile: input.projectsByProfile) == project,
+                      seen.insert(key(row)).inserted else { continue }
+                switch projectState(row) {
+                case .needsYou: counts[.needsYou, default: 0] += 1
+                case .ready: counts[.new, default: 0] += 1
+                case .working: counts[.working, default: 0] += 1
+                case .quiet:
+                    if isDoneOnProject(row, rule: input.projectAutoDone[project], pinnedHere: pins.contains(key(row)),
+                                       keepNew: input.keepNew, now: input.now) {
+                        counts[.done, default: 0] += 1
+                    }
+                }
+            }
+            return counts
+        }
         let hidden = hiddenProjects(input)
         // [project-keep] A kept project's chats count under Needs You while they wait on the owner, and nowhere else
         // (on the project's own page every chat counts).
@@ -279,6 +306,30 @@ nonisolated enum SessionListPipeline {
                 archivedCount += 1
             }
             if archivedCount > 0 { counts[.done] = archivedCount }
+        }
+        return counts
+    }
+
+    /// Live counts per `SessionStatus` for Filter › Status, matching the pool and scope that `statusFilter` narrows.
+    static func statusCounts(_ input: SessionListInput) -> [SessionStatus: Int] {
+        let prefs = input.prefs
+        let pool = prefs.showArchived ? input.live + input.archived : input.live
+        let picked = prefs.projectFilter.intersection(input.projects.map(\.key))
+        let hidden = hiddenProjects(input)
+        let kept = picked.isEmpty && !input.openClaw ? input.keptProjects : []
+        var seen = Set<String>()
+        var counts: [SessionStatus: Int] = [:]
+        for session in pool {
+            if let bot = input.botFilter, session.profile != bot { continue }
+            if input.openClaw, !session.isMainChat, session.isSnoozed(at: input.now) { continue }
+            guard seen.insert(key(session)).inserted else { continue }
+            if !input.openClaw, (!picked.isEmpty || !hidden.isEmpty || !kept.isEmpty) {
+                let found = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: input.projectsByProfile)
+                if !picked.isEmpty, !picked.contains(found) { continue }
+                if picked.isEmpty, hidden.contains(found) { continue }
+                if kept.contains(found), session.status != .needsInput { continue }
+            }
+            counts[session.status, default: 0] += 1
         }
         return counts
     }
@@ -399,7 +450,8 @@ nonisolated enum SessionListPipeline {
             return run.isEmpty ? [] : [SessionGroup(id: chipId, title: "", sessions: run)]
         }
         let folders = foldersShown ? self.folders(input, skipping: seen) : []
-        guard !rows.isEmpty else { return folders }
+        // The first saved project can precede the first chat on the entire account.
+        guard !rows.isEmpty || prefs.groupBy == .project else { return folders }
 
         let manual = prefs.sortBy == .manual
         // [manual-order] Manual lays each group's chats out in the dragged order (a group at a time, so the date
@@ -451,10 +503,10 @@ nonisolated enum SessionListPipeline {
 
         /// One group per project, by its newest chat (Home last), then the user's order, favorites first.
         func projectGroups(_ rows: [SessionSummary]) -> [SessionGroup] {
-            let labels = Dictionary(input.projects.map { ($0.key, $0.label) }, uniquingKeysWith: { first, _ in first })
+            let entries = Dictionary(input.projects.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
             var groups = bucketed(rows) { session in
                 let key = project(session)
-                return (projectPrefix + key, labels[key] ?? SessionProjects.homeLabel)
+                return (projectPrefix + key, entries[key]?.label ?? SessionProjects.homeLabel)
             }
             // [projects-all-bots] Owner 2026-11-22 ("I just created a new project … and I can't see it in my list"): the
             // Projects side lists every project, a new one with no chat yet too (last, as the quietest), not only the
@@ -462,8 +514,9 @@ nonisolated enum SessionListPipeline {
             // once a chat is in it. Not while a status filter narrows the list (an empty project matches nothing).
             if prefs.groupBy == .project, prefs.statusFilter.isEmpty, picked.isEmpty {
                 let present = Set(groups.map(\.id))
-                let saved = Set(input.projectsByProfile.flatMap { profile, projects in
-                    projects.filter { $0.isAuto != true }.map { SessionProjects.key($0, profile: profile) }
+                let saved = Set(input.projectsByProfile.flatMap { profile, projects -> [String] in
+                    if let bot = input.botFilter, profile != bot { return [] }
+                    return projects.filter { $0.isAuto != true }.map { SessionProjects.key($0, profile: profile) }
                 })
                 for entry in input.projects where entry.key != SessionProjects.homeKey && saved.contains(entry.key)
                     && !hidden.contains(entry.key) && !present.contains(projectPrefix + entry.key) {
@@ -482,11 +535,15 @@ nonisolated enum SessionListPipeline {
             // [manual-order] The user's order over that (Home wherever it was put), favorites first.
             groups = SessionManualOrder.groups(groups, key: { projectKey($0.id) ?? "" }, order: input.projectOrder,
                                                favorites: input.favoriteProjects)
+            let empty = SessionProjects.verifiedEmpty(input.projectsByProfile, bot: input.botFilter)
             return groups.map { group in
                 var group = group
+                let key = projectKey(group.id) ?? ""
                 group.sessions = ranked(group.sessions)
-                group.favorite = input.favoriteProjects.contains(projectKey(group.id) ?? "")
-                if countsWhole { group.whole = wholeByProject[projectKey(group.id) ?? ""] ?? group.sessions.count }
+                group.favorite = input.favoriteProjects.contains(key)
+                group.pathSuffix = entries[key]?.pathSuffix
+                group.verifiedEmpty = group.sessions.isEmpty && empty.contains(key)
+                if countsWhole { group.whole = wholeByProject[key] ?? group.sessions.count }
                 return group
             }
         }
@@ -555,28 +612,30 @@ nonisolated enum SessionListPipeline {
             if !working.isEmpty { out.append(SessionGroup(id: "status-working", title: "Working", sessions: working)) }
             if !done.isEmpty { out.append(SessionGroup(id: "status-done", title: "Done", sessions: done)) }
         case .project:
-            // [project-pills] In the project pills' order: what needs the owner first (Needs You, Ready, Working, then
-            // the quiet ones), the order above within each (Home last by default, but it moves like any project).
             // [three-piles] The Projects side is the projects alone: no New for You and no Pinned above them (a project's
             // row counts its new replies, the New pill lists them all, and a pinned chat is on its project's page).
             // Home's pinned chats are in Home, as any project's.
             // A pinned chat from another app is no project's: it is on the Other Apps page (and in the Bots side's Pinned).
-            out = []
             let outsideKeys = Set(input.outside.map(key))
             let groups = projectGroups(outsideKeys.isEmpty ? sorted : sorted.filter { !outsideKeys.contains(key($0)) })
-            func rank(_ group: SessionGroup) -> Int {
-                let states = group.sessions.reduce(into: Set<SessionProjectState>()) { $0.formUnion(SessionProjectState.of($1)) }
-                return (SessionProjectState.allCases.first(where: states.contains) ?? .quiet).rawValue
+            // Keep favorites in a single stable block, then lift questions and approvals (Home included).
+            // Within each remaining run respect manual order, or most recent activity when no order was saved.
+            let favoriteKeys = input.projectOrder + input.favoriteOrder
+            let stars = Dictionary(favoriteKeys.enumerated().map { (projectPrefix + $1, $0) },
+                                   uniquingKeysWith: { first, _ in first })
+            out = groups.filter(\.favorite).sorted { a, b in
+                let left = stars[a.id] ?? .max, right = stars[b.id] ?? .max
+                return left != right ? left < right : a.id < b.id
             }
-            // [three-piles] Home (the chats in no project) is the last row whatever its chats wait on, until the owner
-            // gives it a place of its own (Reorder): it is not a project to keep up with.
             let home = projectPrefix + SessionProjects.homeKey
             let homeLast = !input.projectOrder.contains(SessionProjects.homeKey)
-            out += groups.enumerated().sorted { a, b in
-                if homeLast, (a.element.id == home) != (b.element.id == home) { return b.element.id == home }
-                let ra = rank(a.element), rb = rank(b.element)
-                return ra != rb ? ra < rb : a.offset < b.offset
-            }.map(\.element)
+            var waiting = [SessionGroup](), remaining = [SessionGroup](), last = [SessionGroup]()
+            for group in groups where !group.favorite {
+                if group.sessions.contains(where: { projectState($0) == .needsYou }) { waiting.append(group) }
+                else if homeLast && group.id == home { last.append(group) }
+                else { remaining.append(group) }
+            }
+            out += waiting + remaining + last
         case .bot:
             // [manual-order] One group per bot, the bot with the newest chat first, then the user's order.
             var groups = bucketed(listedRest) { session in
@@ -606,7 +665,7 @@ nonisolated enum SessionListPipeline {
     static let statePrefix = "state-"
 
     private static func projectState(_ session: SessionSummary) -> SessionProjectState {
-        SessionProjectState.allCases.first(where: SessionProjectState.of(session).contains) ?? .quiet
+        SessionProjectState.primary(session)
     }
 
     /// The Done pile and scoped coding-bucket searches use the same rule for quiet chats.
@@ -639,10 +698,12 @@ nonisolated enum SessionListPipeline {
         let rows = done.isEmpty ? marked : marked.filter { !doneKeys.contains(Self.key($0)) }
         var buckets: [SessionProjectState: [SessionSummary]] = [:]
         for session in rows { buckets[projectState(session), default: []].append(session) }
-        let label = input.projects.first { $0.key == key }?.label ?? key
+        let entry = input.projects.first { $0.key == key }
         var page = SessionGroup(id: pageId, title: "", sessions: [])
         page.pageKey = key
-        page.latestTitle = label
+        page.latestTitle = entry?.label ?? key
+        page.pathSuffix = entry?.pathSuffix
+        page.verifiedEmpty = marked.isEmpty && SessionProjects.verifiedEmpty(input.projectsByProfile, bot: input.botFilter).contains(key)
         let newest = sort(rows, by: .updated)
         page.newest = newest.first.flatMap { $0.lastActive ?? $0.startedAt }
         page.branch = newest.lazy.compactMap(\.branch).first
@@ -676,7 +737,12 @@ nonisolated enum SessionListPipeline {
             let underPR = { (row: SessionSummary) in
                 input.projectPRState.map { row.pullRequest?.countedStates.contains($0) == true } ?? true
             }
-            let allMarked = marked.filter { underPR($0) && underPipeline($0) }
+            let allMarked = marked.filter { row in
+                guard underPR(row), underPipeline(row) else { return false }
+                guard let chip = input.statusChip else { return true }
+                if chip == .done { return doneKeys.contains(Self.key(row)) }
+                return matches(chip, row, keep: input.keepNew, onProjectPage: true)
+            }
             var byBucket: [CodingPipelineBucket: [SessionSummary]] = [:]
             for session in allMarked {
                 let b = CodingPipeline.bucket(for: session, isDone: doneKeys.contains(Self.key(session)))
@@ -730,8 +796,11 @@ nonisolated enum SessionListPipeline {
         }
         let shown = statusShown.filter { underPR($0) && underPipeline($0) }
         let shownDone = done.filter { underPR($0) && underPipeline($0) }
-        let pinnedChats = shown.filter { $0.pinned || $0.projectPinned }
-        let activeChats = shown.filter { !$0.pinned && !$0.projectPinned }
+        let liftNeeds = input.projectRowsOpenPages && !byStatus && !byNewest && !input.codingProjects.contains(key)
+        let decisions = liftNeeds ? shown.filter { projectState($0) == .needsYou } : []
+        let rest = decisions.isEmpty ? shown : shown.filter { projectState($0) != .needsYou }
+        let pinnedChats = rest.filter { $0.pinned || $0.projectPinned }
+        let activeChats = rest.filter { !$0.pinned && !$0.projectPinned }
         // [project-by-status] ⋯ › Sort › By Status: Active split into a section per state, in rank order (a chat read
         // since the page was last left stays under New until the page is left, as in Needs Me First). Needs You and
         // New show every chat (the ones he acts on); Working and Earlier fold past the first rows as Active does.
@@ -742,7 +811,8 @@ nonisolated enum SessionListPipeline {
                (statusSectionEarlier, "Earlier", activeChats.filter { rank($0) == SessionProjectState.quiet.rawValue }, true)]
             : [("active", "Active", activeChats, true)]
         let sections: [(id: String, title: String, chats: [SessionSummary], capped: Bool)] =
-            [("pinned", "Pinned", input.statusChip == .done ? [] : pinnedChats, false)]
+            [(statusSectionNeeds, "", decisions, false),
+             ("pinned", "Pinned", input.statusChip == .done ? [] : pinnedChats, false)]
             + (input.statusChip == .done ? [] : middle)
             + [("done", "Done", (input.statusChip == nil || input.statusChip == .done) ? sort(shownDone, by: .updated) : [], true)]
         // A status filter or pill shows every match (a closed section would hide what it was set to find).
@@ -751,7 +821,7 @@ nonisolated enum SessionListPipeline {
             var group = SessionGroup(id: statePrefix + section.id, title: section.title, sessions: section.chats)
             group.total = group.sessions.count
             group.unread = group.sessions.reduce(0) { $0 + ($1.unread ? 1 : 0) }
-            if !filtered {
+            if !filtered && !section.title.isEmpty {
                 let startsClosed = pageStartsClosed.contains(group.id)
                 if input.collapsedGroups.contains(group.id) || (startsClosed && !input.openGroups.contains(group.id)) {
                     group.collapsed = true
@@ -813,7 +883,9 @@ nonisolated enum SessionListPipeline {
                 group.newest = newest?.lastActive ?? newest?.startedAt
                 group.latestTitle = newest.map(title)
                 var seen = Set<String>()
-                group.profiles = group.sessions.sorted { recency($0) > recency($1) }.map(\.profile).filter { seen.insert($0).inserted }
+                // Stable recency order preserves the first profile on ties without moving whole chats.
+                group.profiles = group.sessions.map { (profile: $0.profile, time: recency($0)) }
+                    .sorted { $0.time > $1.time }.compactMap { seen.insert($0.profile).inserted ? $0.profile : nil }
                 var needsCount = 0, busyCount = 0, readyCount = 0
                 for s in group.sessions {
                     switch projectState(s) {
@@ -827,21 +899,16 @@ nonisolated enum SessionListPipeline {
                 group.busy = busyCount
                 group.ready = readyCount
                 group.working = busyCount > 0
-                // Digest ranks Needs You (0) -> Working (1) -> Ready/Unread (2) -> Quiet (3), newest first within each tier.
-                func digestRank(_ session: SessionSummary) -> Int {
-                    switch projectState(session) {
-                    case .needsYou: 0
-                    case .working: 1
-                    case .ready: 2
-                    case .quiet: 3
-                    }
-                }
+                // Preview the same priority as the open page. Time belongs to that particular chat.
                 if let top = group.sessions.min(by: { a, b in
-                    let ra = digestRank(a), rb = digestRank(b)
-                    return ra != rb ? ra < rb : recency(a) > recency(b)
+                    let ra = projectState(a).rawValue, rb = projectState(b).rawValue
+                    if ra != rb { return ra < rb }
+                    if recency(a) != recency(b) { return recency(a) > recency(b) }
+                    return a.id != b.id ? a.id < b.id : a.profile < b.profile
                 }) {
                     let state = projectState(top)
                     group.digestKey = key(top)
+                    group.digestDate = top.lastActive ?? top.startedAt
                     group.digestTitle = title(top)
                     group.digestProfile = top.profile
                     group.digestState = state
@@ -874,7 +941,7 @@ nonisolated enum SessionListPipeline {
                 // still counts every chat, and its name opens the page.
                 if input.liveUnderProjects, isProject(group.id), input.prefs.groupBy == .project {
                     func rank(_ session: SessionSummary) -> Int {
-                        (SessionProjectState.allCases.first(where: SessionProjectState.of(session).contains) ?? .quiet).rawValue
+                        projectState(session).rawValue
                     }
                     let live = group.sessions.filter { !SessionProjectState.of($0).isEmpty }
                         .enumerated().sorted { a, b in
@@ -1022,8 +1089,15 @@ nonisolated enum SessionListPipeline {
                 || OpenClawWorkspaceParser.isMainSessionKey(session.id)
                 || session.title.trimmingCharacters(in: .whitespacesAndNewlines) == "Main chat"
         }
-        let mainChats = sort(rows.filter(isMain), by: .updated)
-        let sideChats = rows.filter { !isMain($0) }
+        // Lift Needs You chats to the top (zero duplication below) so approvals/questions stay visible without a triage pill bar.
+        let triages = prefs.statusFilter.isEmpty && !archivedOnly
+        let triageNeeds = triages ? ranked(sort(rows.filter {
+            !$0.archived && $0.status == .needsInput && (isMain($0) || !$0.isSnoozed(at: input.now))
+        }, by: .updated)) : []
+        let triageNeedsKeys = Set(triageNeeds.map(key))
+        let remainingRows = triageNeedsKeys.isEmpty ? rows : rows.filter { !triageNeedsKeys.contains(key($0)) }
+        let mainChats = sort(remainingRows.filter(isMain), by: .updated)
+        let sideChats = remainingRows.filter { !isMain($0) }
         let snoozed = sort(sideChats.filter { $0.isSnoozed(at: input.now) }, by: prefs.sortBy)
         let unsnoozed = sideChats.filter { !$0.isSnoozed(at: input.now) }
         let pinned = ranked(sort(unsnoozed.filter { $0.pinned && !$0.archived }, by: prefs.sortBy))
@@ -1032,6 +1106,9 @@ nonisolated enum SessionListPipeline {
         let groupable = ranked(sort(unsnoozed, by: prefs.sortBy))
 
         var out: [SessionGroup] = []
+        if !triageNeeds.isEmpty {
+            out.append(SessionGroup(id: triageNeedsId, title: "Needs You", sessions: triageNeeds))
+        }
         if !mainChats.isEmpty {
             out.append(SessionGroup(id: openClawMainId, title: "", sessions: mainChats))
         }
@@ -1223,9 +1300,11 @@ nonisolated enum SessionListPipeline {
         nonisolated struct Keyed {
             var primary: Double       // smaller first
             var recency: Double       // larger first
-            var session: SessionSummary
+            var index: Int
         }
-        let keyed = rows.map { session -> Keyed in
+        // Move only keys and indices during the sort; read the full rows for ties and final output.
+        var keyed = rows.indices.map { index -> Keyed in
+            let session = rows[index]
             let primary: Double
             switch sortBy {
             case .updated, .manual: primary = 0
@@ -1234,14 +1313,16 @@ nonisolated enum SessionListPipeline {
             case .tokens: primary = -Double(session.tokens)
             case .cost: primary = -(session.cost.isFinite ? session.cost : 0)
             }
-            return Keyed(primary: primary.isNaN ? 0 : primary, recency: recency(session), session: session)
+            return Keyed(primary: primary.isNaN ? 0 : primary, recency: recency(session), index: index)
         }
-        return keyed.sorted { a, b in
+        keyed.sort { a, b in
             if a.primary != b.primary { return a.primary < b.primary }
             if a.recency != b.recency { return a.recency > b.recency }
-            if a.session.id != b.session.id { return a.session.id < b.session.id }
-            return a.session.profile < b.session.profile
-        }.map(\.session)
+            let lhs = rows[a.index], rhs = rows[b.index]
+            if lhs.id != rhs.id { return lhs.id < rhs.id }
+            return lhs.profile < rhs.profile
+        }
+        return keyed.map { rows[$0.index] }
     }
 }
 

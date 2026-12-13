@@ -5,12 +5,16 @@
 import Foundation
 
 /// The handshake kill switch (spec 1x §9 R1): `HQNNoServerRequests` in the environment or user defaults skips
-/// `client.capabilities` (M1 behaviour), for diagnosis.
+/// `client.capabilities` (M1 behaviour), for diagnosis (DEBUG builds only).
 nonisolated enum ServerRequestsSwitch {
+    #if DEBUG
     static let enabled: Bool = {
         if ProcessInfo.processInfo.environment["HQNNoServerRequests"] != nil { return false }
         return !UserDefaults.standard.bool(forKey: "HQNNoServerRequests")
     }()
+    #else
+    static let enabled: Bool = true
+    #endif
 }
 
 // MARK: - Clarify questions

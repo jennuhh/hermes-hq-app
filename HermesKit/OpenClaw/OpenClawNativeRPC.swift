@@ -68,6 +68,9 @@ nonisolated enum OpenClawSafetyPolicy {
         if normalized.hasSuffix("token") { return true }
         if normalized.contains("secret") { return true }
         if normalized.contains("password") { return true }
+        if normalized.contains("passphrase") { return true }
+        if normalized.contains("credential") { return true }
+        if normalized.contains("cookie") { return true }
         if normalized.contains("apikey") { return true }
         if normalized.contains("privatekey") { return true }
         return false
@@ -96,25 +99,20 @@ nonisolated enum OpenClawSafetyPolicy {
         }
     }
 
-    /// Strips sensitive query tokens (`openclaw_portal`, `token`, `bt`, `ticket`) from URL/path strings
+    private static let sensitiveQueryRegex = try! NSRegularExpression(
+        pattern: #"([?&#](?:openclaw_portal|access_token|refresh_token|id_token|auth_token|session_token|token|bt|ticket|api_key|apikey|key|secret|client_secret|password|passwd|pass|pwd|auth|jwt|code|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token)=)([^&\s#"'<>)]*)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Strips sensitive query/fragment tokens (case-insensitively, including inside URLs embedded in prose)
     /// so raw RPC output (e.g. `portal.list`, `browser.request POST /screencast`) never leaks live bearer tokens.
     private static func redactSensitiveQueryTokens(in raw: String) -> String {
-        guard raw.contains("?"),
-              (raw.contains("openclaw_portal=") || raw.contains("token=") || raw.contains("bt=") || raw.contains("ticket=")),
-              var comps = URLComponents(string: raw),
-              let items = comps.queryItems else {
+        guard raw.contains("="),
+              raw.contains("?") || raw.contains("&") || raw.contains("#") else {
             return raw
         }
-        let sensitiveQueryNames: Set<String> = ["openclaw_portal", "token", "access_token", "bt", "ticket"]
-        var changed = false
-        comps.queryItems = items.map { item in
-            if sensitiveQueryNames.contains(item.name.lowercased()) {
-                changed = true
-                return URLQueryItem(name: item.name, value: "REDACTED")
-            }
-            return item
-        }
-        return changed ? (comps.string ?? raw) : raw
+        let range = NSRange(raw.startIndex..., in: raw)
+        return sensitiveQueryRegex.stringByReplacingMatches(in: raw, range: range, withTemplate: "$1REDACTED")
     }
 }
 
@@ -223,6 +221,36 @@ nonisolated extension GatewayClient {
                            openClaw: OpenClawErrorMeta(code: "CLIENT_BLOCKED", detailCode: "CLIENT_BLOCKED"))
         }
         return try await call(method, params, timeout: timeout)
+    }
+
+    /// Jobs and Agent Files use the same paginated inventory. Older gateways return a bare list.
+    func openClawCronJobs(timeout: Duration, through jobID: String? = nil) async throws -> [JSONValue] {
+        var result: [JSONValue] = []
+        var seen = Set<String>()
+        var offset = 0
+        while true {
+            try Task.checkCancellation()
+            var params: [String: JSONValue] = ["includeDisabled": true, "limit": 200]
+            if offset > 0 { params["offset"] = .number(Double(offset)) }
+            let page = try await openClawNativeRequest("cron.list", params: .object(params), timeout: timeout)
+            guard let jobs = page["jobs"]?.array ?? page.array else {
+                throw MenusError("The gateway didn’t return a job list. Try refreshing.")
+            }
+            let previousCount = result.count
+            for job in jobs {
+                guard let id = RosterText.trimmed(job["id"]) ?? RosterText.trimmed(job["jobId"]),
+                      seen.insert(id).inserted else { continue }
+                result.append(job)
+                if id == jobID { return result }
+            }
+            let next = page["nextOffset"]?.int ?? (offset + jobs.count)
+            let more = page["hasMore"]?.bool ?? page["total"]?.int.map { next < $0 } ?? (page["nextOffset"]?.int != nil)
+            guard more else { return result }
+            guard next > offset, result.count > previousCount else {
+                throw MenusError("The gateway couldn’t load the next page of jobs. Try refreshing.")
+            }
+            offset = next
+        }
     }
 
     /// Current OpenClaw handshake metadata when connected via `OpenClawNativeRPC`.

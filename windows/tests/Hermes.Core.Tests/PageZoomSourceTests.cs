@@ -58,7 +58,7 @@ public class PageZoomSourceTests
         Assert.DoesNotContain("CallDevToolsProtocolMethodAsync", view);
         Assert.DoesNotContain("document.body.style.zoom", view);
         Assert.Contains("Look.Guard(web, _preview);", view);
-        Assert.Contains("core.Navigate(new Uri(_preview).AbsoluteUri);", view);
+        Assert.Contains("core.Navigate(WebViewSecurityPolicy.ArtifactPageUri);", view);
         // The web view's own Ctrl+wheel / Ctrl+= zoom would grow the page a second time, out of step with the bar.
         Assert.Contains("core.Settings.IsZoomControlEnabled = false;", view);
         var look = Windows("Features/Artifacts/ArtifactViewers.cs");

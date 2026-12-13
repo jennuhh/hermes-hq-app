@@ -248,7 +248,7 @@ final class TileWidgetWriter {
         againDrawing = false
         stale = nil
         drawn = [:]
-        if drawing { drawnHashes = [:] }
+        // Force a fresh read, retaining verified content hashes across explicit refreshes.
         remoteSnapshotUnsupported = false   // every placed picture read again, even one drawn a minute ago
         return await pass(drawing: drawing, remoteBackground: !drawing)
     }
@@ -338,6 +338,7 @@ final class TileWidgetWriter {
                     }
                 }
                 var unchangedSkip = false
+                var savedLooks = 0
                 for dark in [false, true] {
                     guard isStillCurrent(account) else { return false }
                     await Self.waitForTheScreen()
@@ -353,14 +354,18 @@ final class TileWidgetWriter {
                     let tileId = spec.tile, family = spec.family
                     let saved = await Self.onIO { TileWidgetStore.savePicture(image, tile: tileId, family: family, dark: dark) }
                     guard isStillCurrent(account) else { return false }
-                    if saved != .refused { existingPictures.insert(TileWidgetStore.pictureAccount(tileId, family, dark: dark)) }
+                    if saved != .refused { savedLooks += 1; existingPictures.insert(TileWidgetStore.pictureAccount(tileId, family, dark: dark)) }
                     if saved == .written { changed = true }
                     AppLog.trace("widgets", "tile picture \(spec.family.rawValue) \(spec.width)x\(spec.height) pt \(dark ? "dark" : "light"): "
                                  + "\(Int(image.width * image.scale)) by \(Int(image.height * image.scale)) px drawn, \(image.jpeg.count / 1024) KB, \(saved)")
                 }
                 guard isStillCurrent(account) else { return false }
-                if let hash = PageSnapshots.shared.lastHash(path: path, context: context), !unchangedSkip {
-                    drawnHashes[key] = "\(hash)|\(themeSig)"
+                if !unchangedSkip {
+                    if savedLooks == 2, let hash = PageSnapshots.shared.lastHash(path: path, context: context) {
+                        drawnHashes[key] = "\(hash)|\(themeSig)"
+                    } else {
+                        drawnHashes[key] = nil
+                    }
                 }
                 drawn[key] = Date()
             }
@@ -380,6 +385,7 @@ final class TileWidgetWriter {
                     guard isStillCurrent(account) else { return false }
                     switch outcome {
                     case .picture(let jpeg, let pxW, let pxH):
+                        drawnHashes[Self.specKey(spec)] = nil
                         let points = CGSize(width: Double(pxW) / Double(scale), height: Double(pxH) / Double(scale))
                         let pic = TilePicture(drawnAt: Date(), width: Double(spec.width), height: Double(spec.height),
                                               scale: Double(scale),

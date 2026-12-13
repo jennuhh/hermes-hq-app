@@ -21,16 +21,37 @@
             </Grid.RowDefinitions>
 
             <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <!-- [WIN-49] The Mac's page bar (MacWindow.pageBar, Shell/PageBar.cs): the page-title token, and the
                      magnifier at the trailing edge (DesktopBars.searchToEdge): Filter · New Chat · Search. -->
                 <TextBlock x:Name="BarTitle" Text="Sessions" VerticalAlignment="Center" />
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
+                <StackPanel x:Name="PageNavigation" Orientation="Horizontal" HorizontalAlignment="Left" Visibility="Collapsed">
+                    <Button x:Name="PageBack" Style="{StaticResource QuietButtonStyle}" Click="PageBack_Click"
+                            AutomationProperties.AutomationId="sessions.pills.projects"
+                            ToolTipService.ToolTip="Back to Projects" AutomationProperties.Name="Back to Projects">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE76B;" FontSize="11" />
+                            <TextBlock Text="Projects" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource QuietButtonStyle}" Click="PageChats_Click" Content="Chats"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            AutomationProperties.AutomationId="sessions.pills.bots" ToolTipService.ToolTip="Show Chats" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
                     <Button x:Name="FilterButton" Style="{StaticResource QuietButtonStyle}" Click="Filter_Click"
                             ToolTipService.ToolTip="Filter and Sort" AutomationProperties.AutomationId="sessions.filter"
                             AutomationProperties.Name="Filter and Sort">
                         <FontIcon x:Name="FilterGlyph" Glyph="&#xE71C;" FontSize="15" />
                     </Button>
-                    <Button Style="{StaticResource QuietButtonStyle}" Click="Compose_Click" ToolTipService.ToolTip="New Chat"
+                    <Button x:Name="CreateProject" Style="{StaticResource QuietButtonStyle}" Click="CreateProject_Click" Visibility="Collapsed"
+                            ToolTipService.ToolTip="New Project" AutomationProperties.Name="New Project">
+                        <FontIcon Glyph="&#xE8F4;" FontSize="15" />
+                    </Button>
+                    <Button x:Name="ComposeButton" Style="{StaticResource QuietButtonStyle}" Click="Compose_Click" ToolTipService.ToolTip="New Chat"
                             AutomationProperties.AutomationId="sessions.compose" AutomationProperties.Name="New Chat">
                         <FontIcon Glyph="&#xE70F;" FontSize="15" />
                     </Button>
@@ -49,9 +70,7 @@
             <TextBox x:Name="SearchBox" Grid.Row="1" PlaceholderText="Search" Visibility="Collapsed"
                      TextChanged="SearchBox_TextChanged" />
 
-            <!-- [WIN-SESSIONS-WORKING-CHIP] Chats | Projects, the bot or project scope, then the New and Working counts: the
-                 Mac's macRow, drawn in code (Features/Sessions/SessionsHeaderBar.cs) at the first of its four drawings that
-                 fits (Hermes.Core SessionsHeaderRow); the probe measures them and holds none. -->
+            <!-- Chats | Projects, scope, then Needs You, Working and New. The probe measures candidate layouts. -->
             <Canvas x:Name="HeaderProbe" Grid.Row="2" Opacity="0" IsHitTestVisible="False" />
             <Border x:Name="HeaderHost" Grid.Row="2" SizeChanged="HeaderHost_SizeChanged" />
 
@@ -63,29 +82,65 @@
             </Grid>
 
             <!-- A project's page: back to every project, its name and what its chats need. -->
-            <Grid x:Name="PageHeader" Grid.Row="4" Visibility="Collapsed" ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Button Style="{StaticResource QuietButtonStyle}" Click="PageBack_Click" ToolTipService.ToolTip="All Projects"
-                        AutomationProperties.Name="All Projects">
-                    <FontIcon Glyph="&#xE72B;" FontSize="13" />
-                </Button>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="PageTitle" FontSize="16" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="PageLine" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <Button Grid.Column="2" Style="{StaticResource QuietButtonStyle}" Click="PageCompose_Click" ToolTipService.ToolTip="New Chat in This Project"
-                        AutomationProperties.Name="New Chat in This Project">
-                    <FontIcon Glyph="&#xE8BD;" FontSize="13" />
-                </Button>
-            </Grid>
+            <StackPanel x:Name="PageHeader" Grid.Row="4" Visibility="Collapsed" Spacing="8" Margin="6,0,6,4">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="PageMark" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <Button x:Name="PageSwitch" Style="{StaticResource QuietButtonStyle}" Padding="0,2" MinHeight="26" Click="PageSwitch_Click"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                AutomationProperties.AutomationId="sessions.scope" ToolTipService.ToolTip="Switch Project">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="PageTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+                        <TextBlock x:Name="PageFolder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxLines="2" IsTextSelectionEnabled="True" />
+                    </StackPanel>
+                    <Button x:Name="PageActions" Grid.Column="2" Style="{StaticResource QuietButtonStyle}"
+                            ToolTipService.ToolTip="Project Actions" AutomationProperties.Name="Project Actions">
+                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                    </Button>
+                </Grid>
+                <TextBlock x:Name="PageLine" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                <Grid ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PageCompose" Content="New Chat" Click="PageCompose_Click" />
+                    <Button x:Name="PageBot" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Style="{StaticResource QuietButtonStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="PageBotName" TextTrimming="CharacterEllipsis" />
+                            <FontIcon x:Name="PageBotArrow" Grid.Column="1" Glyph="&#xE70D;" FontSize="10" />
+                        </Grid>
+                    </Button>
+                    <Button x:Name="PageFiles" Grid.Column="2" Content="Files" Click="PageFiles_Click" Style="{StaticResource QuietButtonStyle}" />
+                </Grid>
+            </StackPanel>
 
             <ScrollViewer x:Name="SessionScroll" Grid.Row="5" VerticalScrollBarVisibility="Hidden"
                           HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="SessionList" Padding="4,0,4,12" Spacing="0" />
+                <ItemsRepeater x:Name="SessionList" Margin="4,0,4,12">
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate><Border /></DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
             </ScrollViewer>
             <StackPanel x:Name="ListEmpty" Grid.Row="5" VerticalAlignment="Center" Spacing="8" Visibility="Collapsed" Padding="16">
                 <TextBlock x:Name="ListEmptyTitle" HorizontalAlignment="Center" FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" />

@@ -11,6 +11,7 @@ nonisolated enum PublicHostPolicy {
     /// reserved suffix, and (for a numeric host) a plain public dotted quad. Names still need `resolvesPublic`.
     static func publicHTTPS(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
               let rawHost = url.host?.lowercased(), !rawHost.contains(":") else { return false }
         // Strip trailing DNS root dot(s) ("myhost.ts.net.", "printer.local.") so suffix checks can't be bypassed.
         var host = rawHost
@@ -38,12 +39,43 @@ nonisolated enum PublicHostPolicy {
         if bytes[0..<10].allSatisfy({ $0 == 0 }) && (bytes[10..<12] == [0xff, 0xff] || bytes[10..<12] == [0, 0]) {
             return (bytes[10] == 0xff || v4[0] != 0) && publicAddress(v4)  // ::ffff:a.b.c.d and ::a.b.c.d; :: and ::1 aren't
         }
-        if bytes[0..<12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] { return publicAddress(v4) }  // NAT64
+        if bytes[0..<12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] { return publicAddress(v4) }  // NAT64 (RFC 6052)
+        if bytes[0..<6] == [0x00, 0x64, 0xff, 0x9b, 0x00, 0x01] { return false }  // Local-use NAT64 (RFC 8215)
+        if bytes[0..<4] == [0x20, 0x01, 0x00, 0x00] { return false }  // Teredo (RFC 4380)
         if bytes[0] == 0x20 && bytes[1] == 0x02 { return publicAddress(Array(bytes[2..<6])) }  // 6to4
         let (x, y) = (bytes[0], bytes[1])
         return !((x & 0xfe) == 0xfc || (x == 0xfe && (y & 0x80) == 0x80) || x == 0xff
                  || (x == 0x20 && y == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8)
                  || (x == 0x01 && y == 0 && bytes[2..<8].allSatisfy { $0 == 0 }))
+    }
+
+    /// An IP address string ("93.184.216.34", "2606:2800::1", "fe80::1%en0") to its raw 4 or 16 bytes; nil if invalid.
+    static func addressBytes(_ text: String) -> [UInt8]? {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, text, &v4) == 1 { return withUnsafeBytes(of: v4) { Array($0) } }
+        var v6 = in6_addr()
+        let bare = text.split(separator: "%").first.map(String.init) ?? text
+        if inet_pton(AF_INET6, bare, &v6) == 1 { return withUnsafeBytes(of: v6) { Array($0) } }
+        return nil
+    }
+
+    /// Evaluates collected transaction peer IP addresses against `publicAddress`.
+    enum PeerVerdict: Equatable, Sendable {
+        case allPublic
+        case nonPublic
+        case missing
+    }
+
+    static func evaluatePeerAddresses(_ addresses: [String?]) -> PeerVerdict {
+        var sawAddress = false
+        for raw in addresses {
+            guard let address = raw, !address.isEmpty else { continue }
+            sawAddress = true
+            guard let bytes = addressBytes(address), publicAddress(bytes) else {
+                return .nonPublic
+            }
+        }
+        return sawAddress ? .allPublic : .missing
     }
 
     /// A public https URL whose host resolves, on this phone, only to public addresses (a LAN or split-horizon name is
@@ -96,8 +128,13 @@ nonisolated enum PublicHostPolicy {
                 let addresses = resolve(host)
                 let verdict = !addresses.isEmpty && addresses.allSatisfy(PublicHostPolicy.publicAddress)
                 lock.lock()
-                verdicts[key] = (verdict, Date().addingTimeInterval(addresses.isEmpty ? 10 : 60))
-                if verdicts.count > 256 { verdicts = verdicts.filter { $0.value.until > Date() } }
+                // Never cache positive DNS verdicts (prevents DNS-rebinding TOCTOU); cache negative verdicts briefly.
+                if !verdict {
+                    verdicts[key] = (false, Date().addingTimeInterval(10))
+                    if verdicts.count > 256 { verdicts = verdicts.filter { $0.value.until > Date() } }
+                } else {
+                    verdicts.removeValue(forKey: key)
+                }
                 let answers = waiting.removeValue(forKey: key) ?? []
                 lock.unlock()
                 answers.forEach { $0(verdict) }

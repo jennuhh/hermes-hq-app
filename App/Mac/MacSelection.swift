@@ -77,7 +77,11 @@ import UIKit
     /// #232330 and #DCDCDC, desktop-measurements.txt:113, :404).
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        if ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.isPortalDesktop }) {
+        let (portal, selection) = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) {
+            ($0.isPortalDesktop, $0.macSidebarPalette(dark: dark)?.selection)
+        }
+        if let selection { return selection.uiColor }
+        if portal {
             return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(PortalChrome.navSelected)
         }
         return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08)

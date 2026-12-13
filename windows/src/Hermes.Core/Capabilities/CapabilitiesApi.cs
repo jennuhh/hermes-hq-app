@@ -784,4 +784,35 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
             return [];
         }
     }
+
+    /// [v1.0.2] Read-only pre-install inspection (`plugins.manage { action: "inspect" }`), returning commit `sha` and
+    /// declared host `capabilities` (`PluginCapabilityDisclosure`). Returns null on gateways without `inspect`.
+    public async Task<PluginResult?> InspectPluginAsync(string identifier, string? gitRef, string profile, CancellationToken ct = default)
+    {
+        try
+        {
+            var action = new PluginAction.Inspect(identifier, gitRef);
+            var v = await Call("plugins.manage", action.Params(profile), action.Timeout, ct).ConfigureAwait(false);
+            return PluginResult.Read(v);
+        }
+        catch (GatewayException e) when (e.Code == "rpc" && e.RpcCode is -32601 or 4000)
+        {
+            return null;
+        }
+    }
+
+    /// [v1.0.2] Read-only pre-install inspection for a curated catalog plugin (`catalog_name`).
+    public async Task<PluginResult?> InspectCatalogPluginAsync(string name, string profile, CancellationToken ct = default)
+    {
+        try
+        {
+            var action = new PluginAction.InspectCatalog(name);
+            var v = await Call("plugins.manage", action.Params(profile), action.Timeout, ct).ConfigureAwait(false);
+            return PluginResult.Read(v);
+        }
+        catch (GatewayException e) when (e.Code == "rpc" && e.RpcCode is -32601 or 4000)
+        {
+            return null;
+        }
+    }
 }

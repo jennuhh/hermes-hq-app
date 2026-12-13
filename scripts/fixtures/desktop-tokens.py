@@ -16,7 +16,7 @@ KEYS = ["background", "foreground", "card", "muted", "mutedForeground", "popover
         "userBubble", "userBubbleBorder"]
 ORDER = ["nous", "portal", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
          "codex", "notion", "vercel", "night-owl",
-         "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios"]
+         "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "factory-dark", "ios"]
 CONSTS = {"NOUS_ALT_BLUE": "#0053FD", "NOUS_ALT_NAVY": "#1540B1", "NOUS_ALT_CREAM": "#FFE6CB"}
 
 # [portal] Hermes Portal, the redesigned Mac Hermes Agent desktop app's skin: apps/desktop/src/themes/portal.ts, copied
@@ -132,6 +132,19 @@ APP_ONLY = {
          "destructive": "#ff5c5c", "sidebarBackground": "#0b101b", "sidebarBorder": "#233048",
          "userBubble": "#2a1e2b", "userBubbleBorder": "#5c2b36"},
         None,
+    ),
+    # Haze keeps its original Factory Dark preference key so saved selections still work.
+    "factory-dark": (
+        {"background": "#f8f7fb", "foreground": "#25232e", "card": "#ffffff", "muted": "#efedf5",
+         "mutedForeground": "#635f70", "popover": "#ffffff", "primary": "#25232e", "secondary": "#eceaf3",
+         "accent": "#e5dffb", "border": "#d8d5e2", "input": "#ffffff", "ring": "#6046b3",
+         "destructive": "#b02f4c", "sidebarBackground": "#efedf5", "sidebarBorder": "#d8d5e2",
+         "userBubble": "#e5dffb", "userBubbleBorder": "#c9bfe9"},
+        {"background": "#1a191f", "foreground": "#f0eff4", "card": "#27262e", "muted": "#222128",
+         "mutedForeground": "#a4a1b2", "popover": "#2c2b33", "primary": "#f0eff4", "secondary": "#2c2b33",
+         "accent": "#2c293e", "border": "#393740", "input": "#27262e", "ring": "#a99af5",
+         "destructive": "#f18393", "sidebarBackground": "#15141a", "sidebarBorder": "#2c2b33",
+         "userBubble": "#2c293e", "userBubbleBorder": "#47415f"},
     ),
 }
 

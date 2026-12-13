@@ -92,6 +92,46 @@ nonisolated enum DelegationMode {
         let normalized = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return normalized == "openai-codex" || normalized == "codex"
     }
+
+    /// Normalized `delegation.reasoning_effort` value (`false`/`disabled` map to `none`, blank stays blank = inherit).
+    static func normalizedReasoningEffort(_ value: JSONValue?) -> String {
+        let raw = ConfigText.text(value).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if raw == "false" || raw == "disabled" { return "none" }
+        return raw
+    }
+
+    /// Reasoning effort choices for a model route, honoring model-advertised capabilities while always preserving `current`.
+    static func reasoningEffortOptions(for capabilities: ModelCapabilities?, current: String) -> [String] {
+        var list: [String]
+        if let advertised = capabilities?.supportedReasoningEfforts {
+            list = [""]
+            if capabilities?.canDisableReasoning == true, !advertised.contains("none") {
+                list.append("none")
+            }
+            for level in advertised where !list.contains(level) {
+                list.append(level)
+            }
+        } else {
+            list = reasoningEfforts
+        }
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !list.contains(trimmed) { list.append(trimmed) }
+        return list
+    }
+
+    /// Speed tier choices for a model route, honoring `fast`/`ultrafast` capabilities while always preserving `current`.
+    static func serviceTierOptions(for capabilities: ModelCapabilities?, current: String) -> [String] {
+        var list = ["", "normal"]
+        if capabilities == nil || capabilities?.fast != false || current == "fast" {
+            list.append("fast")
+        }
+        if capabilities == nil || capabilities?.ultrafast == true || current == "ultrafast" {
+            list.append("ultrafast")
+        }
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !list.contains(trimmed) { list.append(trimmed) }
+        return list
+    }
 }
 
 /// One backend row from `GET /api/delegation/routing` (`default` plus every registered plugin backend).
@@ -457,12 +497,13 @@ nonisolated struct DelegationProfileRoutes: Sendable, Hashable {
 
 /// Editable draft for adding or modifying one model route.
 nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
-    enum Field: Hashable, Sendable { case name, description, provider, model, daybreak }
+    enum Field: Hashable, Sendable { case name, description, provider, model, baseURL, daybreak }
 
     enum Problem: Equatable, Sendable {
         case required
         case spaces
         case duplicate
+        case invalidBaseURL
         case daybreakRequiresCodex
         case daybreakRequiresPlugin
         case daybreakModelUnlisted
@@ -473,14 +514,16 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
                 switch field {
                 case .name: return "Enter a route name."
                 case .description: return "Add a short description so the agent knows when to pick this route."
-                case .provider: return "Choose a provider or enter an endpoint URL."
+                case .provider: return "Choose a provider or enter a custom endpoint URL."
                 case .model: return "Choose or enter a model."
-                case .daybreak: return ""
+                case .baseURL, .daybreak: return ""
                 }
             case .spaces:
                 return "Route names can’t contain spaces."
             case .duplicate:
                 return "Another route already uses that name."
+            case .invalidBaseURL:
+                return "Enter a valid http:// or https:// URL (for example http://localhost:8080/v1)."
             case .daybreakRequiresCodex:
                 return "Daybreak requires the OpenAI Codex provider."
             case .daybreakRequiresPlugin:
@@ -521,6 +564,35 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
         daybreak = route.daybreak
     }
 
+    static func isValidBaseURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
+              let parts = URLComponents(string: trimmed),
+              let scheme = parts.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parts.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    func matchesPrimary(provider candidateProvider: String, model candidateModel: String) -> Bool {
+        let p1 = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p2 = candidateProvider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let m1 = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let m2 = candidateModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !m1.isEmpty && m1 == m2 && p1.caseInsensitiveCompare(p2) == .orderedSame
+    }
+
+    func hasFallback(provider candidateProvider: String, model candidateModel: String) -> Bool {
+        let p2 = candidateProvider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let m2 = candidateModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallbackProviders.contains {
+            $0.model.trimmingCharacters(in: .whitespacesAndNewlines) == m2
+                && $0.provider.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(p2) == .orderedSame
+        }
+    }
+
     func validate(taken: [String], supportsDaybreak: Bool = true, modelOffersDaybreak: Bool? = nil) -> [Field: Problem] {
         var problems: [Field: Problem] = [:]
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -528,7 +600,7 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
             problems[.name] = .required
         } else if trimmedName.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
             problems[.name] = .spaces
-        } else if taken.contains(trimmedName) {
+        } else if taken.contains(where: { $0.caseInsensitiveCompare(trimmedName) == .orderedSame }) {
             problems[.name] = .duplicate
         }
         if description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -538,9 +610,13 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
             problems[.model] = .required
         }
         let hasProvider = !provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasBaseURL = !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasBaseURL = !trimmedBaseURL.isEmpty
         if !hasProvider && !hasBaseURL {
             problems[.provider] = .required
+        }
+        if hasBaseURL && !Self.isValidBaseURL(trimmedBaseURL) {
+            problems[.baseURL] = .invalidBaseURL
         }
         if daybreak {
             if !supportsDaybreak {
@@ -752,7 +828,25 @@ nonisolated struct DelegationRoutingState: Sendable, Equatable {
 
     /// Summary read straight from `/api/config` for settings list rows before `/api/delegation/routing` is opened.
     static func summaryFromConfig(_ config: JSONValue?) -> String {
-        DelegationMode.title(for: DelegationMode.normalized(config?["delegation"]?["backend"]?.string))
+        let delegation = config?["delegation"]
+        let mode = DelegationMode.normalized(delegation?["backend"]?.string)
+        if mode == DelegationMode.defaultMode {
+            if let model = RosterText.trimmed(delegation?["model"]), !model.isEmpty {
+                return ModelNames.displayModelName(model, provider: RosterText.trimmed(delegation?["provider"]) ?? "")
+            }
+            if let baseURL = RosterText.trimmed(delegation?["base_url"]), !baseURL.isEmpty {
+                return URL(string: baseURL)?.host ?? baseURL
+            }
+        }
+        return DelegationMode.title(for: mode)
+    }
+
+    /// True when Default mode has any direct-endpoint key (`base_url`, `api_key`, `api_mode`) in `config`.
+    static func hasDirectEndpoint(in config: JSONValue?) -> Bool {
+        let delegation = config?["delegation"]
+        return !(RosterText.trimmed(delegation?["base_url"]) ?? "").isEmpty
+            || !(RosterText.trimmed(delegation?["api_key"]) ?? "").isEmpty
+            || !(RosterText.trimmed(delegation?["api_mode"]) ?? "").isEmpty
     }
 
     /// Human explanation shown when `delegation.model` and `delegation.provider` are inactive.

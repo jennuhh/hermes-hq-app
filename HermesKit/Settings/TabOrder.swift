@@ -64,7 +64,9 @@ nonisolated enum TabChoice: Hashable, Sendable {
                                    "openclaw-skills", "openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-voice",
                                    "openclaw-models", "openclaw-search", "openclaw-plugins", "openclaw-mcp", "openclaw-memory",
                                    "openclaw-systems", "openclaw-custodian", "openclaw-meetings", "openclaw-profile", "openclaw-debug", "openclaw-live",
-                                   "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity", "openclaw-labs"]
+                                   "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity", "openclaw-labs",
+                                   "shopping", "openclaw-questions", "openclaw-memory-import",
+                                   PluginCatalogEntry.gbrainRowID]
     /// [favorites-retired] A page that is gone → the page its stored tab (key or tag) now opens. Owner 2026-11-22: the
     /// Quick Actions page replaces Favorites.
     static let retired = ["favorites": "quick-actions"]
@@ -209,6 +211,31 @@ nonisolated enum TabOrder {
     /// Whether `tab` can be turned off: one of Bots and Sessions stays.
     static func canHide(_ tab: TabChoice, from tabs: [TabChoice]) -> Bool {
         tabs.contains(tab) && (!tab.isList || tabs.filter(\.isList).count > 1)
+    }
+
+    /// The editor and the bar need the same positions. OpenClaw has no shared Kanban/Artifacts tab and
+    /// builds just one chat list. A saved layout with only Bots uses its slot for Chats.
+    static func displayed(_ tabs: [TabChoice], openClaw: Bool) -> [TabChoice] {
+        guard openClaw else { return tabs }
+        let hasChats = tabs.contains(.main(.sessions))
+        return tabs.compactMap { openClawChoice($0, hasChats: hasChats) }
+    }
+
+    /// The sidebar editor applies the same mapping to places while leaving separators in order.
+    static func openClawChoice(_ tab: TabChoice, hasChats: Bool) -> TabChoice? {
+        if tab == .main(.workspace) { return nil }
+        if tab == .main(.bots) { return hasChats ? nil : .main(.sessions) }
+        return tab
+    }
+
+    /// Swap in place, keeping the remaining tabs in order and at least one list for opening chats.
+    static func replacing(_ old: TabChoice, with new: TabChoice, in tabs: [TabChoice]) -> [TabChoice]? {
+        guard let index = tabs.firstIndex(of: old), old != .main(.more),
+              TabChoice(key: new.key) == new, !tabs.contains(new),
+              new.isList || canHide(old, from: tabs) else { return nil }
+        var next = tabs
+        next[index] = new
+        return next
     }
 
     /// `items` as the bar shows them, by each one's tab tag: the shown tabs in `tabs` order, then More. A tab that is

@@ -16,7 +16,7 @@ final class MoreSearchUITests: MorePagesCase {
         tab("More")
         let magnifier = app.buttons["more.search"]
         XCTAssertTrue(magnifier.waitForExistence(timeout: 10), "More's bar has the magnifier")
-        XCTAssertEqual(magnifier.label, "Search Sessions, Pages and Actions")
+        XCTAssertEqual(magnifier.label, "Search Pages, Settings, Sessions and Actions")
         XCTAssertFalse(field.exists, "no field at rest")
         magnifier.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -102,6 +102,38 @@ final class MoreSearchUITests: MorePagesCase {
         XCTAssertTrue(app.cells["more-row-settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more.search"].waitForExistence(timeout: 5))
         XCTAssertFalse(field.exists, "the field folded")
+    }
+
+    /// A settings destination opens in one selection, with Settings and the original results under it.
+    @MainActor func testU17_SearchOpensChatAndBackupDirectly() throws {
+        launchSignedIn(["-HQDebugResetTabs", "YES"])
+        tab("More")
+        let settings = app.cells["more-row-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        shot("navigation-more")
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        shot("navigation-settings")
+        back()
+
+        openSearch()
+        type("chat")
+        XCTAssertTrue(firstResult.waitForExistence(timeout: 5))
+        XCTAssertTrue(firstResult.identifier.hasPrefix("more.result.settings."))
+        app.typeText("\n")
+        XCTAssertTrue(app.navigationBars["Chat"].waitForExistence(timeout: 8))
+        back()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        back()
+        XCTAssertTrue(results.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "chat")
+
+        type("backup & reset")
+        let backup = result("settings.page:backup-reset")
+        XCTAssertTrue(backup.waitForExistence(timeout: 5))
+        backup.tap()
+        XCTAssertTrue(app.navigationBars["Backup & Reset"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings.export"].waitForExistence(timeout: 5))
     }
 
     /// Return opens the first result; a tab result selects that tab; Sessions show six and offer the rest.

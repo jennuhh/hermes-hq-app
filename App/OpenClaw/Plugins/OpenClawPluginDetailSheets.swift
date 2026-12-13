@@ -38,6 +38,9 @@ struct OpenClawPluginDetailView: View {
     @State private var tab: Tab = .readme
     @State private var configMode = 0 // 0 Form, 1 Raw
     @State private var configJSONText = "{}"
+    @State private var savedConfigText: String?
+    @State private var loadingConfig = false
+    @State private var configValid = true
     @State private var configObject: [String: JSONValue] = [:]
     @State private var configBaseHash: String?
     @State private var configStatusNote: String?
@@ -108,9 +111,13 @@ struct OpenClawPluginDetailView: View {
         .onChange(of: configJSONText) { _, text in
             // Raw edits feed the form, once they parse again.
             if let data = text.data(using: .utf8), let parsed = try? JSONDecoder().decode(JSONValue.self, from: data),
-               let object = parsed.object, object != configObject {
-                configObject = object
+               let object = parsed.object {
+                configValid = true
+                if object != configObject { configObject = object }
+            } else {
+                configValid = false
             }
+            if text != savedConfigText { configStatusNote = nil }
         }
         .onOpenClawEvents(client: model.client, matching: ["plugins.install.progress"]) { ev in
             model.handleProgressEvent(ev)
@@ -415,17 +422,32 @@ struct OpenClawPluginDetailView: View {
     @ViewBuilder private var configurationTab: some View {
         if let info {
             if let note = configStatusNote { OCNotice(note, tone: .ok) }
-            if let error = configError { OCNotice(error, tone: .bad) }
-            OCSection("Configuration") {
-                OCSeg("Editor", options: [("Form", 0), ("Raw", 1)], selection: $configMode)
-            } content: {
-                if configMode == 0 { configForm } else { configRaw }
-                if model.isAdmin {
-                    Button(savingConfig ? "Saving…" : "Save Plugin Config") { Task { await savePluginConfig() } }
-                        .ocButton(.primary, fullWidth: !wide)
-                        .disabled(savingConfig)
-                        .accessibilityIdentifier("openclaw.plugins.detail.saveconfig")
+            if let error = configError {
+                OCNotice(error, tone: .bad) {
+                    if savedConfigText == nil {
+                        Button("Retry") { Task { await loadPluginConfig() } }.ocButton()
+                    }
                 }
+            }
+            if loadingConfig && savedConfigText == nil {
+                OCPluginsLoading(text: "Loading configuration…")
+            } else if let savedConfigText {
+                OCSection("Configuration") {
+                    OCSeg("Editor", options: [("Form", 0), ("Raw", 1)], selection: $configMode)
+                        .disabled(!configValid)
+                } content: {
+                    if configMode == 0 { configForm } else { configRaw }
+                    if !configValid {
+                        OCNotice("Enter a valid JSON object to use the form or save changes.", tone: .warn)
+                    }
+                    if model.isAdmin {
+                        Button(savingConfig ? "Saving…" : "Save Plugin Config") { Task { await savePluginConfig() } }
+                            .ocButton(.primary, fullWidth: !wide)
+                            .disabled(!configValid || configJSONText == savedConfigText)
+                            .accessibilityIdentifier("openclaw.plugins.detail.saveconfig")
+                    }
+                }
+                .disabled(savingConfig || loadingConfig)
             }
             if !info.credentials.isEmpty {
                 OCSection("Credentials") {
@@ -641,16 +663,30 @@ struct OpenClawPluginDetailView: View {
     }
 
     private func loadPluginConfig() async {
-        guard let info else { return }
-        guard let snap = try? await OpenClawConfigPatcher.fetch(client: model.client, timeout: .seconds(12)) else { return }
-        configBaseHash = snap.hash
-        let cfg = snap.effectiveConfig["plugins"]?["entries"]?[info.id]?["config"] ?? .object([:])
-        configObject = cfg.object ?? [:]
-        if let text = Self.pretty(cfg) { configJSONText = text }
+        guard let info, !loadingConfig else { return }
+        // A pull-to-refresh must not replace either an unsaved draft or the hash it was based on.
+        if let savedConfigText, configJSONText != savedConfigText { return }
+        loadingConfig = true
+        configError = nil
+        defer { loadingConfig = false }
+        do {
+            let snap = try await OpenClawConfigPatcher.fetch(client: model.client, timeout: .seconds(12))
+            let cfg = snap.effectiveConfig["plugins"]?["entries"]?[info.id]?["config"] ?? .object([:])
+            guard let object = cfg.object, let text = Self.pretty(cfg) else {
+                configError = "This plugin’s configuration isn’t a JSON object."
+                return
+            }
+            configBaseHash = snap.hash
+            configObject = object
+            savedConfigText = text
+            configJSONText = text
+        } catch {
+            configError = OpenClawErrors.message(for: error)
+        }
     }
 
     private func savePluginConfig() async {
-        guard let info else { return }
+        guard let info, savedConfigText != nil, !savingConfig, !loadingConfig else { return }
         guard let data = configJSONText.data(using: .utf8),
               let parsed = try? JSONDecoder().decode(JSONValue.self, from: data),
               parsed.object != nil else {
@@ -666,6 +702,7 @@ struct OpenClawPluginDetailView: View {
         ])
         do {
             _ = try await OpenClawConfigPatcher.patch(client: model.client, patchObject: patch, note: "plugins: update \(info.id) config", baseHash: configBaseHash)
+            savedConfigText = configJSONText
             configStatusNote = "Saved configuration for \(info.name)."
             await loadPluginConfig()
         } catch {

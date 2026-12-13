@@ -7,8 +7,8 @@
 // (FaceRoutines): the body turns, tips, hops and squashes in 3D, the eyes look about, narrow and blink (a
 // dot-matrix head's a LED at a time, a Dots head's a lamp at a time), and over a dot-matrix head's LEDs a light plays
 // (`MatrixAct`: a comet round the outline while thinking, code rain while running a command, a radar sweep while
-// searching). Every face is drawn eyes only, the normal ones (`Head.plain`). Still under Reduce Motion and Low Power
-// Mode.
+// searching). Every face is drawn eyes only, the normal ones (`Head.plain`). Low Power Mode keeps only a busy
+// chat header moving. Reduce Motion and serious thermal pressure stop every face.
 
 import SwiftUI
 import UIKit
@@ -16,6 +16,16 @@ import UIKit
 final class HeadView: UIView {
     private(set) var head: Head = .defaultHead(profile: "default")
     private(set) var working = false
+    /// The open chat's own work can outlast the bot's current step. Keep it across face edits.
+    var chatHasLiveWork = false {
+        didSet { if chatHasLiveWork != oldValue { refresh() } }
+    }
+
+    private var motionIsStill: Bool {
+        guard chatHasLiveWork else { return HeadMotionSettings.shared.isStill }
+        return HQMotion.reduced || PowerState.shared.isHot || AppVisibility.shared.isOccludedOrAway
+    }
+
     /// Seconds into the working rhythm, so a list of busy bots doesn't breathe in unison.
     private var phase: Double = 0
 
@@ -388,11 +398,11 @@ final class HeadView: UIView {
     private var posedSince: CFTimeInterval = 0
 
     /// [moods] What a dot-matrix face acts out now: what its bot is doing, else thinking while it works.
-    private var shownMood: BotMood? { heardMood ?? (working ? .thinking : nil) }
+    private var shownMood: BotMood? { heardMood ?? (working || chatHasLiveWork ? .thinking : nil) }
 
     /// Whether a face moves as working: its bot's turn, or (a face that follows its bot) a step it's on.
     private var busy: Bool {
-        if working { return true }
+        if working || chatHasLiveWork { return true }
         guard let mood = heardMood else { return false }
         return !mood.once && mood != .asking
     }
@@ -511,8 +521,8 @@ final class HeadView: UIView {
         if showsPhoto { updateMotion(); return }
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
         let dark = traitCollection.userInterfaceStyle == .dark
-        // Two layers whenever the head may move (working, or blinking and glancing at rest); one picture otherwise.
-        let still = HeadMotionSettings.shared.isStill
+        // Two layers whenever the head may move, one picture otherwise.
+        let still = motionIsStill
         if isMatrix {
             showMatrix(side: side, scale: scale, dark: dark)
             updateMotion()
@@ -572,7 +582,11 @@ final class HeadView: UIView {
             clip.path = SVGPathData.path(HeadGeometry.panel).copy(using: &scale)
             moverClip.mask = clip
         }
-        if jellyKey != "\(head.cacheKey)|\(side)" { dropJelly() }
+        // A single still bitmap must replace the animated outline and eyes, even for the same head.
+        if parts.contains(.all) || jellyKey != "\(head.cacheKey)|\(side)" {
+            dropJelly()
+            tracks = ActiveTracks()
+        }
         gazeLayer.removeAllAnimations()
         // A drawn head's eyes rest over to the right (a Shapes head's are drawn there already).
         let look = state == .idle ? head.themed.map { ThemeHeadSVG.restLook($0, compact: side < 64) * side / 1024 } ?? 0 : 0
@@ -582,8 +596,6 @@ final class HeadView: UIView {
         sheen.removeAllAnimations()
         sheen.isHidden = true
         sheenMask.contents = nil
-        let sameHead = jellyKey == "\(head.cacheKey)|\(side)"
-        if !sameHead { tracks = ActiveTracks() }
         clearAct(settle: false)
         updateMotion()
     }
@@ -647,16 +659,18 @@ final class HeadView: UIView {
             if !actKey.isEmpty { endAct() }
             return
         }
-        let key = "\(mood.rawValue)|\(drawnKey)|\(still)"
+        let key = "\(mood.rawValue)|\(drawnKey)|\(still ? 0 : Self.actFrameRate.maximum)"
         guard key != actKey else { return }
         let wasActive = !actKey.isEmpty
-        actKey = key
         let act = MatrixAct.make(mood, design: MatrixDesign(head))
         if still {
             clearAct(settle: false)
+            tracks = ActiveTracks()
+            actKey = key  // A still pose also needs to return to rest when its mood ends.
             bodyLayer.contents = matrixFrame(act.still)?.cgImage
             return
         }
+        actKey = key
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
         let dark = traitCollection.userInterfaceStyle == .dark
         let (begin, seed) = actClock()
@@ -1722,7 +1736,7 @@ final class HeadView: UIView {
             if !actKey.isEmpty { clearAct() }
             return
         }
-        let key = "\(mood.rawValue)|\(drawnKey)"
+        let key = "\(mood.rawValue)|\(drawnKey)|\(Self.actFrameRate.maximum)"
         guard key != actKey else { return }
         let wallNow = CACurrentMediaTime()
         let wasActive = !actKey.isEmpty
@@ -2461,7 +2475,7 @@ final class HeadView: UIView {
 
     private var moving = false
     private func updateMotion() {
-        let still = HeadMotionSettings.shared.isStill
+        let still = motionIsStill
         // Nothing moves at rest. [photoheads] A photo keeps still while its bot works too.
         if isMatrix {
             syncAct(still: still)
@@ -2526,7 +2540,7 @@ final class HeadView: UIView {
     }
 }
 
-/// Whether heads may move (not under Reduce Motion, Low Power Mode or heat), observed once for every `HeadView`.
+/// Default motion policy for heads, observed once for every `HeadView`.
 ///
 /// Block observers on the main queue only: `NSProcessInfoPowerStateDidChange` is posted on a background queue, and a
 /// main-actor `@objc` selector observer traps there under Swift 6's isolation checks (Low Power Mode turning on or

@@ -198,10 +198,26 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
 
     private func sharePNG() {
         guard let png = MermaidRenderer.pngData(for: diagram, traits: traitCollection, scale: 3) else { return }
-        let file = FileManager.default.temporaryDirectory.appending(path: "mermaid-diagram.png")
-        try? png.write(to: file)
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "mermaid-export-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let file = folder.appending(path: "mermaid-diagram.png")
+        do {
+            try FileManager.default.createDirectory(
+                at: folder,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete]
+            )
+            try png.write(to: file, options: [.atomic, .completeFileProtection])
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            Haptics.play(.error)
+            return
+        }
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.barButtonItem = shareItem
+        sheet.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: folder)
+        }
         present(sheet, animated: true)
     }
 

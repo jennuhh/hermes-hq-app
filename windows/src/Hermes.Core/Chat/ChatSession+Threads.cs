@@ -72,11 +72,13 @@ public sealed partial class ChatSession
     public event Action<bool>? DrainingAwayChanged;
 
     /// Whether this chat can host side threads (bot chats and regular sessions; never threads themselves).
-    public bool SupportsThreads => !IsThread && (OnBusyThreadSend != null || OnBusyThread != null);
+    internal bool AllowsManualThreads { get; set; }
+    public bool SupportsThreads => !IsThread && (AllowsManualThreads || OnBusyThreadSend != null || OnBusyThread != null);
 
     /// Opts this chat out of hosting threads (called for threads themselves and hidden task/goal/tile chats).
     public void DisableThreads()
     {
+        AllowsManualThreads = false;
         OnBusyThread = null;
         OnBusyThreadSend = null;
         ShouldRouteToBusyThread = null;

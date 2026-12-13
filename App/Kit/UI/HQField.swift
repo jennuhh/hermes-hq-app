@@ -10,24 +10,32 @@ struct HQField<Control: View>: View {
     var description: String? = nil
     var error: String? = nil
     var required: Bool = false
+    /// Grouped forms already render a section header for the control.
+    var showsLabel = true
     @ViewBuilder var control: () -> Control
 
     var body: some View {
         let _ = Theme.touch()
         VStack(alignment: .leading, spacing: dp(HQSpace.s6)) {
-            HStack(spacing: dp(HQSpace.s4)) {
-                Text(label)
-                    .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel)
-                if required {
-                    Text("*")
+            if showsLabel {
+                HStack(spacing: dp(HQSpace.s4)) {
+                    Text(label)
                         .font(Font.hq(.subheadline, weight: .semibold))
-                        .foregroundStyle(Color.hqRed)
-                        .accessibilityLabel("required")
+                        .foregroundStyle(Color.hqLabel)
+                    if required {
+                        Text("*")
+                            .font(Font.hq(.subheadline, weight: .semibold))
+                            .foregroundStyle(Color.hqRed)
+                            .accessibilityLabel("required")
+                    }
                 }
             }
 
             control()
+                .hqFieldValidity(invalid: error?.isEmpty == false, message: error)
+                .onChange(of: error) { _, message in
+                    HQAnnounce.say(message, priority: .high, coalesce: true)
+                }
 
             if let error, !error.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: dp(HQSpace.s4)) {
@@ -39,6 +47,7 @@ struct HQField<Control: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundStyle(Color.hqRed)
+                .padding(.horizontal, showsLabel ? 0 : dp(HQSpace.s16))
                 .accessibilityAddTraits(.isStaticText)
             } else if let description, !description.isEmpty {
                 Text(description)

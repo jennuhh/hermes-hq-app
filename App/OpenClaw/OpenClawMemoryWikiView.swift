@@ -14,7 +14,7 @@ enum OpenClawMemoryWikiScreen {
         initialAgentId: String? = nil
     ) -> UIViewController {
         let model = OpenClawMemoryWikiModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
-        let page = MorePageController(title: "Memory & Wiki", identifier: "openclaw.memory.page", OpenClawMemoryWikiView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.memory, identifier: "openclaw.memory.page", OpenClawMemoryWikiView(model: model))
         model.host = page
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.loadStatus() } }
@@ -259,6 +259,10 @@ final class OpenClawMemoryWikiModel {
     var searchProtocolVersion = 1
     /// The query the results on screen answer (nil before the first search).
     var lastSearchedQuery: String?
+    var searchingMemories = false
+    var searchingWiki = false
+    var lastWikiSearch: String?
+    var statusError: String?
     var activeFilePreview: FilePreview?
 
     // Wiki state
@@ -346,7 +350,12 @@ final class OpenClawMemoryWikiModel {
     func handleAgentChanged() async {
         wikiRebuildRetryTask?.cancel()
         query = ""
+        memoryStatus = nil
         lastSearchedQuery = nil
+        wikiQuery = ""
+        lastWikiSearch = nil
+        wikiAvailability = .idle
+        activeWikiPage = nil
         activeFilePreview = nil
         searchResults = []
         searchProvider = ""
@@ -392,12 +401,19 @@ final class OpenClawMemoryWikiModel {
             }
         }
 
-        if let rawStatus = try? await client.openClawNativeRequest(
-            "doctor.memory.status",
-            params: .object(["agentId": .string(selectedAgentId)]),
-            timeout: .seconds(20)
-        ) {
-            memoryStatus = OpenClawMemoryStatus.parse(rawStatus, fallbackAgentId: selectedAgentId)
+        let agent = selectedAgentId
+        statusError = nil
+        do {
+            let rawStatus = try await client.openClawNativeRequest(
+                "doctor.memory.status",
+                params: .object(["agentId": .string(agent)]),
+                timeout: .seconds(20)
+            )
+            guard agent == selectedAgentId, !Task.isCancelled else { return }
+            memoryStatus = OpenClawMemoryStatus.parse(rawStatus, fallbackAgentId: agent)
+        } catch {
+            guard agent == selectedAgentId, !Task.isCancelled else { return }
+            statusError = OpenClawErrors.message(for: error)
         }
 
         await loadSettingsState()
@@ -463,17 +479,27 @@ final class OpenClawMemoryWikiModel {
 
     func runSearch() async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, !busy else { return }
+        let agent = selectedAgentId
+        let minimum = minScoreText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let minScore = Double(minimum.replacingOccurrences(of: ",", with: "."))
+        guard minimum.isEmpty || minScore.map({ $0.isFinite && $0 >= 0 }) == true else {
+            errorMessage = "Enter a nonnegative minimum score or leave the field blank."
+            return
+        }
+        searchingMemories = true
         busy = true
         errorMessage = nil
         searchWarning = nil
         searchAction = nil
         searchStale = false
-        defer { busy = false }
+        defer {
+            searchingMemories = false
+            busy = false
+        }
 
         // Use v2 when on provider-runtime OR when filtering by source (v2 filters `sources` server-side before `maxResults`).
         let preferV2 = memoryStatus?.isProviderRuntime == true || sourceFilter != .all
-        let minScore = Double(minScoreText.trimmingCharacters(in: .whitespacesAndNewlines))
 
         do {
             if preferV2 {
@@ -482,6 +508,7 @@ final class OpenClawMemoryWikiModel {
                 do {
                     try await executeSearchV1(query: q, minScore: minScore)
                 } catch {
+                    guard agent == selectedAgentId, !Task.isCancelled else { return }
                     let msg = OpenClawErrors.message(for: error).lowercased()
                     if msg.contains("version: 2") || msg.contains("provider runtime") {
                         try await executeSearchV2(query: q, minScore: minScore)
@@ -490,8 +517,11 @@ final class OpenClawMemoryWikiModel {
                     }
                 }
             }
+            guard agent == selectedAgentId, !Task.isCancelled else { return }
+            activeFilePreview = nil
             lastSearchedQuery = q
         } catch {
+            guard agent == selectedAgentId, !Task.isCancelled else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
@@ -504,6 +534,7 @@ final class OpenClawMemoryWikiModel {
         ]
         if let minScore, minScore > 0 { params["minScore"] = .number(minScore) }
         let res = try await client.openClawNativeRequest("memory.search", params: .object(params), timeout: .seconds(25))
+        guard params["agentId"]?.string == selectedAgentId, !Task.isCancelled else { return }
         searchProtocolVersion = 1
         searchProvider = RosterText.trimmed(res["provider"]) ?? ""
         searchMode = RosterText.trimmed(res["searchMode"]) ?? ""
@@ -547,6 +578,7 @@ final class OpenClawMemoryWikiModel {
             params["sources"] = .array([.string("sessions")])
         }
         let res = try await client.openClawNativeRequest("memory.search", params: .object(params), timeout: .seconds(25))
+        guard params["agentId"]?.string == selectedAgentId, !Task.isCancelled else { return }
         searchProtocolVersion = 2
         searchProvider = RosterText.trimmed(res["providerId"]) ?? ""
         searchMode = res["coverage"]?.string == "partial" ? "partial" : "v2"
@@ -574,7 +606,8 @@ final class OpenClawMemoryWikiModel {
     }
 
     func openSearchHit(_ hit: SearchHit) async {
-        guard hit.canPreviewFile else { return }
+        guard hit.canPreviewFile, !busy else { return }
+        let agent = selectedAgentId
         busy = true
         errorMessage = nil
         defer { busy = false }
@@ -601,6 +634,7 @@ final class OpenClawMemoryWikiModel {
                     guard let s = hit.startLine else { return nil }
                     return s...max(s, hit.endLine ?? s)
                 }()
+                guard agent == selectedAgentId, !Task.isCancelled else { return }
                 activeFilePreview = FilePreview(
                     title: hit.path,
                     subtitle: hit.citation ?? pid,
@@ -620,6 +654,7 @@ final class OpenClawMemoryWikiModel {
                     guard let s = hit.startLine else { return nil }
                     return s...max(s, hit.endLine ?? s)
                 }()
+                guard agent == selectedAgentId, !Task.isCancelled else { return }
                 activeFilePreview = FilePreview(
                     title: hit.path,
                     subtitle: hit.citation,
@@ -854,10 +889,15 @@ final class OpenClawMemoryWikiModel {
 
     func runWikiSearch() async {
         let q = wikiQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, !busy else { return }
+        let agent = selectedAgentId
+        searchingWiki = true
         busy = true
         errorMessage = nil
-        defer { busy = false }
+        defer {
+            searchingWiki = false
+            busy = false
+        }
         do {
             // `wiki.search` returns a direct JSON array!
             let res = try await client.openClawNativeRequest("wiki.search", params: .object([
@@ -867,6 +907,8 @@ final class OpenClawMemoryWikiModel {
                 "corpus": .string(wikiSearchCorpus),
                 "backend": .string(wikiSearchBackend),
             ]), timeout: .seconds(45))
+            guard agent == selectedAgentId, !Task.isCancelled else { return }
+            lastWikiSearch = q
             let arr = res.array ?? res["results"]?.array ?? []
             wikiSearchHits = arr.enumerated().compactMap { idx, r in
                 let lookup = RosterText.trimmed(r["lookup"]) ?? RosterText.trimmed(r["path"]) ?? ""
@@ -1093,9 +1135,8 @@ struct OpenClawMemoryWikiView: View {
 
     var body: some View {
         OCPage {
-            OCMemoryPageHead(title: "Memory",
-                             intro: "Choose how OpenClaw stores, searches, and maintains agent memory.",
-                             link: "https://docs.openclaw.ai/concepts/memory") {
+            OCPageHead(subtitle: "Choose how OpenClaw stores, searches, and maintains agent memory.",
+                       learnMore: URL(string: "https://docs.openclaw.ai/concepts/memory")) {
                 if wide, model.agentChoices.count > 1 {
                     agentMenu { OCMenuLabel(text: agentLabel, systemImage: "person.crop.circle") }
                 }
@@ -1190,6 +1231,13 @@ struct OpenClawMemoryWikiView: View {
         if let error = model.errorMessage {
             OCNotice(error, tone: .bad)
         }
+        if model.tab == .overview, let error = model.statusError {
+            OCNotice(error, tone: .bad) {
+                Button("Try again") { Task { await model.loadStatus() } }
+                    .ocButton()
+                    .disabled(model.loading)
+            }
+        }
     }
 
     // MARK: Memories tab
@@ -1239,17 +1287,18 @@ struct OpenClawMemoryWikiView: View {
     }
 
     private var searchButton: some View {
-        Button(model.busy ? "Searching…" : "Search") {
+        Button(model.searchingMemories ? "Searching…" : "Search") {
             Task { await model.runSearch() }
         }
         .ocButton(.primary)
-        .disabled(model.busy)
+        .disabled(model.busy || model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var sourcePicker: some View {
         OCSeg("Source",
               options: OpenClawMemoryWikiModel.SourceFilter.allCases.map { ($0.rawValue, $0) },
               selection: $model.sourceFilter)
+            .disabled(model.searchingMemories)
     }
 
     private var minScoreField: some View {
@@ -1278,15 +1327,25 @@ struct OpenClawMemoryWikiView: View {
         OCMemorySection(model.lastSearchedQuery == nil ? "Results" : OCMemoryText.count(model.searchResults.count, "result", "results")) {
             if model.lastSearchedQuery != nil, !searchKind.isEmpty { OCHint(searchKind) }
         } content: {
-            if model.searchResults.isEmpty {
-                OCCard {
-                    Text(model.lastSearchedQuery.map { "No memories matched “\($0)”." }
-                        ?? "Search for a person, project, decision, or anything else this agent remembers.")
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                        .fixedSize(horizontal: false, vertical: true)
+            if model.searchingMemories && model.searchResults.isEmpty {
+                HQDelayedProgressView(label: "Searching memories…")
+            } else if model.searchResults.isEmpty, let query = model.lastSearchedQuery {
+                OCEmpty("No memories matched “\(query)”", systemImage: "magnifyingglass") {
+                    if model.sourceFilter != .all || !model.minScoreText.isEmpty {
+                        Button("Search without filters") {
+                            model.query = query
+                            model.sourceFilter = .all
+                            model.minScoreText = ""
+                            Task { await model.runSearch() }
+                        }.ocButton().disabled(model.busy)
+                    }
                 }
+            } else if model.searchResults.isEmpty {
+                OCCard { OCHint("Search for a person, project, decision or anything else this agent remembers.") }
             } else {
+                if let query = model.lastSearchedQuery, query != model.query.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    OCHint("Showing results for “\(query)”")
+                }
                 OCRows {
                     ForEach(model.searchResults) { hit in
                         Button {

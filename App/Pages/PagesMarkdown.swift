@@ -58,7 +58,7 @@ nonisolated enum PagesMarkdown {
                                               attributes: [.font: style.code, .foregroundColor: ChatPalette.codeText,
                                                            .backgroundColor: ChatPalette.inlineCodeFill])
                 out.append(code)
-            case .spacer, .linkChip, .pageCard, .phoneProposal: break
+            case .spacer, .linkChip, .pageCard, .videoCard, .phoneProposal: break
             case .media(let refs):
                 // Integration ([attachments] × pages): a reply's images and `MEDIA:` files read as their names here.
                 out.append(NSAttributedString(string: refs.map(\.label).joined(separator: ", "),

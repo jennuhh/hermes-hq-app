@@ -29,8 +29,10 @@ nonisolated struct KeychainToolRuleVault: ToolRuleVault {
     static let keep: TimeInterval = 30 * 24 * 3600
 
     private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
-         kSecAttrSynchronizable as String: false]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        KeychainGroups.apply(.app, to: &q)
+        return q
     }
 
     func all() -> [ToolRuleMarker] {

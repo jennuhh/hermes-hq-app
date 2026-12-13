@@ -165,11 +165,15 @@ nonisolated enum SessionStripRules {
 
     static func sameBot(_ a: String, _ b: String) -> Bool { (a.isEmpty ? "default" : a) == (b.isEmpty ? "default" : b) }
 
+    /// Shared by the bot list and the drawer's cross-bot project view.
+    static func isPhoneChat(_ chat: SessionSummary, hidden: Set<String>) -> Bool {
+        !chat.archived && SessionList.isVisible(chat) && !chat.title.hasPrefix("Task: ") && !hidden.contains(chat.id)
+    }
+
     /// The phone's list and count share this membership, independent of the Mac's existing list.
     static func phoneChats(bot: Bot?, sessions: [SessionSummary], profile: String, hidden: Set<String>) -> [SessionSummary] {
         sessions.filter {
-            sameBot($0.profile, profile) && !$0.archived && $0.id != bot?.canonicalSessionId
-                && SessionList.isVisible($0) && !$0.title.hasPrefix("Task: ") && !hidden.contains($0.id)
+            sameBot($0.profile, profile) && $0.id != bot?.canonicalSessionId && isPhoneChat($0, hidden: hidden)
         }.sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
     }
 
@@ -248,6 +252,46 @@ nonisolated enum SessionStripRules {
         let placed = fresh + old
         return (entries.filter(\.isBotChat) + placed, placed.map(\.id))
     }
+    /// Selects the Mac strip's entries from a bot's non-archived chats (already filtered & sorted newest first):
+    /// the pinned Bot Chat first, then up to `most - 1` extra chats ranked by priority (currently open child chat,
+    /// working / waiting for input, unread, pinned, previously shown this run, then newest other chats not explicitly
+    /// removed from tabs) so the strip shows a bot's extra chats even when none are actively working or unread.
+    static func macSelect(bot: Bot?, allChats: [SessionSummary], currentId: String?, onBotChat: Bool,
+                          kept: Set<String> = [], dismissed: Set<String> = []) -> (entries: [SessionStripEntry], stickyIds: [String]) {
+        var out: [SessionStripEntry] = []
+        if let bot {
+            out.append(SessionStripEntry(id: bot.canonicalSessionId ?? "", title: bot.name, isBotChat: true,
+                                         working: bot.isWorking, unread: bot.unread && !onBotChat, current: onBotChat))
+        }
+        func priority(_ chat: SessionSummary) -> Int {
+            if !onBotChat && chat.id == currentId { return 0 }
+            if chat.isRunning || chat.status == .working || chat.status == .needsInput { return 1 }
+            if chat.unread { return 2 }
+            if chat.pinned { return 3 }
+            if kept.contains(chat.id) { return 4 }
+            return 5
+        }
+        let ranked = allChats.enumerated()
+            .filter { _, chat in priority(chat) < 5 || !dismissed.contains(chat.id) }
+            .sorted { a, b in
+                let ap = priority(a.element), bp = priority(b.element)
+                return ap != bp ? ap < bp : a.offset < b.offset
+            }
+        var stickyIds: [String] = []
+        for (_, chat) in ranked {
+            let tier = priority(chat)
+            let isCurrent = !onBotChat && chat.id == currentId
+            guard isCurrent || out.count < most else { continue }
+            let working = chat.isRunning || chat.status == .working
+            let said = (chat.preview ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            out.append(SessionStripEntry(id: chat.id, title: chat.title, isBotChat: false, working: working,
+                                         unread: chat.unread && !isCurrent, current: isCurrent,
+                                         detail: working ? (chat.step ?? "Working…") : said, pinned: chat.pinned))
+            if tier <= 3 { stickyIds.append(chat.id) }
+        }
+        return (out, stickyIds)
+    }
+
     /// [mac-session-tabs] The Mac's persistent tab bar keeps the bot's own chat pinned first, followed by its live
     /// sessions in settled order.
     static func macEntries(_ entries: [SessionStripEntry]) -> [SessionStripEntry] {
@@ -302,7 +346,7 @@ extension SessionStripRules {
         var working: [SessionSummary] = []
         for chat in chats {
             if chat.isRunning || chat.status == .working { working.append(chat); continue }
-            let index = chat.unread ? 0 : chat.pinned ? 1 : (chat.lastActive ?? .distantPast) >= today ? 2 : 3
+            let index = chat.unread ? 0 : (chat.pinned || chat.projectPinned) ? 1 : (chat.lastActive ?? .distantPast) >= today ? 2 : 3
             held[index].append(chat)
         }
         held[0] = working + held[0]
@@ -351,14 +395,14 @@ extension SessionStripRules {
     }
 
     /// The sheet and its All count must use exactly the same membership as the phone strip.
-    static func phoneChats(app: AppModel, model: any ChatSessionModel) -> [SessionSummary] {
+    static func phoneChats(app: AppModel, model: any ChatSessionModel, hidden: Set<String>? = nil) -> [SessionSummary] {
         let profile = model.profile.isEmpty ? "default" : model.profile
         let current = (model as? LiveChatSession)?.storedSessionId
         return SessionStripRules.phoneChats(bot: app.botStore?.bot(named: profile), sessions: app.sessionsOutsideKeptProjects(keeping: current),
-                                            profile: profile, hidden: phoneHiddenChats(app: app))
+                                            profile: profile, hidden: hidden ?? phoneHiddenChats(app: app))
     }
 
-    private static func phoneHiddenChats(app: AppModel) -> Set<String> {
+    static func phoneHiddenChats(app: AppModel) -> Set<String> {
         var hidden: Set<String> = []
         for bot in app.bots { if let id = bot.canonicalSessionId, !id.isEmpty { hidden.insert(id) } }
         if let account = app.account?.id {
@@ -378,8 +422,10 @@ extension SessionStripRules {
         return hidden
     }
 
-    /// Chats that have been a pill this run, by bot (kept in memory only).
+    /// Chats that have been a live/opened pill this run, by bot (kept in memory only).
     private static var shownBefore: [String: Set<String>] = [:]
+    /// Idle extra chats explicitly dismissed via "Remove from Tabs" this run, by bot (kept in memory only).
+    private static var dismissedTabs: [String: Set<String>] = [:]
 
     /// Single-pass combined `entries` + `count` (avoids filtering & sorting `sessions` twice per strip update).
     static func entriesAndCount(app: AppModel, model: any ChatSessionModel) -> (entries: [SessionStripEntry], count: Int) {
@@ -396,24 +442,13 @@ extension SessionStripRules {
         let bot = app.botStore?.bot(named: profile)
         let allChats = SessionStripRules.chats(bot: bot, sessions: app.sessionsOutsideKeptProjects(keeping: currentId), profile: profile)
         let onBotChat = live?.isBotChat == true
-        let kept = shownBefore[profile] ?? []
-        var out: [SessionStripEntry] = []
-        if let bot {
-            out.append(SessionStripEntry(id: bot.canonicalSessionId ?? "", title: bot.name, isBotChat: true,
-                                         working: bot.isWorking, unread: bot.unread && !onBotChat, current: onBotChat))
+        let selected = SessionStripRules.macSelect(bot: bot, allChats: allChats, currentId: currentId, onBotChat: onBotChat,
+                                                   kept: shownBefore[profile] ?? [], dismissed: dismissedTabs[profile] ?? [])
+        if !selected.stickyIds.isEmpty {
+            shownBefore[profile, default: []].formUnion(selected.stickyIds)
+            dismissedTabs[profile]?.subtract(selected.stickyIds)
         }
-        for chat in allChats {
-            guard chat.id == currentId || kept.contains(chat.id) || chat.isRunning || chat.status == .working || chat.unread || chat.pinned else { continue }
-            let isCurrent = !onBotChat && chat.id == currentId
-            guard isCurrent || out.count < SessionStripRules.most else { continue }
-            let working = chat.isRunning || chat.status == .working
-            let said = (chat.preview ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            out.append(SessionStripEntry(id: chat.id, title: chat.title, isBotChat: false, working: working,
-                                         unread: chat.unread && !isCurrent, current: isCurrent,
-                                         detail: working ? (chat.step ?? "Working…") : said, pinned: chat.pinned))
-        }
-        shownBefore[profile, default: []].formUnion(out.filter { !$0.isBotChat }.map(\.id))
-        let settled = SessionStripRules.settled(out, order: tabOrder[profile] ?? [])
+        let settled = SessionStripRules.settled(selected.entries, order: tabOrder[profile] ?? [])
         tabOrder[profile] = settled.order
         return (settled.entries, allChats.count)
     }
@@ -426,9 +461,10 @@ extension SessionStripRules {
     private static var tabOrder: [String: [String]] = [:]
     private static var phoneOrder: [String: [String]] = [:]
 
-    /// Remove from Tabs: a chat kept in the row only because it was shown before leaves it.
+    /// Remove from Tabs: a chat kept in the row only because it was shown before (or filled as a recent chat) leaves it.
     static func forget(_ id: String, profile: String) {
         shownBefore[profile]?.remove(id)
+        dismissedTabs[profile, default: []].insert(id)
         NotificationCenter.default.post(name: listChanged, object: nil)
     }
 
@@ -441,19 +477,27 @@ extension SessionStripRules {
     }
 
     /// That chat opens in this one's place: a quick fade, the bar and the strip staying where they are.
-    static func open(_ entry: SessionStripEntry, from screen: ChatViewController, app: AppModel) {
-        guard !entry.current, let navigation = screen.navigationController else { return }
+    static func open(_ entry: SessionStripEntry, from screen: ChatViewController, app: AppModel, chatProfile: String? = nil) {
+        guard !entry.current, screen.navigationController != nil else { return }
         let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
         let model: any ChatSessionModel
         if entry.isBotChat {
             guard let bot = app.botStore?.bot(named: profile) else { return }
             model = app.chat(for: bot)
         } else {
-            guard let summary = app.sessions.first(where: { $0.id == entry.id }) else { return }
+            guard let summary = app.sessions.first(where: {
+                $0.id == entry.id && SessionStripRules.sameBot($0.profile, chatProfile ?? profile)
+            }) else { return }
             model = app.chat(for: summary)
         }
+        open(model, from: screen, app: app, isBotChat: entry.isBotChat)
+    }
+
+    /// Search and archive can supply a chat outside the current recents page.
+    static func open(_ model: any ChatSessionModel, from screen: ChatViewController, app: AppModel, isBotChat: Bool) {
+        guard let navigation = screen.navigationController, navigation.topViewController === screen else { return }
         // Keep the canonical chat (and its composer draft) underneath on iPhone and iPad.
-        if !DeviceWord.isMac, !entry.isBotChat, (screen.session as? LiveChatSession)?.isBotChat == true {
+        if !DeviceWord.isMac, (screen.session as? LiveChatSession)?.isBotChat == true {
             guard navigation.topViewController === screen else { return }
             let next = app.makeChatScreen(model)
             next.hidesBottomBarWhenPushed = true
@@ -465,7 +509,7 @@ extension SessionStripRules {
         let next = app.makeChatScreen(model)
         next.hidesBottomBarWhenPushed = true
         next.navigationItem.largeTitleDisplayMode = .never
-        if !entry.isBotChat { carryBack(from: screen, to: next, app: app) }
+        if !isBotChat { carryBack(from: screen, to: next, app: app) }
         var stack = navigation.viewControllers
         if let index = stack.firstIndex(where: { $0 === screen }) { stack.remove(at: index) }
         stack.append(next)
@@ -479,7 +523,7 @@ extension SessionStripRules {
         navigation.setViewControllers(stack, animated: false)
         // In two panes the lists' marks and the Mac's inspector follow the chat now beside them.
         AppModel.markPane(navigation)
-        AppLog.note("chat", "strip: opened \(entry.isBotChat ? "the bot's chat" : "chat \(AppLog.tag(entry.id))")")
+        AppLog.note("chat", "strip: opened \(isBotChat ? "the bot's chat" : "chat \(AppLog.tag((model as? LiveChatSession)?.storedSessionId ?? ""))")")
     }
 
     /// [bot-chat-back] The Mac: a chat opened from a bot's own chat (or from a chat that was) gets a Back to that bot's
@@ -688,6 +732,24 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private let macDesktopFrost = DesktopFrostView()
     private var reloadScheduled = false
     private var reloadDeferredWhileHidden = false
+    #if targetEnvironment(macCatalyst)
+    // The project list beside this chat is already a switcher. Folding it or browsing elsewhere
+    // restores the bot's tabs without changing the user's Other Chats at the Top preference.
+    private(set) var besideOwnProject = false
+    private var projectPaneMatches: Bool {
+        guard let screen, let key = screen.sessionProject?.key,
+              let split = screen.navigationController?.parent as? RootSplitController,
+              split.detail.topViewController === screen, split.isDouble, !split.listFolded,
+              split.tabs.shownTab == .sessions else { return false }
+        let list = split.tabs.sessionsViewController
+        return list.navigationController?.topViewController === list && list.projectPageKey == key
+    }
+
+    func projectPaneChanged() {
+        guard viewIfLoaded?.window != nil, projectPaneMatches != besideOwnProject else { return }
+        scheduleReload()
+    }
+    #endif
     /// [bot-tabs-seamless] Whether this mobile strip currently has active chats to display, so `ChatViewController`
     /// keeps the unified translucent top banner across the navigation bar and strip in both Native and Hermes looks.
     private(set) var hasBanner = false
@@ -1002,6 +1064,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         scroller.contentInsetAdjustmentBehavior = .never
         scroller.showsVerticalScrollIndicator = false
         scroller.alwaysBounceVertical = false
+        scroller.bouncesVertically = false
         scroller.clipsToBounds = true
         scroller.translatesAutoresizingMaskIntoConstraints = false
         scroller.panGestureRecognizer.addTarget(self, action: #selector(scrolledByPerson))
@@ -1127,6 +1190,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         NSLayoutConstraint.activate(constraints)
         applyLook()
         let center = NotificationCenter.default
+        #if targetEnvironment(macCatalyst)
+        for name in [DetailPlaceholderViewController.listStateChanged, MacSidebar.neighbourMayChange] {
+            watches.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.projectPaneChanged() }
+            })
+        }
+        #endif
         for name in [SessionStrip.listChanged, SessionStripPref.didChange, TileMaker.changed, ArtifactPins.didChange] {
             watches.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scheduleReload() }
@@ -1248,18 +1318,25 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private func reload(animated: Bool = true) {
         guard let screen else { return }
         #if targetEnvironment(macCatalyst)
-        screen.updateBackToBotChatButton()
+        let besideProject = projectPaneMatches
+        if besideOwnProject != besideProject {
+            besideOwnProject = besideProject
+            screen.updateBackToBotChatButton()
+        }
+        let enabled = SessionStripPref.isOn && !besideOwnProject
+        #else
+        let enabled = SessionStripPref.isOn
         #endif
         let raw: [SessionStripEntry]
         let others: Int
         let onBotChat: Bool
         #if DEBUG
         if let demo {
-            raw = SessionStripPref.isOn ? demo.entries() : []
-            others = SessionStripPref.isOn ? demo.count() : 0
+            raw = enabled ? demo.entries() : []
+            others = enabled ? demo.count() : 0
             onBotChat = raw.first(where: \.isBotChat)?.current == true
         } else if let app {
-            if SessionStripPref.isOn {
+            if enabled {
                 let both = SessionStrip.entriesAndCount(app: app, model: screen.session)
                 raw = both.entries
                 others = both.count
@@ -1273,7 +1350,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         }
         #else
         guard let model = app else { return }   // not `app` itself: it stays optional below, as in the debug build
-        if SessionStripPref.isOn {
+        if enabled {
             let both = SessionStrip.entriesAndCount(app: model, model: screen.session)
             raw = both.entries
             others = both.count
@@ -1289,7 +1366,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let drawn = DeviceWord.isMac
             ? SessionStripRules.macDrawsStrip(bot: botEntry, sessions: entries, otherCount: others, onBotChat: onBotChat)
             : !entries.isEmpty
-        let height: CGFloat = SessionStripPref.isOn && drawn ? stripHeight : 0
+        let height: CGFloat = enabled && drawn ? stripHeight : 0
         showAllCount(height > 0 ? others : 0, drawn: entries.count)
         app?.setChatList(self, shown: appeared && (DeviceWord.isMac ? height > 0 : SessionStripPref.isOn))
         hasBanner = !tabs && height > 0
@@ -1411,7 +1488,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         allChats.toolTip = "All Chats"
     }
 
-    private func showAll() {
+    func showAll() {
         guard let screen, let app else { return }
         if !DeviceWord.isMac {
             PhoneBotChats.present(from: screen, app: app)

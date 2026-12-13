@@ -48,9 +48,11 @@ level() {
   xcrun simctl io "$SIM" screenshot "$1" >/dev/null 2>&1
   python3 - "$1" <<'PY'
 import os, struct, subprocess, sys, tempfile
-out = tempfile.mktemp(suffix='.bmp')
-subprocess.run(['sips', '-s', 'format', 'bmp', sys.argv[1], '--out', out], capture_output=True, check=True)
-d = open(out, 'rb').read(); os.unlink(out)
+with tempfile.TemporaryDirectory(prefix='hqn-appearance-') as td:
+    out = os.path.join(td, 'shot.bmp')
+    subprocess.run(['sips', '-s', 'format', 'bmp', sys.argv[1], '--out', out], capture_output=True, check=True)
+    with open(out, 'rb') as f:
+        d = f.read()
 off = struct.unpack('<I', d[10:14])[0]; w, h = struct.unpack('<ii', d[18:26]); bpp = struct.unpack('<H', d[28:30])[0] // 8
 stride = (w * bpp + 3) & ~3
 row = (abs(h) - 1 - abs(h) // 3) if h > 0 else abs(h) // 3

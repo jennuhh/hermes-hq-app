@@ -13,7 +13,7 @@ import UIKit
 enum OpenClawSecretsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawSecretsModel(client: client, account: account)
-        let page = MorePageController(title: "Secrets & Env", identifier: "openclaw.secrets.page", OpenClawSecretsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.secrets, identifier: "openclaw.secrets.page", OpenClawSecretsView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -178,7 +178,8 @@ final class OpenClawSecretsModel {
     func load() async {
         guard isAdmin else { return }
         loading = true
-        errorMessage = nil
+        // A write can fail after persistence. Refresh the list without erasing the action's error.
+        if !busy { errorMessage = nil }
         defer { loading = false }
         do {
             let res = try await client.openClawNativeRequest("secrets.store.list", params: .object([:]), timeout: .seconds(15))
@@ -195,7 +196,8 @@ final class OpenClawSecretsModel {
                 )
             }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            let failure = OpenClawErrors.message(for: error)
+            errorMessage = errorMessage.map { "\($0) Couldn’t refresh the list. \(failure)" } ?? failure
         }
     }
 
@@ -232,6 +234,7 @@ final class OpenClawSecretsModel {
     }
 
     func saveEntry() async {
+        guard !busy else { return }
         let targetName = editingExistingName ?? draftName
         let built = OpenClawSecretsValidator.buildSetParams(
             name: targetName,
@@ -304,6 +307,7 @@ final class OpenClawSecretsModel {
     }
 
     func runBulkImport() async {
+        guard !busy else { return }
         let parsed = parsedBulkPreview
         let items = bulkEntries
         guard !items.isEmpty else {
@@ -362,7 +366,9 @@ struct OpenClawSecretsView: View {
     @Bindable var model: OpenClawSecretsModel
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private var wide: Bool { sizeClass == .regular }
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var wide: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
     private typealias Entry = OpenClawSecretsModel.Entry
 
     var body: some View {
@@ -380,11 +386,13 @@ struct OpenClawSecretsView: View {
     }
 
     private var secretsPage: some View {
-        OCPage("Secrets", subtitle: "Choose protected, write-only secrets or intentionally agent-readable Gateway environment values.") {
+        OCPage(subtitle: "Protected secrets stay hidden. Agents can read environment values.") {
             if wide { reloadButton }
         } content: {
             if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
-            if let err = model.errorMessage, !model.showingEditor, !model.showingBulkImport { OCNotice(err, tone: .bad) }
+            if let err = model.errorMessage, !model.entries.isEmpty, !model.showingEditor, !model.showingBulkImport {
+                OCNotice(err, tone: .bad)
+            }
             countRow
             if !wide { filterField }
             tableCard
@@ -440,10 +448,14 @@ struct OpenClawSecretsView: View {
         } message: {
             Text("\(OpenClawSecretsModel.readableHint) The stored value is never shown, so you type the value again on the next screen.")
         }
-        .sheet(isPresented: $model.showingEditor) {
+        .sheet(isPresented: $model.showingEditor, onDismiss: { model.draftValue = "" }) {
             OpenClawSecretEditorSheet(model: model)
         }
-        .sheet(isPresented: $model.showingBulkImport) {
+        .sheet(isPresented: $model.showingBulkImport, onDismiss: {
+            model.bulkEnvText = ""
+            model.bulkKindOverrides = [:]
+            model.bulkStatus = nil
+        }) {
             OpenClawSecretsBulkSheet(model: model)
                 .presentationSizing(.page)
         }
@@ -491,11 +503,15 @@ struct OpenClawSecretsView: View {
     }
 
     private var countRow: some View {
-        HStack(alignment: .center, spacing: dp(8)) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8)))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: dp(8)))
+        return layout {
             countLabel
-            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             if wide { filterField.frame(width: dp(280)) }
             Button("Bulk Add") {
+                model.errorMessage = nil
                 model.bulkStatus = nil
                 model.showingBulkImport = true
             }
@@ -528,10 +544,16 @@ struct OpenClawSecretsView: View {
             }
         } else if model.filteredEntries.isEmpty {
             OCCard {
-                if model.entries.isEmpty {
-                    OCEmpty("No secrets or environment variables stored yet.", systemImage: "key")
+                if model.entries.isEmpty, let error = model.errorMessage {
+                    OCEmpty("Secrets unavailable", message: error, systemImage: "exclamationmark.triangle") {
+                        Button("Try Again") { Task { await model.load() } }.ocButton().disabled(model.busy)
+                    }
+                } else if model.entries.isEmpty {
+                    OCEmpty("No secrets yet", message: "Use Add for one value or Bulk Add to import a .env file.", systemImage: "key")
                 } else {
-                    OCEmpty("No matching entries.")
+                    OCEmpty("No matching entries", systemImage: "magnifyingglass") {
+                        Button("Clear Search") { model.searchQuery = "" }.ocButton()
+                    }
                 }
             }
         } else if wide {
@@ -544,7 +566,7 @@ struct OpenClawSecretsView: View {
     private static func valueText(_ entry: Entry) -> String {
         guard entry.kind == "env" else { return "••••••••" }
         if let value = entry.value, !value.isEmpty { return value }
-        return "(empty string)"
+        return "Empty"
     }
 
     private static func hostsText(_ entry: Entry) -> String {
@@ -592,7 +614,7 @@ struct OpenClawSecretsView: View {
         let ink = warn ? OCTone.warn.color : Color.hqLabel
         return HStack(spacing: dp(6)) {
             Image(systemName: OpenClawSecretsModel.accessSymbol(entry.kind)).accessibilityHidden(true)
-            Text(name).lineLimit(1)
+            Text(name).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Image(systemName: look ? "chevron.down" : "chevron.up.chevron.down")
                 .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(warn ? ink.opacity(0.68) : Color.hqLabel3)
@@ -624,7 +646,7 @@ struct OpenClawSecretsView: View {
             Image(systemName: "ellipsis")
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(width: dp(32), height: dp(28))
+                .frame(width: dp(44), height: dp(36))
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Actions for \(entry.name)")
@@ -649,17 +671,20 @@ struct OpenClawSecretsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 actionsMenu(entry)
             }
-            HStack(alignment: .center, spacing: dp(8)) {
-                // The access pill is never cut ("Agent-readable environment" whole); the value gives way.
-                accessMenu(entry)
-                    .fixedSize()
-                    .layoutPriority(1)
-                Text(Self.valueText(entry))
-                    .font(OCLook.mono)
-                    .foregroundStyle(Color.hqLabel2)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            let value = Text(Self.valueText(entry))
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(8)) {
+                    accessMenu(entry).fixedSize()
+                    value.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    accessMenu(entry)
+                    value
+                }
             }
             compactFoot(entry)
         }
@@ -679,8 +704,8 @@ struct OpenClawSecretsView: View {
         let updated = Self.updatedText(entry)
         var hosts = AttributedString(Self.hostsText(entry))
         if hasHosts && OCLook.on { hosts.font = Font.hqSystem(.caption, design: .monospaced) }
-        var line = AttributedString("Hosts: ") + hosts
-        if !updated.isEmpty { line += AttributedString(" · \(updated)") }
+        var line = hasHosts ? AttributedString("Hosts: ") + hosts : AttributedString()
+        if !updated.isEmpty { line += AttributedString((hasHosts ? " · " : "") + updated) }
         return Text(line)
             .font(Font.hq(.caption))
             .foregroundStyle(Color.hqLabel2)
@@ -782,6 +807,14 @@ struct OpenClawSecretEditorSheet: View {
     @Bindable var model: OpenClawSecretsModel
     @State private var revealValue = false
     @State private var confirmingDelete = false
+    @State private var confirmingDiscard = false
+
+    private var hasChanges: Bool {
+        guard let editing else { return !model.draftName.isEmpty || !model.draftValue.isEmpty || !model.draftAllowedHosts.isEmpty }
+        return model.draftKind != editing.kind
+            || model.draftValue != (editing.kind == "env" ? editing.value ?? "" : "")
+            || model.draftAllowedHosts != editing.allowedHosts.joined(separator: "\n")
+    }
 
     private var editing: OpenClawSecretsModel.Entry? {
         guard let name = model.editingExistingName else { return nil }
@@ -798,13 +831,19 @@ struct OpenClawSecretEditorSheet: View {
                 if model.draftKind == "secret" { hostsField }
                 foot
             }
+            .disabled(model.busy)
+            .interactiveDismissDisabled(model.busy || hasChanges)
             .navigationTitle(model.editingExistingName != nil ? "Edit Secret" : "Add Secret")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        model.draftValue = ""
-                        model.showingEditor = false
+                        if hasChanges { confirmingDiscard = true } else { model.showingEditor = false }
+                    }
+                    .disabled(model.busy)
+                    .alert("Discard unsaved changes?", isPresented: $confirmingDiscard) {
+                        Button("Discard Changes", role: .destructive) { model.showingEditor = false }
+                        Button("Keep Editing", role: .cancel) {}
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -971,6 +1010,7 @@ struct OpenClawSecretEditorSheet: View {
 
 struct OpenClawSecretsBulkSheet: View {
     @Bindable var model: OpenClawSecretsModel
+    @State private var confirmingDiscard = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -989,11 +1029,20 @@ struct OpenClawSecretsBulkSheet: View {
                     previewColumn(entries)
                 }
             }
+            .disabled(model.busy)
+            .interactiveDismissDisabled(model.busy || !model.bulkEnvText.isEmpty)
             .navigationTitle("Bulk Add")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.showingBulkImport = false }
+                    Button("Cancel") {
+                        if model.bulkEnvText.isEmpty { model.showingBulkImport = false } else { confirmingDiscard = true }
+                    }
+                    .disabled(model.busy)
+                    .alert("Discard unimported lines?", isPresented: $confirmingDiscard) {
+                        Button("Discard Lines", role: .destructive) { model.showingBulkImport = false }
+                        Button("Keep Editing", role: .cancel) {}
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.busy ? "Importing…" : "Import (\(entries.count))") {

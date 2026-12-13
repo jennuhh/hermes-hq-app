@@ -256,7 +256,7 @@ extension AppDelegate {
         case ChatMenuBar.inAppBrowser:
             enabled = chat?.onToggleInAppBrowser != nil
             #if targetEnvironment(macCatalyst)
-            let open = chat.flatMap { MacInspector.beside($0)?.isShowingBrowser } == true
+            let open = chat?.isInAppBrowserOpen?() == true
             command.title = open ? "Hide Browser" : "Show Browser"
             #endif
         case ChatMenuBar.tool:

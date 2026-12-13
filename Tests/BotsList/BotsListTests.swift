@@ -146,6 +146,45 @@ import Testing
         return RosterBuilder.build(input).layout.flat.first { $0.id == "ivy" }!
     }
 
+    @Test func drawerBadgeCountsEachUnreadOrWaitingConversationOnce() {
+        var ivy = bot()
+        ivy.unread = true
+        ivy.needsInput = .approval
+        let waiting = SessionSummary(id: "ask", profile: "ivy", title: "Review", preview: nil, lastActive: nil,
+                                     source: "desktop", unread: true, isRunning: false, status: .needsInput)
+        var unread = waiting
+        unread.id = "new"
+        unread.profile = "otto"
+        unread.status = .idle
+        var read = unread
+        read.id = "seen"
+        read.unread = false
+        let badge = BotList.drawerBadge(bots: [ivy], chats: [waiting, unread, read])
+        #expect(badge.bots == 1)
+        #expect(badge.chats == 2)
+        #expect(badge.waiting == 2)
+        ivy.hidden = true
+        let hidden = BotList.drawerBadge(bots: [ivy], chats: [unread])
+        #expect(hidden.bots == 0)
+        #expect(hidden.chats == 1)
+        #expect(hidden.waiting == 0)
+    }
+
+    @Test func drawerBadgeRetainsReadRequestsAndSkipsWorkingUnreadBot() {
+        var ivy = bot()
+        ivy.unread = true
+        ivy.isWorking = true
+        let waiting = SessionSummary(id: "ask", profile: "otto", title: "Question", preview: nil, lastActive: nil,
+                                     source: "desktop", unread: false, isRunning: false, status: .needsInput)
+        let badge = BotList.drawerBadge(bots: [ivy], chats: [waiting])
+        #expect(badge.bots == 0)
+        #expect(badge.chats == 1)
+        #expect(badge.waiting == 1)
+        ivy.unread = false
+        ivy.needsInput = .reply
+        #expect(BotList.drawerBadge(bots: [ivy], chats: []).bots == 1)
+    }
+
     @Test func rowStatusOrder() {
         #expect(BotList.rowStatus(bot()) == .idle)
         #expect(BotList.secondLine(bot()).text == "see you at noon")

@@ -1,5 +1,7 @@
 # Architecture (milestone 1)
 
+See [current interface rules](spec/design.md) for cross-feature design decisions.
+
 Swift 6 language mode, `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` (everything is main-actor unless marked
 `nonisolated` / `@concurrent`), iOS 26+. One app target; `HermesKit/` holds non-UI code, `App/` holds UI.
 Protocol facts live in `docs/spec/*.md` — follow them exactly; when the spec and the reference web app disagree,
@@ -25,9 +27,8 @@ App/
   AppDelegate.swift, AppModel.swift (current account, stores, socket lifecycle on foreground/background)
   SignIn/   SwiftUI: address field → probe → "Sign in with Nous" primary / password or token secondary
   Bots/     BotsViewController (UICollectionView list, diffable), BotCell
-  Heads/    HeadView (a bot's picture everywhere), MatrixHead.swift (the default dot-matrix head: one of thirteen
-            outlines drawn LED by LED on a 15 × 15 grid, with eyes, a mouth and an unread dot; outline and colour
-            picked from the profile name), HeadRecord / EditHeadView (saved heads, Edit Head)
+  Heads/    HeadView (a bot’s picture everywhere), Head.defaultHead (Shapes),
+            MatrixHead.swift (optional dot-matrix heads), HeadRecord / EditHeadView (saved heads, Edit Head)
   Sessions/ SessionsViewController (basic list)
   Chat/     ChatViewController, MessageCell, ToolRowCell, ComposerView, JumpButton, Render/ (MarkdownRenderer,
             TextLayout cache)

@@ -35,6 +35,18 @@ import Testing
         #expect(ProjectShortcutCatalog.resolve("", in: records) == nil)
     }
 
+    @Test func twoIdenticalNamesRequireChoosingTheFolder() {
+        let first = ProjectShortcutRecord(key: "/work/site", name: "Website", account: account)
+        let other = ProjectShortcutRecord(key: "/personal/site", name: "WEBSITE", account: account)
+        let records = [first, other, first]
+        #expect(ProjectShortcutCatalog.candidates(" website ", in: records) == [first, other])
+        #expect(ProjectShortcutCatalog.resolve("website", in: records) == nil)
+        #expect(ProjectShortcutCatalog.resolve("/personal/site/", in: records) == other)
+        let external = NewChatLink(bot: "ivy", project: "Website", message: "Draft")
+            .sanitizedForExternalURL(knownProjects: records)
+        #expect(external.project == nil && !external.send)
+    }
+
     @Test func parsesAndWritesTheNewChatLink() throws {
         let scheme = AppIdentity.current.urlScheme
         let url = try #require(URL(string: "\(scheme)://new-chat?bot=app&project=%2FUsers%2Fme%2FProjects%2Fhq"))

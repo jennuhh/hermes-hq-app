@@ -292,7 +292,8 @@ public class OpenChatShutdownTests
         finally { release.SetResult(); }
         await finish;
         Assert.Empty(await second);
-        Assert.Equal(new[] { "first", "second", "third", "dispose", "drain", "exit" }, calls);
+        Assert.Equal(["app temp files", "let the UI thread settle"], results.Where(r => r.Stage == ShutdownStage.Drain).Select(r => r.Name));
+        Assert.Equal(new[] { "first", "second", "third", "dispose", "drain", "drain", "exit" }, calls);
         Assert.Equal(1, vm.Disposals);
         Assert.Equal(refuse ? "threw InvalidOperationException 0x80131509" : "done", results.First().Outcome);
         Assert.Equal((ShutdownStage.Timers, refuse ? ShutdownProgress.Threw : ShutdownProgress.Done), marks[1]);

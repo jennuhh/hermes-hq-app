@@ -54,7 +54,7 @@ import Testing
         let defaults = defaults()
         defaults.set(["sessions", "more", "nonsense", "page.nope", "sessions", 7, "page.files"], forKey: TabOrder.key)
         #expect(TabOrder.tabs(in: defaults) == [.main(.sessions), files])
-        #expect(TabOrder.normalized([.main(.bots), .main(.jobs), files, settings, .main(.workspace)])
+        #expect(TabOrder.normalized([.main(.bots), .main(.jobs), files, settings, .main(.workspace)], limit: TabOrder.barLimit)
                 == [.main(.bots), .main(.jobs), files, settings])
         // A launch argument (`-hqn.tabOrder "(sessions, jobs)"`) arrives as an array of strings.
         defaults.set(["sessions", "jobs"] as NSArray, forKey: TabOrder.key)
@@ -65,13 +65,57 @@ import Testing
         // Neither left: Bots comes back first. Over the limit: the last page goes, never a list.
         #expect(TabOrder.normalized([.main(.jobs), files]) == [.main(.bots), .main(.jobs), files])
         #expect(TabOrder.normalized([]) == [.main(.bots)])
-        #expect(TabOrder.normalized([.main(.jobs), files, settings, .main(.workspace), .main(.sessions)])
+        #expect(TabOrder.normalized([.main(.jobs), files, settings, .main(.workspace), .main(.sessions)], limit: TabOrder.barLimit)
                 == [.main(.jobs), files, settings, .main(.sessions)])
         let tabs: [TabChoice] = [.main(.sessions), .main(.jobs)]
         #expect(!TabOrder.canHide(.main(.sessions), from: tabs))
         #expect(TabOrder.canHide(.main(.jobs), from: tabs))
         #expect(TabOrder.canHide(.main(.bots), from: [.main(.bots), .main(.sessions)]))
         #expect(!TabOrder.canHide(.main(.bots), from: tabs))   // not shown
+    }
+
+    @Test func fullBarReplacesInPlaceAndNeverLosesTheLastChatList() throws {
+        let tabs = try #require(TabOrder.replacing(.main(.bots), with: settings, in: TabOrder.defaultTabs))
+        #expect(tabs == [settings, .main(.sessions), .main(.jobs), .main(.workspace)])
+        #expect(TabOrder.replacing(.main(.sessions), with: files, in: tabs) == nil)
+        #expect(TabOrder.replacing(.main(.sessions), with: .main(.bots), in: tabs)
+                == [settings, .main(.bots), .main(.jobs), .main(.workspace)])
+        #expect(TabOrder.replacing(.main(.jobs), with: settings, in: tabs) == nil)
+        #expect(TabOrder.replacing(.main(.jobs), with: .main(.more), in: tabs) == nil)
+        #expect(TabOrder.replacing(.main(.jobs), with: .page("unknown"), in: tabs) == nil)
+        #expect(TabOrder.replacing(.main(.bots), with: files, in: tabs) == nil)
+        let defaults = defaults()
+        TabOrder.set(tabs, for: "one", in: defaults)
+        #expect(TabOrder.tabs(for: "one", in: defaults) == tabs)
+        #expect(TabOrder.tabs(for: "two", in: defaults) == TabOrder.defaultTabs)
+    }
+
+    @Test func openClawEditsOnlyTheTabsItCanShow() {
+        let defaults = TabOrder.displayed(TabOrder.defaultTabs, openClaw: true)
+        #expect(defaults == [.main(.sessions), .main(.jobs)])
+        let filled = defaults + [files, settings]
+        #expect(TabOrder.normalized(filled, limit: TabOrder.barLimit) == filled)
+        #expect(TabOrder.replacing(.main(.sessions), with: .page("openclaw-skills"), in: filled) == nil)
+        let legacy: [TabChoice] = [files, .main(.workspace), .main(.bots), settings]
+        #expect(TabOrder.displayed(legacy, openClaw: true) == [files, .main(.sessions), settings])
+        #expect(TabOrder.displayed(legacy, openClaw: false) == legacy)
+    }
+
+    @MainActor @Test func allRegisteredPageChoicesHaveStableTags() {
+        for id in ["shopping", "openclaw-questions", "openclaw-memory-import", PluginCatalogEntry.gbrainRowID] {
+            let tab = TabChoice.page(id)
+            #expect(tab.tag > TabChoice.page("openclaw-labs").tag)
+            #expect(TabChoice(tag: tab.tag) == tab)
+            #expect(TabChoice(key: tab.key) == tab)
+            #expect(TabOrderPage.fallback(id).symbol != "square.dashed")
+        }
+        let brain = TabChoice.page(PluginCatalogEntry.gbrainRowID)
+        #expect(brain.tag == TabChoice.page("openclaw-memory-import").tag + 1)
+        #expect(!TabOrder.defaultTabs.contains(brain))
+        let saved = defaults()
+        let tabs: [TabChoice] = [.main(.sessions), brain, files]
+        #expect(TabOrder.set(tabs, in: saved))
+        #expect(TabOrder.tabs(in: saved) == tabs)
     }
 
     @Test func theMacSidebarHoldsEveryPlace() {

@@ -141,7 +141,7 @@ nonisolated enum BotList {
         case .needsInput: return (bot.needsInput?.statusText ?? "", .attention)
         case .browser: return (bot.presence?.browserLine ?? "", .tint)
         case .computer: return ("Using its computer", .tint)
-        case .working: return (bot.step.map(LiveSteps.line) ?? "Working…", .tint)   // [toolnow]
+        case .working: return (bot.step.map(LiveSteps.line) ?? "Working…", .secondary)   // [toolnow]
         case .idle: break
         }
         if let preview = bot.preview.map(withoutTableRules).map(withFileNames)?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
@@ -247,14 +247,17 @@ nonisolated enum BotList {
 
     /// VoiceOver: "<name>. <line>. <time>. Unread. Pinned. Muted. Hidden" (present parts only, `row-status.ts:51-53`).
     /// `mute`: the live mute, so a timed one is read with its end ("Muted until 6:30 PM", as Bot Info shows it).
-    static func accessibilityLabel(_ bot: Bot, time: String, muted: Bool = false, mute: BotMute? = nil) -> String {
+    static func accessibilityLabel(_ bot: Bot, time: String, muted: Bool = false, mute: BotMute? = nil,
+                                   gatewayTag: String? = nil) -> String {
         var second = secondLine(bot).text
         // [botslist] The preview's lead is spoken too: "Not Delivered: …", "Draft: …", "From Ivy: …" (it is on the row).
         if rowStatus(bot) == .idle, let prefix = bot.previewPrefix, !prefix.isEmpty,
            let preview = bot.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
             second = "\(prefix) \(second)"
         }
-        var parts = [bot.name, second]
+        // The row and tile replace their children with this label. Include the full qualifier even when clipped.
+        let identity = GatewayDisambiguation.label(name: bot.name, gateway: gatewayTag, multipleGateways: gatewayTag != nil)
+        var parts = [identity, second]
         if !time.isEmpty { parts.append(time) }
         if showsUnread(bot) { parts.append("Unread") }
         if bot.pinned { parts.append("Pinned") }
@@ -284,4 +287,19 @@ nonisolated enum BotList {
 
     /// Bots counted on the Bots tab's badge: unread (and not working) and not hidden (`S/bot-unread-runtime.ts:147-161`).
     static func unreadCount(_ bots: [Bot]) -> Int { bots.filter { showsUnread($0) && !$0.hidden }.count }
+
+    /// Each unread or waiting conversation contributes once, even if it meets both conditions.
+    /// The other chats have already been filtered to exclude the bots' own chats.
+    static func drawerBadge(bots: [Bot], chats: [SessionSummary]) -> (bots: Int, chats: Int, waiting: Int) {
+        var counts = (bots: 0, chats: 0, waiting: 0)
+        for bot in bots where !bot.hidden {
+            if bot.needsInput != nil || showsUnread(bot) { counts.bots += 1 }
+            if bot.needsInput != nil { counts.waiting += 1 }
+        }
+        for chat in chats {
+            if chat.status == .needsInput || chat.unread { counts.chats += 1 }
+            if chat.status == .needsInput { counts.waiting += 1 }
+        }
+        return counts
+    }
 }

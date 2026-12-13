@@ -268,7 +268,7 @@ extension SessionsTests {
         XCTAssertFalse(plainLabel.contains("Checks") || plainLabel.contains("lines added") || plainLabel.contains("checks"), "s-cr-plain gains nothing: \(plainLabel)")
         shot(app, "CR4-rows")
         // Merged PR lives cleanly in the collapsed Shipped section; opening Shipped reveals it without check/size clutter.
-        let shippedHeader = header(app, "Shipped")
+        let shippedHeader = header(app, "Done")
         for _ in 0..<3 where !shippedHeader.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(shippedHeader.waitForExistence(timeout: 5), "Shipped section")
         shippedHeader.tap()

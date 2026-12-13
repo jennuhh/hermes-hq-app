@@ -10,6 +10,7 @@ struct PhoneCallView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Page] = []
+    @Environment(\.dynamicTypeSize) private var typeSize
     let accountID: String
     let sessionID: String
     let profile: String?
@@ -21,7 +22,7 @@ struct PhoneCallView: View {
 
     private var controller: PhoneCallController { .shared(for: accountID) }
     private var mine: [PhoneCallRecord] {
-        controller.calls.filter { $0.sessionID == sessionID || matchingSessions.contains($0.sessionID) }
+        controller.calls.filter { $0.belongs(to: profile) && ($0.sessionID == sessionID || matchingSessions.contains($0.sessionID)) }
     }
 
     var body: some View {
@@ -41,9 +42,10 @@ struct PhoneCallView: View {
                     if let call = controller.call(id) {
                         VStack(spacing: dp(8)) {
                             let who = [call.name, phoneShown(call.to)].compactMap { $0 }.joined(separator: " · ")
-                            PhoneScreenHeader(title: "Transcript", subtitle: who,
+                            PhoneScreenHeader(title: "Transcript", subtitle: typeSize.isAccessibilitySize ? nil : who,
                                               back: { if !path.isEmpty { path.removeLast() } })
                             PhoneConversation(lines: call.shownLines, catchingUp: false, readOnly: true,
+                                              transcriptHeading: typeSize.isAccessibilitySize ? who : nil,
                                               botName: call.botName, calleeName: call.name,
                                               callingOwner: call.callingOwner == true)
                         }
@@ -52,11 +54,9 @@ struct PhoneCallView: View {
                     }
                 case .again(let id, let leave):
                     if let call = controller.call(id) {
-                        newCall(prefill: PhoneProposal(to: call.to, goal: call.purpose,
-                                                       voicemail: leave ? .leaveMessage : call.voicemailChoice,
-                                                       name: call.name, callingOwner: call.callingOwner == true),
-                                suggested: false, session: call.sessionID, profile: call.profile,
-                                botName: call.botName ?? botName, canGoBack: true)
+                        newCall(prefill: call.repeatProposal(leave: leave), suggested: false, session: call.sessionID,
+                                profile: call.profile, botName: call.botName ?? botName, canGoBack: true,
+                                sendResult: call.result != .off)
                     }
                 }
             }
@@ -69,11 +69,11 @@ struct PhoneCallView: View {
     }
 
     private func newCall(prefill: PhoneProposal?, suggested: Bool, session: String? = nil, profile: String? = nil,
-                         botName: String? = nil, canGoBack: Bool = false) -> some View {
+                         botName: String? = nil, canGoBack: Bool = false, sendResult: Bool = true) -> some View {
         PhoneNewCallView(controller: controller, sessionID: session ?? sessionID, profile: profile ?? self.profile,
                          botName: botName ?? self.botName, chatContext: chatContext,
                          recent: mine.filter { !$0.active }.reversed(), prefill: prefill, suggested: suggested,
-                         close: { dismiss() }, back: canGoBack ? { if !path.isEmpty { path.removeLast() } } : nil,
+                         sendResult: sendResult, close: { dismiss() }, back: canGoBack ? { if !path.isEmpty { path.removeLast() } } : nil,
                          open: { path.append(.call($0)) })
             .toolbar(.hidden, for: .navigationBar)
     }
@@ -96,46 +96,80 @@ private struct PhoneNewCallView: View {
     @State private var voicemail: PhoneVoicemailChoice
     @State private var callingOwner: Bool
     @State private var userPickedCallingOwner = false
-    @State private var includeChatContext: Bool
-    @State private var userPickedChatContext = false
+    @State private var includeChatContext = false
+    @State private var sendResult: Bool
+    @State private var settings: PhoneSettingsDraft?
+    @State private var editingGreeting = false
     @State private var customGreeting: String
     @State private var error: String?
-    @State private var confirming = false
+    @State private var reviewed: PhoneStartIntent?
+    private var confirming: Bool { reviewed != nil }
     @State private var busy = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editing: Field?
-    private enum Field: Hashable { case number, name, goal }
+    private enum Field: Hashable { case number, name, goal, greeting }
 
     init(controller: PhoneCallController, sessionID: String, profile: String?, botName: String?, chatContext: String?,
-         recent: [PhoneCallRecord], prefill: PhoneProposal?, suggested: Bool, close: @escaping () -> Void,
+         recent: [PhoneCallRecord], prefill: PhoneProposal?, suggested: Bool, sendResult: Bool, close: @escaping () -> Void,
          back: (() -> Void)?, open: @escaping (String) -> Void) {
         self.controller = controller; self.sessionID = sessionID; self.profile = profile
         self.botName = botName; self.chatContext = chatContext; self.recent = recent
         self.suggested = suggested; self.close = close; self.back = back; self.open = open
+        // Keep non-secret display values for typing. Review and dial each recheck the current credential.
+        let setup = controller.setup
+        _settings = State(initialValue: setup?.ready == true ? PhoneSettingsDraft(setup) : nil)
+        _sendResult = State(initialValue: sendResult)
         let initialTo = prefill?.to ?? ""
         let initialName = prefill?.name ?? ""
         let initialGoal = prefill?.goal ?? ""
         let initialSelf = prefill?.callingOwner == true
-            || PhoneAskOwner.infersCallingOwner(ownerName: controller.setup?.name ?? "", calleeName: initialName,
+            || PhoneAskOwner.infersCallingOwner(ownerName: setup?.name ?? "", calleeName: initialName,
                                                 purpose: initialGoal)
         _to = State(initialValue: initialTo)
         _name = State(initialValue: initialName)
         _goal = State(initialValue: initialGoal)
         _voicemail = State(initialValue: prefill?.voicemail ?? .hangUp)
         _callingOwner = State(initialValue: initialSelf)
-        _includeChatContext = State(initialValue: initialSelf && chatContext != nil)
+        _editingGreeting = State(initialValue: prefill?.greeting != nil)
         _customGreeting = State(initialValue: prefill?.greeting ?? "")
     }
 
-    private var destination: String { phoneDestination(to, from: controller.setup?.fromNumber) }
+    private var destination: String { phoneDestination(to, from: settings?.number) }
     private var purpose: String { goal.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var activeChatContext: String? { includeChatContext ? chatContext : nil }
     private var callerBotName: String { PhoneAskOwner.normalizedBotName(botName) }
-    private var openingLinePreview: String {
-        PhoneAskOwner.greeting(botName: botName ?? "", ownerName: controller.setup?.name ?? "",
-                               calleeName: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                               callingOwner: callingOwner, purpose: purpose, customGreeting: customGreeting,
-                               hasChatContext: activeChatContext != nil, recorded: controller.setup?.records == true)
+    private var fieldProblem: String? {
+        if !to.isEmpty && !phoneIsE164(destination) {
+            return "Enter the full phone number, including the country code for international calls."
+        }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).count > PhoneProposal.maxName {
+            return "Shorten the name to \(PhoneProposal.maxName) characters."
+        }
+        if purpose.count > PhoneProposal.maxGoal { return "Shorten the purpose to \(PhoneProposal.maxGoal) characters." }
+        if customGreeting.trimmingCharacters(in: .whitespacesAndNewlines).count > PhoneProposal.maxGreeting {
+            return "Shorten the opening line to \(PhoneProposal.maxGreeting) characters."
+        }
+        return nil
+    }
+
+    private func beginReview() {
+        guard !busy, let setup = controller.setup else { return }
+        editing = nil
+        error = nil
+        do {
+            reviewed = try PhoneStartIntent.review(setup: setup, session: sessionID, profile: profile, to: to,
+                                                    purpose: purpose, voicemail: voicemail, name: name, botName: botName,
+                                                    callingOwner: callingOwner, greeting: customGreeting,
+                                                    chatContext: activeChatContext, sendResult: sendResult && setup.sendsResults,
+                                                    setupRevision: controller.setupRevision)
+            HQAnnounce.say("Review Call")
+        } catch { self.error = phoneMessage(error) }
+    }
+
+    private func edit() {
+        guard !busy else { return }
+        reviewed = nil
+        error = nil
     }
 
     var body: some View {
@@ -143,24 +177,25 @@ private struct PhoneNewCallView: View {
             // [phone-review] Owner 2026-11-22: "That little pop up to confirm is awful ux." Review is a step of this
             // screen: the call laid out as it will be placed, a green Place call, and Edit to go back.
             PhoneScreenHeader(title: confirming ? "Review Call" : "New Call",
-                              back: confirming ? { confirming = false } : back, close: confirming ? nil : close)
+                              back: confirming ? edit : back, close: confirming ? nil : close)
+                .disabled(busy)
             ScrollView {
                 VStack(alignment: .leading, spacing: dp(12)) {
-                    if controller.ready, confirming {
-                        review
-                    } else if controller.ready {
+                    if let reviewed {
+                        review(reviewed)
+                    } else if let settings, !controller.setupNeedsAttention {
                         fields
                         let contextCopy = activeChatContext != nil
-                            ? "Includes a brief summary of recent messages from this chat."
-                            : "The voice assistant only knows what you enter here."
-                        Text("\(contextCopy) Calling from \(phoneShown(controller.setup?.fromNumber ?? "your samplehost number")). \(PhoneLimits.stayCopy) Calls are billed to your samplehost account.")
+                            ? "The next screen shows the excerpts samplehost will receive."
+                            : "No recent chat excerpts will be shared."
+                        Text("\(contextCopy) Calling from \(phoneShown(settings.number)). \(PhoneLimits.stayCopy) Calls are billed to your samplehost account.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                        if !callingOwner, (controller.setup?.name ?? "").isEmpty {
-                            Text("Tip: Add your name in Settings › Phone Calls (Beta) so \(callerBotName) can say who it's calling for.")
+                        if !callingOwner, settings.ownerName.isEmpty {
+                            Text("Add your name in Phone Calls settings so \(callerBotName) can say who it's calling for.")
                                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }
-                        if !to.isEmpty && !phoneIsE164(destination) {
-                            Text("Enter the full phone number, including the country code for international calls.")
+                        if let fieldProblem {
+                            Text(fieldProblem)
                                 .foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.to.hint")
                         }
                         if let error { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.error") }
@@ -168,14 +203,14 @@ private struct PhoneNewCallView: View {
                             Text("A call is already going. Hang it up before placing another.")
                                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }
-                        Button(busy ? "Placing Call…" : "Review Call") { editing = nil; confirming = true }
+                        Button("Review Call", action: beginReview)
                             .buttonStyle(HQButtonStyle(.primary, size: .large, fullWidth: true, ink: Color(uiColor: PhoneCardColors.onAccent)))
-                            .disabled(!phoneIsE164(destination) || purpose.isEmpty || busy || controller.hasActiveCall)
+                            .disabled(!phoneIsE164(destination) || purpose.isEmpty || fieldProblem != nil || busy || controller.hasActiveCall || controller.changingSetup)
                     } else {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             Text("Connect samplehost in Settings › Voice & Calls › Phone Calls (Beta) to place calls.")
                                 .font(Font.hq(.headline))
-                            Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
+                            Text("Connect your samplehost key, then choose a number, Voice API connection and assistant. You can create missing items during setup.")
                                 .font(Font.hq(.footnote))
                                 .foregroundStyle(Color.hqLabel2)
                         }
@@ -198,25 +233,36 @@ private struct PhoneNewCallView: View {
                 .padding(.bottom, dp(16))
             }
             .scrollDismissesKeyboard(.interactively)
+            .id(confirming)
         }
         .phonePage()
+        .interactiveDismissDisabled(busy)
+        .onChange(of: controller.setupRevision) { _, _ in
+            let setup = controller.setup
+            settings = setup?.ready == true ? PhoneSettingsDraft(setup) : nil
+            if reviewed != nil {
+                reviewed = nil
+                error = "Phone settings changed. Review the call again before dialing."
+            }
+        }
+        .onChange(of: to) { _, _ in includeChatContext = false }
         .onChange(of: name) { _, _ in syncAutoCallingOwner() }
         .onChange(of: goal) { _, _ in syncAutoCallingOwner() }
     }
 
     private func syncAutoCallingOwner() {
         guard !userPickedCallingOwner else { return }
-        let inferred = PhoneAskOwner.infersCallingOwner(ownerName: controller.setup?.name ?? "",
+        let inferred = PhoneAskOwner.infersCallingOwner(ownerName: settings?.ownerName ?? "",
                                                         calleeName: name, purpose: goal)
         if inferred != callingOwner {
             callingOwner = inferred
-            if !userPickedChatContext { includeChatContext = inferred && chatContext != nil }
         }
     }
 
     /// The review step: who, why, what the assistant will say on pickup, and the one button that dials.
-    private var review: some View {
-        let who = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func review(_ intent: PhoneStartIntent) -> some View {
+        let who = intent.name ?? ""
+        let destination = intent.destination
         return VStack(alignment: .leading, spacing: dp(12)) {
             VStack(spacing: dp(6)) {
                 PhoneMarkView(mark: .proposal, size: dp(54))
@@ -228,44 +274,67 @@ private struct PhoneNewCallView: View {
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.who")
             VStack(alignment: .leading, spacing: dp(6)) {
                 Text("GOAL").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
-                Text(purpose).fixedSize(horizontal: false, vertical: true)
+                Text(intent.goal).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.goal")
             VStack(alignment: .leading, spacing: dp(6)) {
                 Text("OPENING LINE").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
-                Text("“\(openingLinePreview)”").fixedSize(horizontal: false, vertical: true)
-                Text("Spoken right when they answer").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                Text("“\(intent.openingLine)”").fixedSize(horizontal: false, vertical: true)
+                Text("Your assistant says this when someone answers.").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.greeting")
             VStack(spacing: dp(8)) {
-                reviewRow("Calling As", callerBotName)
-                if callingOwner {
+                reviewRow("Calling As", PhoneAskOwner.normalizedBotName(intent.botName))
+                if intent.callingOwner {
                     reviewRow("Calling", "You Directly")
-                } else if let owner = controller.setup?.name, !owner.isEmpty {
-                    reviewRow("Calling For", owner)
+                } else if !intent.settings.ownerName.isEmpty {
+                    reviewRow("Calling For", intent.settings.ownerName)
                 }
-                if activeChatContext != nil {
-                    reviewRow("Chat Context", "Included")
-                }
-                reviewRow("From", phoneShown(controller.setup?.fromNumber ?? ""))
-                reviewRow("If Voicemail Answers", voicemail.title)
-                reviewRow("Recording", controller.setup?.records == true ? "On" : "Off")
+                reviewRow("From", phoneShown(intent.settings.number))
+                reviewRow("If Voicemail Answers", intent.voicemail.title)
+                reviewRow("Recording", intent.settings.recordCalls ? "On" : "Off")
                 reviewRow("Billed To", "Your samplehost account")
             }
             .padding(dp(14)).phoneCard(radius: 18)
-            Text("An AI assistant talks for you. \(PhoneLimits.stayCopy) Only call people who expect it.")
+            if let context = intent.chatContext {
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    Label("Shared with samplehost", systemImage: "text.bubble").font(Font.hq(.headline))
+                    Text(context).font(Font.hq(.subheadline)).fixedSize(horizontal: false, vertical: true)
+                    Button("Remove Chat Context") {
+                        includeChatContext = false
+                        reviewed?.chatContext = nil
+                    }
+                    .frame(minHeight: dp(44))
+                    .disabled(busy)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
+                .accessibilityIdentifier("phone.review.context")
+            }
+            VStack(alignment: .leading, spacing: dp(6)) {
+                if intent.settings.sendResults {
+                    Toggle("Send Results to This Chat", isOn: Binding(get: { intent.sendResult }, set: { sendResult = $0; reviewed?.sendResult = $0 }))
+                        .disabled(busy)
+                        .accessibilityIdentifier("phone.review.results")
+                }
+                Text(intent.sendResult
+                     ? "Your bot will receive the outcome, answers and transcript."
+                     : "HQ won’t send this call’s results to chat. You can find them in Call History.")
+                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
+            Text("Only call people who expect an AI call. Calls end after 30 minutes.")
                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             if let error { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.error") }
-            Button { start() } label: {
+            Button { start(intent) } label: {
                 Label(busy ? "Placing Call…" : "Place Call", systemImage: "phone.fill")
             }
             .buttonStyle(HQButtonStyle(.primary, size: .large, fullWidth: true, fill: .hqGreen,
                                        ink: Color(uiColor: PhoneCardColors.ink(on: PhoneMark.phone.uiColor, minimum: 3))))
-            .disabled(busy || controller.hasActiveCall)
+            .disabled(busy || controller.hasActiveCall || controller.changingSetup)
             .accessibilityIdentifier("phone.place")
-            Button("Edit") { confirming = false }
+            Button("Edit", action: edit)
                 .buttonStyle(PhoneCallButtons.quiet)
                 .disabled(busy)
                 .accessibilityIdentifier("phone.review.edit")
@@ -273,10 +342,12 @@ private struct PhoneNewCallView: View {
     }
 
     private func reviewRow(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-            Spacer(minLength: 12)
-            Text(value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4)))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: dp(12)))
+        return layout {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            Text(value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
         }
         .accessibilityElement(children: .combine)
     }
@@ -287,14 +358,6 @@ private struct PhoneNewCallView: View {
             set: { next in
                 userPickedCallingOwner = true
                 callingOwner = next
-                if !userPickedChatContext { includeChatContext = next && chatContext != nil }
-            }
-        )
-        let contextBinding = Binding<Bool>(
-            get: { includeChatContext },
-            set: { next in
-                userPickedChatContext = true
-                includeChatContext = next
             }
         )
         return VStack(alignment: .leading, spacing: dp(8)) {
@@ -309,8 +372,9 @@ private struct PhoneNewCallView: View {
                 selection: whoBinding
             )
             .accessibilityIdentifier("phone.calling-who")
-            TextField("To", text: $to)
+            TextField("Phone number with country code", text: $to)
                 .keyboardType(.phonePad).textContentType(.telephoneNumber).focused($editing, equals: .number)
+                .accessibilityLabel("Phone number with country code")
                 .accessibilityIdentifier("phone.to")
                 .padding(.horizontal, dp(12)).frame(minHeight: dp(44)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             TextField("Who is this? (optional)", text: $name)
@@ -319,11 +383,30 @@ private struct PhoneNewCallView: View {
             TextField("Purpose, context, and what to say or ask", text: $goal, axis: .vertical)
                 .focused($editing, equals: .goal).accessibilityIdentifier("phone.purpose")
                 .padding(dp(12)).frame(minHeight: dp(48)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
+            if editingGreeting {
+                TextField("Opening line (optional)", text: $customGreeting, axis: .vertical)
+                    .focused($editing, equals: .greeting)
+                    .accessibilityIdentifier("phone.greeting")
+                    .padding(dp(12)).frame(minHeight: dp(48)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
+                Button("Use Automatic Opening Line") { customGreeting = ""; editingGreeting = false }
+                    .font(Font.hq(.subheadline)).frame(minHeight: dp(44))
+            } else {
+                Button("Customize Opening Line", systemImage: "pencil") {
+                    editingGreeting = true
+                    editing = .greeting
+                }
+                .font(Font.hq(.subheadline)).frame(minHeight: dp(44))
+                .accessibilityIdentifier("phone.greeting.edit")
+            }
             if chatContext != nil {
-                Toggle("Share Recent Chat Context", isOn: contextBinding)
+                Toggle("Share Recent Chat Context", isOn: $includeChatContext)
                     .font(Font.hq(.subheadline))
                     .padding(.horizontal, dp(12)).frame(minHeight: dp(44))
                     .accessibilityIdentifier("phone.include-context")
+                if includeChatContext {
+                    Text("You’ll see the exact excerpts on the review screen.")
+                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                }
             }
             let voicemailLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: dp(8)))
@@ -345,27 +428,16 @@ private struct PhoneNewCallView: View {
         .phoneCard(radius: 18)
     }
 
-    private func start() {
-        guard !busy else { return }
-        busy = true; error = nil
-        let number = destination, words = purpose, choice = voicemail
-        let place = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(PhoneProposal.maxName))
-        let isSelf = callingOwner
-        let greetingOverride = customGreeting.trimmingCharacters(in: .whitespacesAndNewlines)
-        let context = activeChatContext
-        let bot = botName
+    private func start(_ intent: PhoneStartIntent) {
+        guard !busy, reviewed == intent else { return }
+        busy = true
+        error = nil
         Task {
             defer { busy = false }
-            let result = await Result.of {
-                try await controller.place(sessionID: sessionID, profile: profile, to: number, purpose: words,
-                                           voicemail: choice, suggested: suggested, name: place.isEmpty ? nil : place,
-                                           botName: bot, callingOwner: isSelf,
-                                           greeting: greetingOverride.isEmpty ? nil : greetingOverride,
-                                           chatContext: context)
-            }
-            switch result {
-            case .success(let id): open(id)
-            case .failure(let failure): error = phoneMessage(failure)
+            do { open(try await controller.place(intent, suggested: suggested)) }
+            catch {
+                self.error = phoneMessage(error)
+                HQAnnounce.say(phoneMessage(error))
             }
         }
     }
@@ -399,26 +471,12 @@ struct PhoneScreenHeader<Trailing: View>: View {
     var back: (() -> Void)? = nil
     var close: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(spacing: dp(4)) {
-                    HStack {
-                        leading
-                        Spacer()
-                        trailing().frame(minWidth: dp(44), minHeight: dp(44))
-                    }
-                    identity
-                }
-            } else {
-                HStack(spacing: dp(10)) {
-                    leading
-                    identity
-                    trailing().frame(minWidth: dp(44), minHeight: dp(44))
-                }
-            }
+        HStack(spacing: dp(10)) {
+            leading
+            identity
+            trailing().frame(minWidth: dp(44), minHeight: dp(44))
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(4))
@@ -503,12 +561,13 @@ extension View {
 
 struct PhoneStoredResultView: View {
     let result: PhoneResultCard
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let who = [result.name, phoneShown(result.number)].compactMap { $0 }.joined(separator: " · ")
         VStack(spacing: dp(10)) {
-            PhoneScreenHeader(title: "Call Summary", subtitle: who, close: { dismiss() })
+            PhoneScreenHeader(title: typeSize.isAccessibilitySize ? "Summary" : "Call Summary", close: { dismiss() })
             ScrollView {
                 VStack(spacing: dp(10)) {
                     VStack(spacing: dp(8)) {

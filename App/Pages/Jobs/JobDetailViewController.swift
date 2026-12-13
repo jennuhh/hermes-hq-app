@@ -20,6 +20,9 @@ final class JobDetailModel {
     var runsFailed = false
     var errorOpen = false
     var promptOpen = false
+    var cloning = false
+    var cloneError: String?
+    var clonedTitle: String?
     /// The last job seen (kept to draw while the store refreshes).
     var lastJob: CronJob?
 
@@ -141,7 +144,6 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
     private var seenChangeTick = 0
     private var changeTask: Task<Void, Never>?
     private var changeAgain = false
-    private var readingRuns = false
     private var watchingList = false
     private var watchingRun = false
 
@@ -192,10 +194,11 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         let busy = store.isBusy(job)
         let paused = JobActions.isPaused(job)
         let edit = UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.model.edit() }
-        if store.readOnlyGateway { edit.attributes = .disabled }
+        if model.isOpenClawReadOnly { edit.attributes = .disabled }
         var main: [UIMenuElement] = [edit]
         if !model.isOpenClawReadOnly {
-            main.append(UIAction(title: "Clone Job", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            main.append(UIAction(title: model.cloning ? "Cloning…" : "Clone Job", image: UIImage(systemName: "doc.on.doc"),
+                                 attributes: model.cloning ? .disabled : []) { [weak self] _ in
                 guard let model = self?.model else { return }
                 Task { await model.cloneOpenClawJob() }
             })
@@ -203,7 +206,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         let pause = UIAction(title: paused ? "Resume" : "Pause", image: UIImage(systemName: paused ? "play.circle" : "pause")) { [weak self] _ in
             self?.model.togglePause()
         }
-        if busy { pause.attributes = .disabled }
+        if busy || model.isOpenClawReadOnly { pause.attributes = .disabled }
         main.append(pause)
         let sheets: [UIMenuElement] = [
             UIAction(title: "Job Scratchpad…", image: UIImage(systemName: "note.text")) { [weak self] _ in self?.model.openOpenClawScratchpad() },
@@ -214,6 +217,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         let delete = UIAction(title: "Delete Job", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
             self?.model.delete()
         }
+        if model.isOpenClawReadOnly { delete.attributes.insert(.disabled) }
         return [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: sheets),
                 UIMenu(options: .displayInline, children: [delete])]
     }
@@ -223,7 +227,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         watchingRun = true
         withObservationTracking {
             if let job = model.job {
-                runItem.isEnabled = !(model.store.isBusy(job) || model.store.showsRunning(job) || JobWords.runIsOut(job))
+                runItem.isEnabled = !(model.isOpenClawReadOnly || model.store.isBusy(job) || model.store.showsRunning(job) || JobWords.runIsOut(job))
             } else {
                 runItem.isEnabled = false
             }
@@ -263,14 +267,13 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         changeTask?.cancel()
         changeTask = nil
         changeAgain = false
-        readingRuns = false
     }
 
     /// [jobs] The run history is read again when the gateway says a job changed and when the app comes back to the
     /// front; nothing is read while the app is in the background or the page is not showing. Every read goes through
     /// `JobsStore.loadRuns` (`SharedReads`), so triggers that land together make one request.
     private func watchChanges() {
-        seenChangeTick = model.store.changeTick
+        seenChangeTick = model.store.detailRevision(model.jobKey)
         model.onLastRunChanged = { [weak self] in
             guard let self, self.observing, self.refreshTask != nil else { return }
             self.readAfterChange()
@@ -284,6 +287,8 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
                 MainActor.assumeIsolated {
                     self?.refreshTask?.cancel()
                     self?.refreshTask = nil
+                    self?.changeTask?.cancel()
+                    self?.changeTask = nil
                 }
             },
             center.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -315,11 +320,11 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
 
     private func observeChangeTick() {
         withObservationTracking {
-            _ = model.store.changeTick
+            _ = model.store.detailRevision(model.jobKey)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.observing else { return }
-                let tick = self.model.store.changeTick
+                let tick = self.model.store.detailRevision(self.model.jobKey)
                 if tick != self.seenChangeTick, self.refreshTask != nil {
                     self.seenChangeTick = tick
                     self.readAfterChange()
@@ -333,23 +338,21 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
     /// it), then its runs. Events that arrive meanwhile make one more round, never one each.
     private func readAfterChange() {
         if changeTask != nil {
-            // A round that has not started its runs read yet covers this event too.
-            if readingRuns { changeAgain = true }
+            // A write can land after the job GET began. Keep one trailing pass.
+            changeAgain = true
             return
         }
         changeTask = Task { [weak self] in
             repeat {
-                guard let self, self.observing, let job = self.model.job else { break }
-                self.changeAgain = false
-                self.readingRuns = false
+                guard let self, self.observing, self.refreshTask != nil, let job = self.model.job else { break }
                 try? await Task.sleep(for: .milliseconds(150))
                 if Task.isCancelled { break }
+                self.changeAgain = false
                 if case .some(.none) = await self.model.store.reload(job) { break }
-                self.readingRuns = true
+                guard !Task.isCancelled else { break }
                 await self.model.loadRuns()
             } while self?.changeAgain == true && !Task.isCancelled
-            self?.readingRuns = false
-            self?.changeTask = nil
+            if !Task.isCancelled { self?.changeTask = nil }
         }
     }
 
@@ -365,10 +368,17 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
                         self.jobRemoved()
                         return
                     }
+                    guard !Task.isCancelled else { return }
                     await self.model.loadRuns()
                 }
-                let gap: Duration = self.model.store.changeEvents ? .seconds(60) : .seconds(8)
-                await PowerPolls.wait(gap, floor: .zero)                  // [offline] §6.9
+                // Recheck delivery while waiting: a stream that went silent should not
+                // retain the entire healthy-stream delay. No network work on healthy ticks.
+                let deadline = ContinuousClock.now + .seconds(60)
+                repeat {
+                    let remaining = ContinuousClock.now.duration(to: deadline)
+                    guard remaining > .zero else { break }
+                    await PowerPolls.wait(min(.seconds(8), remaining), floor: .zero)
+                } while !Task.isCancelled && self.model.store.eventsHealthy
             }
         }
     }
@@ -438,6 +448,23 @@ struct JobDetailView: View {
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: dp(6), leading: 0, bottom: dp(6), trailing: 0))
                 }
+                let attention = store.attention(job)
+                if let failure = attention.failure, !store.showsRunning(job) {
+                    Button {
+                        model.actions.setFailuresDismissed(!attention.dismissed, for: [failure])
+                    } label: {
+                        Label(attention.failureActionTitle, systemImage: attention.failureActionSymbol)
+                            .font(Font.hq(.subheadline, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: dp(44))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("job.failure.dismiss")
+                    .hqDesktopBareRow()
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets())
+                }
             }
             .listSectionSeparator(.hidden)
 
@@ -457,7 +484,7 @@ struct JobDetailView: View {
                     }
                 }
                 if let last = job.lastRunAt, !last.isEmpty {
-                    let failed = !(job.lastError ?? "").isEmpty || ["error", "failed", "fail"].contains((job.lastStatus ?? "").lowercased())
+                    let failed = JobWords.hasFailedResult(job)
                     LabeledContent("Last Run", value: "\(JobWords.relativeDateTime(last)) · \(failed ? "Failed" : "OK")")
                 }
             } header: { HQSectionLabel { Text("Schedule") } }

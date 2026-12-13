@@ -47,6 +47,7 @@ import Foundation
          hasSession: Bool,
          isSleepingCloud: Bool,
          isParkedAuth: Bool,
+         initialBots: [Bot]? = nil,
          onUpdate: @escaping () -> Void,
          onAuthParked: @escaping (String) -> Void,
          onTurnEnd: @escaping (GatewayAccount, GatewayEvent, String, Bot?) -> Void = { _, _, _, _ in }) {
@@ -59,7 +60,7 @@ import Foundation
         self.onUpdate = onUpdate
         self.onAuthParked = onAuthParked
         self.onTurnEnd = onTurnEnd
-        self.cachedBots = GatewayPoolPolicy.cachedBots(for: account, directory: cacheDirectory)
+        self.cachedBots = initialBots ?? GatewayPoolPolicy.cachedBots(for: account, directory: cacheDirectory)
         // Load cached group rooms synchronously for offline/parked display too.
         let groups = GroupStore(account: account, directory: cacheDirectory, bots: nil)
         self.groupStore = groups
@@ -104,10 +105,10 @@ import Foundation
         self.isHydrating = true
         updateStatus()
 
-        let store = BotStore(client: client, account: account, cacheDirectory: cacheDirectory, autoStart: false)
+        let store = BotStore(client: client, account: account, cacheDirectory: cacheDirectory,
+                             autoStart: false, label: { ModelNames.displayModelName($0) })
         store.readOnlyGateway = readOnlyGateway
         store.reconcilesPinned = false   // secondary contexts stay read-light until promoted
-        store.modelLabel = { ModelNames.displayModelName($0) }
         if !store.bots.isEmpty { cachedBots = store.bots }
         store.onChange = { [weak self] in self?.botsChanged() }
         self.botStore = store
@@ -147,6 +148,7 @@ import Foundation
         self.isHydrating = false
         if !transfer.botStore.bots.isEmpty { cachedBots = transfer.botStore.bots }
 
+        transfer.botStore.onSlimReady = nil
         transfer.botStore.onChange = { [weak self] in self?.botsChanged() }
         transfer.botStore.setListVisible(listVisible)
         BotFaces.shared.registerSecondary(transfer.botStore.photos)
@@ -323,6 +325,7 @@ import Foundation
             return
         }
         if state == .ready {
+            liveStatus?.reconnected()
             isSleepingCloud = false
             CloudSleepTracker.shared.markAwake(account.baseURL)
         }
@@ -421,7 +424,9 @@ import Foundation
         observers.removeValue(forKey: id)
     }
 
+    private var reconciling = false
     private func notify() {
+        guard !reconciling else { return }
         for handler in observers.values { handler() }
     }
 
@@ -455,6 +460,7 @@ import Foundation
             }
         }
 
+        reconciling = true
         for account in wanted {
             let hasSession = signIn.store.stored(account)?.hasSession ?? false
             let sleeping = isCloudURL(account.baseURL) && isSleepingCloud(account.baseURL)
@@ -477,6 +483,7 @@ import Foundation
                     hasSession: hasSession,
                     isSleepingCloud: sleeping,
                     isParkedAuth: parkedAuth,
+                    initialBots: shouldDial ? [] : nil,
                     onUpdate: { [weak self] in self?.notify() },
                     onAuthParked: { [weak self] id in
                         self?.parkedAuthAccounts.insert(id)
@@ -494,6 +501,7 @@ import Foundation
                 ctx.attachLive(client: client, active: active, occluded: occluded, powerSaving: powerSaving, listVisible: listVisible)
             }
         }
+        reconciling = false
         notify()
     }
 
@@ -547,6 +555,7 @@ import Foundation
             hasSession: true,
             isSleepingCloud: false,
             isParkedAuth: false,
+            initialBots: transfer.botStore.bots,
             onUpdate: { [weak self] in self?.notify() },
             onAuthParked: { [weak self] id in
                 self?.parkedAuthAccounts.insert(id)

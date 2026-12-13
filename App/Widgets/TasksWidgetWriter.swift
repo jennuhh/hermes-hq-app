@@ -44,6 +44,7 @@ final class TasksWidgetWriter {
     nonisolated struct HeadlessContext: Sendable {
         var accountKey: String
         var bots: [ShareBot]
+        var finish: @Sendable () -> Void = {}
         var send: @Sendable (_ method: String, _ path: String, _ json: Data?) async throws -> ShareRESTAnswer
     }
 
@@ -297,9 +298,15 @@ final class TasksWidgetWriter {
                                                 botName: (String?) -> String, now: Date) -> (changed: Bool, viewCount: Int, openCount: Int) {
         let choices = Self.choices(tasks: input.tasks, sections: input.sections)
         var changed = false
+        let calendar = Calendar.current
+        let events = moments(input.tasks, now: now, calendar: calendar)
+        let byList = Dictionary(grouping: input.tasks, by: \.section)
         for choice in choices {
             guard let view = TodoView(key: choice.id) else { continue }
-            let made = Self.view(view, name: choice.name, input: input, botName: botName, now: now)
+            var scoped = input
+            if case .list(let id) = view { scoped.tasks = byList[id] ?? [] }
+            let made = Self.view(view, name: choice.name, input: scoped, botName: botName, now: now,
+                                 calendar: calendar, events: scoped.tasks.count == input.tasks.count ? events : nil)
             switch TasksWidgetStore.saveView(made) {
             case .written: changed = true
             case .refused: break
@@ -339,9 +346,9 @@ final class TasksWidgetWriter {
 
     /// One view's frames: now, then each moment its words change, alike frames merged.
     nonisolated static func view(_ view: TodoView, name: String, input: Input, botName: (String?) -> String,
-                                 now: Date, calendar: Calendar = .current) -> TasksWidgetView {
+                                 now: Date, calendar: Calendar = .current, events: [Date]? = nil) -> TasksWidgetView {
         var frames: [TasksWidgetFrame] = []
-        for moment in [now] + moments(input.tasks, now: now, calendar: calendar) {
+        for moment in [now] + (events ?? moments(input.tasks, now: now, calendar: calendar)) {
             var made = frame(view, input: input, botName: botName, at: moment, calendar: calendar)
             if let last = frames.last {
                 made.at = last.at
@@ -408,7 +415,7 @@ final class TasksWidgetWriter {
             sections.removeLast()
         }
         let listName = { () -> String? in if case .list(let id) = view { return input.sections.first { $0.id == id }?.name }; return nil }()
-        let count = TodoViews.openCount(input.tasks, view: view, sections: input.sections, now: now, calendar: calendar)
+        let count = TodoViews.openCount(in: groups)
         return TasksWidgetFrame(at: now, count: count, waiting: waiting, sections: sections,
                                 empty: TodoViews.emptyText(view, listName: listName))
     }
@@ -518,6 +525,7 @@ final class TasksWidgetWriter {
             AppLog.note("widgets", "tasks widget: headless check-off for another account, refused")
             return false
         }
+        defer { context.finish() }
         guard let listAnswer = try? await context.send("GET", TasksAPI.base, nil), listAnswer.ok,
               let decoded = try? JSONDecoder().decode(TodoListAnswer.self, from: listAnswer.data) else {
             AppLog.note("widgets", "tasks widget: headless check-off could not load list")
@@ -536,7 +544,12 @@ final class TasksWidgetWriter {
             return false
         }
         var refreshed = decoded
-        if let freshAnswer = try? await context.send("GET", TasksAPI.base, nil), freshAnswer.ok,
+        // Recurrence can create a successor. Only elide the read for a confirmed
+        // non-recurring change with the expected identity and an advanced revision.
+        if target.repeatRule == nil, let updated = try? TasksAPI.task(patchAnswer.data),
+           updated.id == target.id, updated.isDone, updated.rev > target.rev {
+            refreshed.tasks = currentTasks.map { $0.id == target.id ? updated : $0 }
+        } else if let freshAnswer = try? await context.send("GET", TasksAPI.base, nil), freshAnswer.ok,
            let freshDecoded = try? JSONDecoder().decode(TodoListAnswer.self, from: freshAnswer.data) {
             refreshed = freshDecoded
         } else {
@@ -564,6 +577,7 @@ final class TasksWidgetWriter {
         guard enabled else { return }
         let resolved = headlessResolver?(nil) ?? Self.liveHeadlessContext(expectedAccountKey: nil)
         guard let context = resolved.context else { Self.reload(); return }
+        defer { context.finish() }
         guard let answer = try? await context.send("GET", TasksAPI.base, nil), answer.ok,
               let decoded = try? JSONDecoder().decode(TodoListAnswer.self, from: answer.data) else {
             Self.reload()
@@ -624,9 +638,10 @@ final class TasksWidgetWriter {
             ShareRoster(account: saved.key, url: saved.url, username: saved.username,
                         limitBytes: ShareRules.defaultLimitBytes, bots: [], savedAt: 0)
         }
-        let context = HeadlessContext(accountKey: key, bots: roster.bots) { method, path, json in
-            try await ShareSender().rest(method, path, json: json, roster: roster, timeout: 15)
-        }
+        let sender = ShareSender(keychain: keychain)
+        let context = HeadlessContext(accountKey: key, bots: roster.bots, finish: { sender.finish() }, send: { method, path, json in
+            try await sender.restInAction(method, path, json: json, roster: roster, timeout: 15)
+        })
         return (context, false)
     }
 
@@ -652,7 +667,7 @@ final class TasksWidgetWriter {
         if let readyWaitAttempts {
             attempts = max(0, readyWaitAttempts)
         } else if headlessLaunch {
-            attempts = 5    // ~0.5 s when no window scene is connected
+            return nil     // no scene can supply a foreground store yet
         } else if UIApplication.shared.applicationState == .background {
             attempts = 8    // ~1.6 s in background
         } else {
@@ -660,6 +675,7 @@ final class TasksWidgetWriter {
         }
         let interval: Duration = headlessLaunch ? .milliseconds(100) : .milliseconds(200)
         for _ in 0..<attempts {
+            guard !Task.isCancelled else { return nil }
             try? await Task.sleep(for: interval)
             if account != nil, let store = currentStore() { return store }
         }

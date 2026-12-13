@@ -134,6 +134,10 @@ nonisolated enum ConfigCopy {
         "terminal.timeout": "How long a command can run before it is stopped.",
         "delegation.model": "Leave blank to use the main model.",
         "delegation.provider": "Leave blank to use the main model’s provider.",
+        "delegation.max_iterations": "Maximum tool-calling turns each subagent can take before stopping.",
+        "delegation.max_concurrent_children": "How many subagents can run at the same time.",
+        "delegation.child_timeout_seconds": "How long a subagent can run before it is stopped.",
+        "delegation.reasoning_effort": "How hard subagents think before answering, when a model route doesn’t override it.",
         // #105 (both): three look-alike switches on two pages; each says which one it is.
         "security.allow_private_urls": "Lets web tools reach addresses on your own network, like localhost. The browser has its own switch under Browser › Local & Private URLs.",
         "browser.allow_private_urls": "Lets the browser open addresses on your own network, like localhost. Web tools have their own switch under Safety › Privacy & Network.",

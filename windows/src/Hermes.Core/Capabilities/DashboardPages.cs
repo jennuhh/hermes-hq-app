@@ -176,6 +176,10 @@ public static class PluginPageBridge
         "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD",
     };
 
+    /// GBrain uses GET for all reads. Check in the bridge as well as hiding writes in its dashboard.
+    public static bool Permits(string method, string plugin, bool readOnly) =>
+        !readOnly || plugin != GBrainHome.PluginName || method is "GET" or "HEAD";
+
     /// Validates a JS `fetchJSON`/`authedFetch` path strictly under `/api/plugins/<plugin>/` (or exact `/api/plugins/<plugin>`),
     /// rejecting dot segments (raw or percent-encoded), backslashes, control/NUL bytes, scheme prefixes, and other plugins.
     /// Appends `?profile=<profile>` for non-default bots unless the request already specifies a `profile` query parameter.
@@ -387,7 +391,8 @@ public static class PluginPageBridge
         string themeCss,
         string hostCss,
         string? inlineTailwindJs = null,
-        string? inlineHostJs = null)
+        string? inlineHostJs = null,
+        bool readOnly = false)
     {
         var effectiveProfile = string.IsNullOrEmpty(profile) || profile == "default" ? "" : profile;
         var infoObj = new JsonObject
@@ -395,6 +400,7 @@ public static class PluginPageBridge
             ["name"] = page.Name,
             ["label"] = page.Label,
             ["profile"] = effectiveProfile,
+            ["readOnly"] = readOnly,
         };
         var infoJson = SafeScriptJson(infoObj.ToJsonString());
         var entry = PluginDashboardPage.AssetPath(page.Name, page.Entry, profile);

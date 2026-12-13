@@ -82,6 +82,7 @@ namespace HermesHQ.Services
         internal static StoredAccount? Account => null;
         internal static FixtureSignIn SignIn { get; } = new();
         internal static FixtureLaunchChat LaunchChat { get; } = new();
+        internal static HermesClient Adopt(Hermes.Core.Auth.SignIn.RestoreState.SignedIn s) => throw new NotSupportedException();
         internal static HermesClient Adopt(GatewaySession s) => throw new NotSupportedException();
         private static void ParkRoster() => throw new NotSupportedException();
         internal static Task EndedAsync() => throw new NotSupportedException();

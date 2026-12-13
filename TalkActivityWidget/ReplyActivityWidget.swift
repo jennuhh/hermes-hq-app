@@ -130,6 +130,7 @@ struct LiveSmallBannerView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .privacySensitive()
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
         .accessibilityElement(children: .combine)
@@ -144,7 +145,7 @@ struct LiveExpandedBottomView: View {
     let card: LiveCard
 
     private var sideChatTitle: String? {
-        guard attributes.subject.kind == .turn, let detail = attributes.detail, !detail.isEmpty else { return nil }
+        guard card.showPreviews, attributes.subject.kind == .turn, let detail = attributes.detail, !detail.isEmpty else { return nil }
         return detail
     }
 
@@ -162,6 +163,7 @@ struct LiveExpandedBottomView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .privacySensitive()
                     if let stepCount {
                         Spacer(minLength: 6)
                         Text(stepCount)
@@ -179,6 +181,7 @@ struct LiveExpandedBottomView: View {
                         .font(.subheadline.weight(.medium))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .privacySensitive()
                     Spacer(minLength: 6)
                     Text(stepCount)
                         .font(.footnote)
@@ -192,10 +195,12 @@ struct LiveExpandedBottomView: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .privacySensitive()
             }
             if let earlier = card.earlier.first {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     LiveEarlierStep(words: earlier)
+                        .privacySensitive()
                     if sideChatTitle == nil, let stepCount {
                         Spacer(minLength: 6)
                         Text(stepCount)
@@ -220,13 +225,9 @@ struct LiveLockScreenView: View {
     let state: LiveActivityContent
     let stale: Bool
 
-    private var sideChatTitle: String? {
-        guard attributes.subject.kind == .turn, let detail = attributes.detail, !detail.isEmpty else { return nil }
-        return detail
-    }
-
     var body: some View {
         let card = LiveCard(attributes, state, stale: stale)
+        let sideChatTitle: String? = (card.showPreviews && attributes.subject.kind == .turn) ? attributes.detail.flatMap { $0.isEmpty ? nil : $0 } : nil
         // Side chats show their chat title on its own full-width row, so show 1 earlier step there to stay well inside
         // the 160 pt Lock Screen Live Activity ceiling across all Dynamic Type sizes.
         let shownEarlier = sideChatTitle == nil ? card.earlier : Array(card.earlier.prefix(1))
@@ -265,15 +266,18 @@ struct LiveLockScreenView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .privacySensitive()
                 }
-                let idle = !state.isOver && attributes.subject.kind == .turn && card.trail.step == nil && card.trail.steps == 0
+                let idle = !state.isOver && attributes.subject.kind == .turn && (!card.showPreviews || (card.trail.step == nil && card.trail.steps == 0))
                 Text(card.line)
                     .font(.subheadline.weight(idle ? .regular : .medium))
                     .foregroundStyle(idle ? HierarchicalShapeStyle.secondary : HierarchicalShapeStyle.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .privacySensitive()
                 ForEach(Array(shownEarlier.enumerated()), id: \.offset) { _, words in
                     LiveEarlierStep(words: words)
+                        .privacySensitive()
                 }
             }
         }
@@ -291,6 +295,7 @@ struct LiveEarlierStep: View {
             Text(LiveStepTrail.finished(words))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .privacySensitive()
         } icon: {
             Image(systemName: "checkmark").font(.caption2.weight(.semibold))
         }
@@ -300,19 +305,22 @@ struct LiveEarlierStep: View {
 }
 
 /// What a card says, worked out once per draw: its trail (opened from a pushed seal when there is one), the main line,
-/// the earlier steps.
+/// the earlier steps. Respects `NotificationPrefs.previews` (mirrored in `WidgetVault.showPreviews()`).
 struct LiveCard {
     let trail: LiveStepTrail
     let line: String
     let earlier: [String]
+    let showPreviews: Bool
 
-    init(_ attributes: HQLiveAttributes, _ state: LiveActivityContent, stale: Bool) {
+    init(_ attributes: HQLiveAttributes, _ state: LiveActivityContent, stale: Bool,
+         showPreviews: Bool = WidgetVault.showPreviews()) {
+        self.showPreviews = showPreviews
         let trail = attributes.subject.kind == .turn ? LiveStepsSeal.trail(state, keys: PushSealKeys.all) : LiveStepTrail()
         self.trail = trail
-        var line = LiveLook.line(attributes, state, trail)
+        var line = LiveLook.line(attributes, state, trail, showPreviews: showPreviews)
         if stale && !state.isOver { line += " · Open to check" }
         self.line = line
-        earlier = state.isOver ? trail.settled().recent : trail.recent
+        earlier = showPreviews ? (state.isOver ? trail.settled().recent : trail.recent) : []
     }
 }
 
@@ -468,8 +476,16 @@ enum LiveLook {
 
     /// A job: "Running · Morning brief", "Done · Morning brief", "Failed". A turn: its running step ("Running npm
     /// test…"), "Writing…" between its steps and the end (the app heard its reply start), "Working…" before any step;
-    /// over: "Done · 7 steps", "Failed".
-    static func line(_ attributes: HQLiveAttributes, _ state: LiveActivityContent, _ trail: LiveStepTrail) -> String {
+    /// over: "Done · 7 steps", "Failed". When `showPreviews` is false, omits job names and tool-call step text, showing
+    /// only generic status and step counts.
+    static func line(_ attributes: HQLiveAttributes, _ state: LiveActivityContent, _ trail: LiveStepTrail,
+                     showPreviews: Bool = true) -> String {
+        if !showPreviews {
+            if state.isOver && attributes.subject.kind == .turn && trail.steps > 0 {
+                return state.words + " · " + LiveStepTrail.count(trail.steps)
+            }
+            return state.words
+        }
         if attributes.subject.kind == .job, let detail = attributes.detail, !detail.isEmpty { return state.words + " · " + detail }
         if state.isOver { return trail.steps > 0 ? state.words + " · " + LiveStepTrail.count(trail.steps) : state.words }
         if let step = trail.step { return LiveStepTrail.running(step) }

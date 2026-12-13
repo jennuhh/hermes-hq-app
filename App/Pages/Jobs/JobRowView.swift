@@ -2,7 +2,7 @@
 // Footnote line — red "Last run failed · " when the last run failed, "Running · " while a run is out, orange
 // "Overdue · " when a run is late, "Paused · " for a paused job — and the schedule in words.
 // [jobs-edge] Owner 2026-11-10 (design pick 1): when it runs next stands at the trailing edge of the title's line, where
-// a bot row has its time (`JobWords.rowEdge`), orange with how late an overdue run is and tinted with how long a running
+// a bot row has its time (`JobWords.rowEdge`), orange with how late an overdue run is and neutral with how long a running
 // one has been out. Every row is two lines; the failed row no longer wraps to a third for its next run. At the
 // accessibility sizes the edge follows the schedule on the second line instead, so the title keeps the row's width.
 // 20 pt in, 12 pt top and bottom (D-P10). [jobsminimal] No ⋯ or divider (owner, 2026-10-27, as Bots and Sessions): a
@@ -17,17 +17,18 @@ struct JobRowModel: Hashable {
     var key: String
     var title: String
     var subtitle: String
-    var failed: Bool
+    var failure: JobFailure?
     var running: Bool
     var paused: Bool
     var overdue = false
+    var wrapsSchedule = false
     /// [jobs-edge] When it runs next (or how late, or how long it has run), at the row's trailing edge.
     var edge: JobWords.RowEdge?
     /// [jobfaces] The bot that owns the job, and its head as the bot list has it (nil before the bots load).
     var owner = ""
     var head: JSONValue?
 
-    var lead: JobWords.RowLead { JobWords.rowLead(running: running, failed: failed, overdue: overdue, paused: paused) }
+    var lead: JobWords.RowLead { JobWords.rowLead(running: running, failed: failure != nil, overdue: overdue, paused: paused) }
 }
 
 struct JobRowView: View {
@@ -61,7 +62,8 @@ struct JobRowView: View {
                 }
                 subtitle
                     .font(Font.hq(.footnote))
-                    .lineLimit(large ? nil : 1)
+                    .lineLimit(large ? nil : (row.wrapsSchedule ? 2 : 1))
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -91,7 +93,7 @@ struct JobRowView: View {
         let leadWords = row.lead.rawValue
         let lead: Text
         switch row.lead {
-        case .running: lead = Text(leadWords).foregroundStyle(Color.hqTintText)
+        case .running: lead = Text(leadWords).foregroundStyle(Color.hqLabel2)
         case .failed: lead = Text(leadWords).foregroundStyle(Color.hqRed)
         case .overdue: lead = Text(leadWords).foregroundStyle(Color.hqOrange)
         case .paused: lead = Text(leadWords).foregroundStyle(Color.hqLabel2).hqWeight(.semibold, in: .footnote)
@@ -104,9 +106,8 @@ struct JobRowView: View {
 
     private func edgeColor(_ edge: JobWords.RowEdge) -> Color {
         switch edge.tone {
-        case .plain: Color.hqLabel2
+        case .plain, .running: Color.hqLabel2
         case .late: Color.hqOrange
-        case .running: Color.hqTintText
         }
     }
 
@@ -155,11 +156,12 @@ struct JobSectionHeaderView: View {
     var count: Int
     var open: Bool
     var toggle: (() -> Void)?
+    var dismiss: (() -> Void)?
     /// [soft-cards] The section stands on a soft card: the name starts where the rows' pictures do, and as far under
     /// the card's top as the last row's words stand over its foot.
     var onCard = false
 
-    var body: some View {
+    private var heading: some View {
         HStack(spacing: dp(6)) {
             // [Mac AAA 2026-11-16] The triangle and the spinner share one slot, so "Needs Attention" and "Running"
             // start on one edge (the spinner's name stood 8 pt left of the triangle's).
@@ -175,15 +177,27 @@ struct JobSectionHeaderView: View {
             // Owner 2026-11-17 (Mac calls Q12): folded, Completed says no count of its own; "Show 1 Completed" under it
             // does (it read "Completed 1", then "Show 1 Completed").
             JobsHeaderWords(title: section.rawValue, count: section == .completed && !open ? nil : count)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    var body: some View {
+        HStack(spacing: dp(6)) {
+            heading
             Spacer(minLength: 8)
-            if section == .completed, open, let toggle {
+            if let action = dismiss ?? (open ? toggle : nil) {
                 // A 44 pt target inside the header's own padding (UX study #169), so the header keeps its height.
-                Button(action: toggle) {
-                    Text("Hide").padding(.top, dp(20)).padding(.bottom, dp(6)).contentShape(Rectangle())
+                Button(action: action) {
+                    Text(dismiss == nil ? "Hide" : "Dismiss")
+                        .fixedSize().padding(.top, dp(20)).padding(.bottom, dp(6)).contentShape(Rectangle())
                 }
+                    .buttonStyle(.plain)
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqTint)
                     .padding(.top, -dp(20)).padding(.bottom, -dp(6))
+                    .accessibilityLabel(dismiss == nil ? "Hide" : "Dismiss Failures")
+                    .accessibilityIdentifier(dismiss == nil ? "jobs.hide-completed" : "jobs.dismiss-failures")
             }
         }
         .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
@@ -191,8 +205,6 @@ struct JobSectionHeaderView: View {
         .padding(.top, onCard ? 12 + BackdropCards.grown(9) - 10 * (BackdropCards.textSize - 1) : 20)
         .padding(.bottom, dp(6))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -422,8 +434,10 @@ enum ScopeMenu {
     /// Tasks on iPhone keeps scope alongside its other filter submenus.
     static func filter(scope: PagesScope, bots: [Bot]) -> UIMenu {
         let choices = make(scope: scope, bots: bots, me: true) { _ in }
-        return UIMenu(title: "Bots", subtitle: title(scope: scope, bots: bots, me: true),
-                      image: UIImage(systemName: "person.2"), options: .singleSelection, children: choices.children)
+        let menu = UIMenu(title: "Bots", image: UIImage(systemName: "person.2"),
+                          options: .singleSelection, children: choices.children)
+        menu.accessibilityValue = title(scope: scope, bots: bots, me: true)
+        return menu
     }
 
     static func title(scope: PagesScope, bots: [Bot], me: Bool = false) -> String? {

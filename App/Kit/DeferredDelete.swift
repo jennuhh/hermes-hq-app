@@ -1,6 +1,6 @@
 // [undo-delete] Owner 2026-12-05 (Grok Bot design study): Delete Chat asks nothing and can be taken back. The row goes
 // at once and "Chat Deleted · Undo" shows for about 8 s; the delete itself is sent only when the toast ends without
-// Undo (its time runs out, it is swiped away, or another toast takes its place). Undo puts the row back and sends
+// Undo (its time runs out or it is explicitly dismissed). Undo puts the row back and sends
 // nothing. If the app quits while the toast shows, nothing was sent: the chat is still there on the next launch.
 
 import UIKit
@@ -17,6 +17,26 @@ import UIKit
     private let restore: () -> Void
     private let commit: () async throws -> Void
     private let failed: (Error) -> Void
+
+    /// A single recovery action for consecutive chat deletions. Each write still owns its own failure and restoration.
+    @MainActor final class Batch {
+        private var items: [DeferredDelete]
+        let groupable: Bool
+
+        init(_ first: DeferredDelete, groupable: Bool) {
+            items = [first]
+            self.groupable = groupable
+        }
+
+        func append(_ item: DeferredDelete, to toast: HQToast) {
+            items.append(item)
+            item.toast = toast
+            toast.updateChatDeletes(count: items.count)
+        }
+
+        func undo() { for item in items.reversed() { item.undo() } }
+        func expire() { for item in items { item.expire() } }
+    }
 
     /// Hides the row now (`hide`); `restore` brings it back (Undo, or the delete failing); `commit` sends the delete.
     init(hide: () -> Void, restore: @escaping () -> Void, commit: @escaping () async throws -> Void,
@@ -57,8 +77,22 @@ import UIKit
                     restore: @escaping () -> Void, commit: @escaping () async throws -> Void,
                     failed: @escaping (Error) -> Void) -> DeferredDelete {
         let pending = DeferredDelete(hide: hide, restore: restore, commit: commit, failed: failed)
+        guard let view = HQToast.target(in: host)?.view, view.window != nil, !view.isHidden else {
+            // No visible way back. Do not send a destructive request the person has no chance to undo.
+            pending.undo()
+            return pending
+        }
+        let groupable = label == "Chat Deleted"
+        // A sheet may cover another host in the same window. Keep its Undo on the surface the person can reach.
+        if groupable, let toast = HQToast.recovery(in: view), toast.superview === view,
+           let batch = toast.chatDeletes, batch.groupable {
+            batch.append(pending, to: toast)
+            return pending
+        }
+        let batch = Batch(pending, groupable: groupable)
         pending.toast = HQToast.show(label: label, duration: seconds, in: host,
-                                     onExpire: { pending.expire() }, onUndo: { pending.undo() })
+                                     onExpire: { batch.expire() }, onUndo: { batch.undo() })
+        pending.toast?.chatDeletes = batch
         return pending
     }
 

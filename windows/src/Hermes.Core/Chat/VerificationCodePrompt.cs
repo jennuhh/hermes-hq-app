@@ -201,7 +201,9 @@ public static class VerificationCodePrompt
 
     /// The latest message's id when the newest turn is an assistant message asking for a verification code (and the
     /// user hasn't replied after it yet); null otherwise.
-    public static string? ActiveMessageId(IReadOnlyList<ChatMessage> messages)
+    public static string? ActiveMessageId(IReadOnlyList<ChatMessage> messages) => ActiveId(LatestTurn(messages));
+
+    internal static ChatMessage? LatestTurn(IReadOnlyList<ChatMessage> messages)
     {
         ChatMessage? latest = null;
         for (var i = messages.Count - 1; i >= 0; i--)
@@ -213,7 +215,17 @@ public static class VerificationCodePrompt
                 break;
             }
         }
-        if (latest == null || latest.Role != Role.Assistant) return null;
+        return latest;
+    }
+
+    // Immutable messages are replaced on every revision, including edits to the same id.
+    private sealed record Scan(string? Id);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, Scan> Scans = new();
+    internal static string? ActiveId(ChatMessage? latest) => latest?.Role != Role.Assistant ? null
+        : Scans.GetValue(latest, static message => new Scan(ScanMessage(message))).Id;
+
+    private static string? ScanMessage(ChatMessage latest)
+    {
         var text = string.Join('\n', latest.Parts.OfType<TextPart>().Select(p => p.Text));
         return AsksForCode(text) ? latest.Id : null;
     }

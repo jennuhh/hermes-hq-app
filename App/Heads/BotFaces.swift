@@ -19,8 +19,12 @@ final class BotFaces {
     /// The app-icon corner: a share of the picture's width, never a circle (owner, 2026-10-02).
     static let cornerShare: CGFloat = 0.2237
     /// Photos decoded before the first frame after a store is set (the top of the Bots list), within `firstPaintBudget`.
-    static let firstPaintCount = 12
-    static let firstPaintBudget: Duration = .milliseconds(30)
+    static let firstPaintCount = 2
+    static let firstPaintBudget: Duration = .milliseconds(4)
+    private static let decodeSlots = AsyncLimiter(limit: 3)
+    private static let photoBudget = 24 << 20
+    @ObservationIgnored private var warmed = 0
+    @ObservationIgnored private var resetWarmCount = false
 
     /// Bumped when any face may have changed. A SwiftUI face reads it so it is drawn again.
     private(set) var version = 0
@@ -28,6 +32,8 @@ final class BotFaces {
     private final class Decoded {
         let image: UIImage
         let fingerprint: String
+        var used = ContinuousClock.now
+        var cost: Int { image.cgImage.map { $0.bytesPerRow * $0.height } ?? 256 * 256 * 4 }
         init(image: UIImage, fingerprint: String) { self.image = image; self.fingerprint = fingerprint }
     }
 
@@ -73,6 +79,7 @@ final class BotFaces {
             }
         }
         guard let next else {
+            warmed = 0 // A new sign-in has its own first-paint budget, even in the same turn.
             store = nil
             clearSecondaryStores(notifyViews: false)
             cache.removeAll()
@@ -217,12 +224,22 @@ final class BotFaces {
 
     /// The top of the list, decoded on the spot so the first frame shows photos rather than heads that then change.
     private func decodeFirstPaint(_ target: BotPhotoStore) {
+        // One small first-frame budget shared by gateways registered on the same turn.
+        if !resetWarmCount {
+            resetWarmCount = true
+            DispatchQueue.main.async { [weak self] in
+                self?.warmed = 0
+                self?.resetWarmCount = false
+            }
+        }
         let began = ContinuousClock.now
         let accountId = target.account.id
         for profile in target.order.prefix(Self.firstPaintCount) {
             guard let fingerprint = target.fingerprint(for: profile), let url = target.photoURL(for: profile) else { continue }
             let key = ScopedBotKey(accountId: accountId, profile: profile)
             if cache[key]?.fingerprint == fingerprint { continue }
+            guard warmed < Self.firstPaintCount else { break }
+            warmed += 1
             guard let data = try? Data(contentsOf: url), let image = Self.decode(data) else { continue }
             remember(image, key: key, fingerprint: fingerprint)
             if ContinuousClock.now - began >= Self.firstPaintBudget { break }
@@ -238,6 +255,7 @@ final class BotFaces {
               let fingerprint = target.fingerprint(for: profile) else { return nil }
         let key = ScopedBotKey(accountId: target.account.id, profile: profile)
         let held = cache[key]
+        held?.used = .now
         if let held, held.fingerprint == fingerprint { return held.image }
         decode(profile, fingerprint: fingerprint, from: target)
         // A photo replaced by another keeps the old picture for the moment the new one takes to decode.
@@ -309,6 +327,10 @@ final class BotFaces {
         decoding[key] = fingerprint
         let epoch = storeEpochs[accountId, default: 0]
         Task { [weak self, weak target] in
+            let slots = Self.decodeSlots
+            do { try await slots.acquire() } catch { return }
+            defer { Task { await slots.release() } }
+            guard self?.decoding[key] == fingerprint, self?.storeEpochs[accountId, default: 0] == epoch else { return }
             let data = await target?.photoData(for: profile)
             let image = await Self.decodeOffMain(data)
             guard let self, let target, self.storeEpochs[accountId, default: 0] == epoch,
@@ -328,6 +350,11 @@ final class BotFaces {
 
     private func remember(_ image: UIImage, key: ScopedBotKey, fingerprint: String) {
         cache[key] = Decoded(image: image, fingerprint: fingerprint)
+        var total = cache.values.reduce(0) { $0 + $1.cost }
+        while total > Self.photoBudget, let oldest = cache.min(by: { $0.value.used < $1.value.used }) {
+            total -= oldest.value.cost
+            cache.removeValue(forKey: oldest.key)
+        }
     }
 
     /// A memory warning: the decoded pictures go. Faces on screen keep what they hold; the next ask decodes again.

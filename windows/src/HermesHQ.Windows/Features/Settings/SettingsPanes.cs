@@ -1,7 +1,9 @@
 using System.Text.Json.Nodes;
 using Hermes.Core.Capabilities;
+using Hermes.Core.Composer;
 using Hermes.Core.Gateways;
 using Hermes.Core.Insights;
+using Hermes.Core.Net;
 using Hermes.Core.Notifications;
 using Hermes.Core.Sessions;
 using Hermes.Core.Settings;
@@ -53,7 +55,7 @@ internal static class SettingsPanes
         GNote = "", GMic = "", GInfo = "", GPlay = "", GLink = "", GRing = "\uEA3A", GDensity = "\uE8FD",
         GBubbles = "\uE8F2", GSidebar = "\uE90C", GSparkle = "\uE734", GKey = "\uE8D7", GBolt = "\uE945",
         GCard = "\uE8C7", GPeople = "\uE77B", GHook = "\uE71B", GImport = "\uE896", GTransparency = "\uE7F4",
-        GCorners = "\uE739", GStrip = "\uE8A1", GSend = "\uE724", GResume = "\uE777", GTip = "\uE82F", GUpdate = "\uE895";
+        GCorners = "\uE739", GStrip = "\uE8A1", GResume = "\uE777", GTip = "\uE82F", GUpdate = "\uE895";
 
     public static FrameworkElement Category(SettingsPage page, SettingsCategory c) => c switch
     {
@@ -989,7 +991,7 @@ internal static class SettingsPanes
         return g;
     }
 
-    // ---------------------------------------------------------------- Chat (ChatSettingsPage.swift `e27566897`: 4 grouped sections)
+    // ---------------------------------------------------------------- Chat (ChatSettingsPage.swift)
 
     private static FrameworkElement Chat(SettingsPage page)
     {
@@ -1040,19 +1042,42 @@ internal static class SettingsPanes
             Kit.Section("Toolbar & Navigation", null,
                 Kit.Toggle(GFolder, SettingsWords.FileBrowserLabel, null, ChatPrefs.FileBrowser, on => ChatPrefs.FileBrowser = on, "row:file-browser"),
                 sessionStripRow),
-            // 3. Sending & New Chats
+            // 3. Send While Replying
+            SendWhileReplying(),
+            // 4. Sending & New Chats
             Kit.Section("Sending & New Chats", null,
-                Kit.Picker(GSend, SettingsWords.SendWhileBusyLabel, SettingsWords.SendWhileBusyNote,
-                    [("Steer", "steer"), ("Queue", "queue")], ChatPrefs.SendWhileBusy,
-                    v => ChatPrefs.SendWhileBusy = v, "row:send-while-busy"),
                 Kit.Toggle(GFolder, SettingsWords.NewChatAsksProjectLabel, SettingsWords.NewChatAsksProjectNote,
                     ChatPrefs.NewChatAsksProject, on => ChatPrefs.NewChatAsksProject = on, "row:new-chat-asks-project"),
                 attachment),
-            // 4. Models
+            // 5. Models
             Kit.Section(SettingsWords.ModelsLabel, null,
                 Kit.Nav(GBolt, SettingsWords.ModelsLabel, null, () => Go(page, "models"), "settings.models"),
                 Kit.Nav(GSparkle, SettingsWords.AuxiliaryModelsLabel, null, () => Go(page, "auxiliary-models"), "settings.auxiliary-models"),
                 clearModelsRow));
+    }
+
+    private static FrameworkElement SendWhileReplying()
+    {
+        const string id = "row:send-while-busy";
+        var modes = Enum.GetValues<SendMode>();
+        var choices = modes.Select(mode =>
+        {
+            var value = mode.ToString().ToLowerInvariant();
+            var title = mode == SendMode.Auto ? "Auto (recommended)" : mode.ToString();
+            var radio = Radio(id, title, mode.Explanation(), mode == ComposerQueue.PreferredMode,
+                () => { if (mode != ComposerQueue.PreferredMode) ChatPrefs.SendWhileBusy = value; }, id + "." + value);
+            // A click on the already checked install default also makes it an explicit choice.
+            radio.Click += (_, _) => { if (ChatPrefs.Store?.Get(ChatPrefs.SendWhileBusyKey) == null) ChatPrefs.SendWhileBusy = value; };
+            return radio;
+        }).ToArray();
+        var section = Kit.Section(SettingsWords.SendWhileBusyLabel, SettingsWords.SendWhileBusyShortcut, choices);
+        // The chat can turn Auto on or undo it while the Settings window stays open.
+        void Refresh() => choices[Array.IndexOf(modes, ComposerQueue.PreferredMode)].IsChecked = true;
+        section.Loaded += (_, _) => { ChatPrefs.Changed += Refresh; Refresh(); };
+        section.Unloaded += (_, _) => ChatPrefs.Changed -= Refresh;
+        section.Tag = id;
+        AutomationProperties.SetAutomationId(section, id);
+        return section;
     }
 
     private static FrameworkElement ToolCalls()
@@ -1082,7 +1107,7 @@ internal static class SettingsPanes
         return host;
     }
 
-    private static UIElement Radio(string group, string title, string? detail, bool on, Action pick, string id)
+    private static RadioButton Radio(string group, string title, string? detail, bool on, Action pick, string id)
     {
         var words = new StackPanel { Spacing = 3 };
         words.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
@@ -1091,7 +1116,8 @@ internal static class SettingsPanes
         AutomationProperties.SetName(radio, title);
         AutomationProperties.SetAutomationId(radio, id);
         if (detail != null) AutomationProperties.SetHelpText(radio, detail);
-        radio.Checked += (_, _) => { if (!on) pick(); };
+        // IsChecked was set before subscribing. Selecting the initially checked option again must also save it.
+        radio.Checked += (_, _) => pick();
         return radio;
     }
 
@@ -1759,7 +1785,7 @@ internal static class SettingsPanes
                     "Open Release Notes in Browser",
                     async () =>
                     {
-                        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(release.HtmlUrl)); }
+                        try { await SafeLauncher.TryOpenHttpsAsync(release.HtmlUrl); }
                         catch (Exception ex) { AppLog.Error("update", ex); }
                     }));
                 return Kit.Row(null, "Update Available",
@@ -1788,7 +1814,7 @@ internal static class SettingsPanes
                     "Open GitHub Releases in Browser",
                     async () =>
                     {
-                        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(release?.HtmlUrl ?? WindowsAppUpdater.ReleasesPageUrl)); }
+                        try { await SafeLauncher.TryOpenHttpsAsync(release?.HtmlUrl ?? WindowsAppUpdater.ReleasesPageUrl); }
                         catch (Exception ex) { AppLog.Error("update", ex); }
                     }));
                 return Kit.Row(null, "Software Update",
@@ -1878,9 +1904,10 @@ internal static class SettingsPanes
             BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), Tag = id,
         };
         AutomationProperties.SetName(b, title);
-        AutomationProperties.SetHelpText(b, $"Opens {new Uri(url).Host} in your browser.");
+        var safeHost = SafeUriPolicy.TryExternalHttp(url, out var parsed) && parsed != null ? parsed.Host : "";
+        AutomationProperties.SetHelpText(b, safeHost.Length > 0 ? $"Opens {safeHost} in your browser." : "Opens in your browser.");
         if (id != null) AutomationProperties.SetAutomationId(b, id);
-        b.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+        b.Click += async (_, _) => await SafeLauncher.TryOpenHttpAsync(url);
         return b;
     }
 

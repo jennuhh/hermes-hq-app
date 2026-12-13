@@ -72,7 +72,10 @@ nonisolated enum VoiceSettingsCatalog {
     static func numberProblem(key: String, value: Double) -> String? {
         guard key == "voice.max_recording_seconds" else { return nil }
         let whole = value.rounded(.towardZero)
-        guard value == whole, recordingLimit.contains(Int(whole)) else { return "Type a whole number from 1 to 600." }
+        guard value.isFinite, value == whole,
+              value >= Double(recordingLimit.lowerBound), value <= Double(recordingLimit.upperBound) else {
+            return "Type a whole number from 1 to 600."
+        }
         return nil
     }
 

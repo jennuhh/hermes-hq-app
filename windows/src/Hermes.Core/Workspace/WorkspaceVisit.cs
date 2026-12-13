@@ -79,7 +79,20 @@ public sealed class WorkspaceVisit
     /// The chat ⋯ menu's word for the same list.
     public string Title => PageKind == Kind.Files ? "Files" : "Changes";
     public ChatWorkspace Workspace => new(_rest, Profile);
-    public string? Chosen => WorkspaceRoot.Chosen(_prefs, Account, Profile);
+    private string? _projectFolder;
+    public string? Chosen => _projectFolder ?? WorkspaceRoot.Chosen(_prefs, Account, Profile);
+
+    /// Opening a project is temporary. Do not overwrite either of the user's normal Files preferences.
+    public sealed record ProjectFolder(string Account, string Profile, string Path);
+    public bool OpenProject(ProjectFolder project)
+    {
+        if (PageKind != Kind.Files || project.Account != Account || !Bots.Any(b => !b.Hidden && b.Name == project.Profile)
+            || WorkspaceRoot.Folder(project.Path) is not { } folder) return false;
+        Profile = project.Profile;
+        _projectFolder = folder;
+        Root = null;
+        return true;
+    }
 
     // MARK: The bot (MoreBotChoice "workspace", `pages.more.bot.workspace.<account>`)
 
@@ -96,6 +109,7 @@ public sealed class WorkspaceVisit
 
     public void SetProfile(string next)
     {
+        _projectFolder = null;
         Profile = next;
         _prefs.Set(BotKey(Account), next);
         Root = null;
@@ -103,6 +117,7 @@ public sealed class WorkspaceVisit
 
     public void SetChosen(string? path)
     {
+        _projectFolder = null;
         WorkspaceRoot.SetChosen(_prefs, path, Account, Profile);
         Root = null;
     }

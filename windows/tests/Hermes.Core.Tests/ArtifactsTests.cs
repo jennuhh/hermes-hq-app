@@ -41,6 +41,16 @@ public class ArtifactCollectorTests
     }
 
     [Fact]
+    public void IndexesSandboxLinksAndImagesAsGatewayFilesOnce()
+    {
+        Assert.Equal(["/mnt/data/plot A.png", "/mnt/data/notes.pdf"], Values(
+            Assistant("[Get the image](sandbox:/mnt/data/plot%20A.png)"),
+            Assistant("![Same output](sandbox:/mnt/data/plot%20A.png)"),
+            Assistant("[Download](sandbox:///mnt/data/notes.pdf)"),
+            Assistant("[Invalid](sandbox://host/result.png)")));
+    }
+
+    [Fact]
     public void DoesNotIndexPassiveLinksAndPathsObservedInToolOutput()
     {
         var found = Values(Session("session-2"),

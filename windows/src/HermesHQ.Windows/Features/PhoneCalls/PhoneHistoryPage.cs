@@ -33,7 +33,7 @@ public sealed partial class PhoneHistoryPage : Page
 
         _search.TextChanged += (_, _) => { _query = _search.Text; Render(); };
 
-        var newCallBtn = Push("New Call", () => PhoneCallsFeature.OpenCallWindow(), accent: true);
+        var newCallBtn = Push("New Call", () => PhoneCallsFeature.OpenCallWindow(new PhoneStartIntent("", "")), accent: true);
         AutomationProperties.SetAutomationId(newCallBtn, "phone.history.new");
 
         var settingsBtn = Quiet("Settings…", () => _ = PhoneCallsFeature.OpenSettingsAsync(XamlRoot));
@@ -94,6 +94,7 @@ public sealed partial class PhoneHistoryPage : Page
     private void Render()
     {
         _list.Children.Clear();
+        if (_controller.HistorySaveFailed) _list.Children.Add(PhoneCallsFeature.HistoryWarning(_controller));
         var now = DateTimeOffset.UtcNow;
 
         if (!_controller.IsReady)
@@ -133,11 +134,7 @@ public sealed partial class PhoneHistoryPage : Page
 
         var query = _query.Trim();
         var calls = _controller.History
-            .Where(c => query.Length == 0
-                || c.DisplayTarget.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || c.To.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || c.Goal.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (c.Summary?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            .Where(c => PhoneCallPresentation.Matches(c, query))
             .ToList();
 
         if (calls.Count == 0)
@@ -186,19 +183,30 @@ public sealed partial class PhoneHistoryPage : Page
         Grid.SetColumn(trailing, 2);
         grid.Children.Add(trailing);
 
-        var card = Card(grid, 10);
-        card.Tapped += (_, _) => PhoneCallsFeature.OpenCallWindow(callId: call.Id);
+        var card = new Button
+        {
+            Content = grid, Padding = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationProperties.SetName(card, $"{call.DisplayTarget}, {PhoneFormatting.OutcomeTitle(outcome, call.LocalEnd)}, {call.StartedAt.ToLocalTime():g}");
+        card.Click += (_, _) => PhoneCallsFeature.OpenCallWindow(callId: call.Id);
 
         var menu = new MenuFlyout();
         var openItem = new MenuFlyoutItem { Text = "Open Details", Icon = new FontIcon { Glyph = "\uE8A7" } };
         openItem.Click += (_, _) => PhoneCallsFeature.OpenCallWindow(callId: call.Id);
         var againItem = new MenuFlyoutItem { Text = "Call Again", Icon = new FontIcon { Glyph = "\uE717" } };
         againItem.Click += (_, _) => PhoneCallsFeature.OpenCallWindow(
-            new PhoneStartIntent(call.To, call.Goal, call.TargetName, call.Voicemail), startInReview: true);
+            new PhoneStartIntent(call.To, call.Goal, call.TargetName, call.Voicemail, CallingOwner: call.CallingOwner,
+                Greeting: call.Greeting, SendResult: false), startInReview: true);
         var copyItem = new MenuFlyoutItem { Text = "Copy Summary & Transcript", Icon = new FontIcon { Glyph = "\uE8C8" } };
         copyItem.Click += (_, _) => Copy(PhoneCallPresentation.ShareText(call, PhoneCallsFeature.KeyStore.ReadKey(_controller.AccountId)));
         var delItem = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "\uE74D" }, Foreground = Critical };
-        delItem.Click += (_, _) => _controller.DeleteCall(call.Id);
+        delItem.Click += async (_, _) =>
+        {
+            var controller = _controller;
+            if (await ConfirmAsync(XamlRoot, "Delete this call?", "Remove its summary, transcript and any unsent result from this device.", "Delete"))
+                controller.DeleteCall(call.Id);
+        };
         menu.Items.Add(openItem);
         menu.Items.Add(againItem);
         menu.Items.Add(copyItem);
@@ -210,10 +218,11 @@ public sealed partial class PhoneHistoryPage : Page
 
     private async Task ClearHistoryAsync()
     {
-        if (_controller.History.Count == 0) return;
-        if (!await ConfirmAsync(XamlRoot, "Clear Phone Call History?", "All saved phone call summaries and transcripts for this account will be deleted.", "Clear History"))
+        var controller = _controller;
+        if (controller.History.Count == 0) return;
+        if (!await ConfirmAsync(XamlRoot, "Clear Phone Call History?", "Remove ended calls, transcripts and unsent results from this device. Calls in progress and data in chats or samplehost stay in place.", "Clear History"))
             return;
-        _controller.ClearHistory();
+        controller.ClearHistory();
     }
 
     private static Color OutcomeColor(PhoneOutcome outcome) => outcome.Kind switch

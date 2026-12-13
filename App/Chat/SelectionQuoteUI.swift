@@ -2,6 +2,7 @@ import UIKit
 
 /// A nonmodal system-glass pill. It keeps selection visible while the person writes a comment.
 final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDelegate {
+    private static let minimumHeight: CGFloat = 34
     private(set) static weak var current: SelectionQuoteBar?
     let field = ComposerTextView()
     private let placeholder = UILabel()
@@ -37,13 +38,14 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
         // Like Find in Chat, back the system glass with the page surface: even a translucent
         // veil can let transcript glyphs compete with the reply field. Keep the glass rim and sheen.
         backgroundColor = ChatPalette.page
-        layer.cornerRadius = 16
+        let radius = Self.minimumHeight / 2
+        layer.cornerRadius = radius
         layer.cornerCurve = .continuous
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.16
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
-        glass.cornerConfiguration = .corners(radius: .fixed(16))
+        glass.cornerConfiguration = .corners(radius: .fixed(radius))
         addSubview(glass)
         fieldHighlight.isUserInteractionEnabled = false
         fieldHighlight.accessibilityIdentifier = "selection.field-highlight"
@@ -186,7 +188,7 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
         let quoteWidth = max(80, ceil(quote.sizeThatFits(CGSize(width: 1000, height: 1000)).width))
         let trailing = typing ? 44.0 : quoteWidth + 18
         let fieldWidth = width - 14 - trailing
-        let height = max(34, min(132, ceil(field.sizeThatFits(CGSize(width: fieldWidth, height: 1000)).height)))
+        let height = max(Self.minimumHeight, min(132, ceil(field.sizeThatFits(CGSize(width: fieldWidth, height: 1000)).height)))
         let safe = parent.safeAreaInsets
         let bottom = min(screen?.composer.frame.minY ?? parent.bounds.height, parent.keyboardLayoutGuide.layoutFrame.minY)
         let container = CGRect(x: safe.left + 16, y: safe.top + 8,
@@ -213,7 +215,7 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
         let line = ceil(field.font?.lineHeight ?? 18)
         let inset = max(0, (height - line) / 2)
         // Only a single line is centered; multiline text keeps a stable top/bottom inset.
-        let singleLine = height <= max(34, line + 14)
+        let singleLine = height <= max(Self.minimumHeight, line + 14)
         field.textContainerInset.top = singleLine ? inset : 7
         field.textContainerInset.bottom = singleLine ? inset : 7
         field.frame = CGRect(x: 14, y: 0, width: fieldWidth, height: height)

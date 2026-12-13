@@ -53,6 +53,18 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
 
     /// Cells by row (0 = header, then the body in the reply's order) and column.
     private var cells: [[TableSheetCell]] = []
+    // Large grids keep headers mounted and recycle body views in both axes.
+    // With a screen reader, retain the complete ordered accessibility tree.
+    private var virtual = false
+    private var virtualTops: [Int: CGFloat] = [:]
+    private var mounted: [IndexPath: TableSheetCell] = [:]
+    private var spare: [TableSheetCell] = []
+    private var fonts: [UIFont: UIFont] = [:]
+    private var measuredWidths: [CGFloat] = []
+    private var measuredHeights: [CGFloat] = []
+    private var virtualWindow: CGRect = .null
+    var mountedCellCount: Int { cells.reduce(0) { $0 + $1.count } + mounted.count }
+
     /// Each cell's text in its column's alignment, at the page's sizes.
     private var texts: [[NSAttributedString]] = []
     private var naturalWidths: [CGFloat] = []
@@ -287,14 +299,22 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: TableSheetController, _) in
             page.view.setNeedsLayout()
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged),
+                                               name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
         buildCells()
         refreshMenus()
+    }
+
+    @objc private func accessibilityChanged() {
+        buildCells()
+        view.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if builtFor != traitCollection.preferredContentSizeCategory { buildCells() }
         if laidFor?.width != available || laidFor?.fitted != fitted { layoutGrid() }
+        if virtual { updateVisibleCells() }
         if inPane { fitCard(lane: scroll.contentInset.bottom) }   // [mac] a taller or shorter window
     }
 
@@ -357,6 +377,15 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         builtFor = category
         laidFor = nil
         cells.joined().forEach { $0.removeFromSuperview() }
+        mounted.values.forEach { $0.removeFromSuperview() }
+        mounted.removeAll()
+        spare.removeAll()
+        virtualWindow = .null
+        virtualTops.removeAll()
+        measuredWidths = []
+        measuredHeights = []
+        fonts.removeAll()
+        virtual = table.rows.count * columns > 320 && !HQAccessibility.current.voiceOver
         cells = []; texts = []; naturalHeights = []; cellWidths = []
         guard columns > 0 else { return }
         let all = [table.header] + table.rows
@@ -369,8 +398,12 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             var tallest: CGFloat = ceil((header ? headFont : bodyFont).lineHeight)
             for c in 0..<columns {
                 let source = c < row.count ? row[c] : NSAttributedString()
-                let natural = restyled(source, header: header, alignment: .natural)
-                drawn.append(restyled(source, header: header, alignment: table.alignment(c)))
+                let aligned = restyled(source, header: header, alignment: table.alignment(c))
+                drawn.append(aligned)
+                // Widths are only a starting point. The full contents still wrap
+                // at the selected width, including long records beyond the sample.
+                if virtual && r > 32 { continue }
+                let natural = table.alignment(c) == .natural ? aligned : restyled(source, header: header, alignment: .natural)
                 let room: CGFloat = header ? Self.sortRoom : 0
                 let measured = TextKitLayout(natural, width: nil).size
                 tallest = max(tallest, measured.height)
@@ -379,6 +412,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
                 // A number stays on one line ("14.3% (9 booked)"); its header can wrap.
                 if !header, c < table.numeric.count, table.numeric[c] { minimumWidths[c] = max(minimumWidths[c], min(cap, measured.width)) }
                 if !header { lineWidths.append(source.length == 0 ? 0 : ceil(measured.width)) }
+                if virtual && !header { continue }
                 let cell = TableSheetCell(header: header)
                 let words = source.string
                 if header {
@@ -393,7 +427,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
                 line.append(cell)
             }
             cells.append(line); texts.append(drawn)
-            if !header { cellWidths.append(lineWidths) }
+            if !header && !lineWidths.isEmpty { cellWidths.append(lineWidths) }
             naturalHeights.append(tallest + 2 * (header ? Self.headerPadV : Self.padV))
         }
         // Whole points, so a sheet sized to the table (the iPad's, the Mac's) holds it without a fraction to squeeze.
@@ -428,6 +462,10 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         out.removeAttribute(.baselineOffset, range: full)
         out.enumerateAttribute(.font, in: full) { value, range, _ in
             let old = value as? UIFont ?? base
+            if !header, let cached = fonts[old] {
+                out.addAttribute(.font, value: cached, range: range)
+                return
+            }
             var font = old.withSize((old.pointSize * ratio).rounded())
             if !header, let fixed = HQFont.portalTabular(font) {   // [portal] Mona Sans, its weight and slant kept
                 font = fixed
@@ -438,6 +476,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
                 ]]])
                 font = UIFont(descriptor: d, size: font.pointSize)
             }
+            if !header { fonts[old] = font }
             out.addAttribute(.font, value: font, range: range)
         }
         if header {
@@ -489,8 +528,28 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         // The first column stays at the left when the page scrolls sideways and it leaves room for the others.
         frozen = columns >= 2 && (xs.last ?? 0) > width + 0.5 && xs[1] <= width * 0.45
         heights = []
+        if virtual {
+            for cell in mounted.values { cell.removeFromSuperview(); spare.append(cell) }
+            mounted.removeAll()
+        }
+        let canReuse = virtual && measuredWidths == widths && measuredHeights.count == cells.count
+        let textOptions: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         for (r, line) in cells.enumerated() {
             let header = r == 0
+            if virtual, !header {
+                if canReuse {
+                    heights.append(measuredHeights[r])
+                    continue
+                }
+                var height = ceil(bodyFont.lineHeight)
+                for (c, words) in texts[r].enumerated() where words.length > 0 {
+                    let bounds = words.boundingRect(with: CGSize(width: max(1, widths[c]), height: .greatestFiniteMagnitude),
+                                                    options: textOptions, context: nil)
+                    height = max(height, ceil(bounds.height))
+                }
+                heights.append(height + 2 * Self.padV)
+                continue
+            }
             var tallest = ceil((header ? headFont : bodyFont).lineHeight)
             for (c, cell) in line.enumerated() {
                 let layout = TextKitLayout(texts[r][c], width: max(1, widths[c] - (header ? Self.sortRoom : 0)))
@@ -500,6 +559,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             }
             heights.append(tallest + 2 * (header ? Self.headerPadV : Self.padV))
         }
+        if virtual { measuredWidths = widths; measuredHeights = heights }
         headerHeight = heights[0]
         placeCells(animated: false)
         refreshMenus()
@@ -516,6 +576,10 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             tops[r] = y
             y += heights[r + 1]
             lines.append(y)
+        }
+        if virtual {
+            virtualTops = tops
+            virtualWindow = .null
         }
         gridSize = CGSize(width: xs.last ?? 0, height: y)
         let firstWidth = xs.count > 1 ? xs[1] : 0
@@ -571,6 +635,11 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         empty.isHidden = !order.isEmpty
         empty.text = order.isEmpty ? "No rows contain “\(query)”." : nil
         navigationItem.subtitle = titles.subtitle
+        if virtual {
+            virtualWindow = .null
+            updateVisibleCells()
+            return
+        }
         // VoiceOver reads the header, then the rows shown, in order.
         var reading: [TableSheetCell] = cells[0]
         for r in order { reading += cells[r + 1] }
@@ -599,7 +668,58 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         CATransaction.commit()
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { stick() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        stick()
+        if virtual { updateVisibleCells() }
+    }
+
+    private func updateVisibleCells() {
+        let bounds = scroll.bounds
+        guard virtual, !virtualWindow.contains(bounds), !bounds.isEmpty,
+              heights.count == texts.count, xs.count == columns + 1, let header = cells.first else { return }
+        // A small overscan keeps the scroll callback cheap between row boundaries.
+        virtualWindow = bounds.insetBy(dx: -40, dy: -60)
+        let area = bounds.insetBy(dx: -100, dy: -140)
+        let visible = (0..<columns).filter {
+            (frozen && $0 == 0) || (xs[$0 + 1] >= area.minX && xs[$0] <= area.maxX)
+        }
+        var wanted: [IndexPath] = []
+        for r in order {
+            guard let top = virtualTops[r], top + heights[r + 1] >= area.minY else { continue }
+            if top > area.maxY { break }
+            for c in visible { wanted.append(IndexPath(item: c, section: r + 1)) }
+        }
+        let keys = Set(wanted)
+        for (key, cell) in mounted where !keys.contains(key) {
+            cell.removeFromSuperview()
+            mounted[key] = nil
+            spare.append(cell)
+        }
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        var reading = header
+        for key in wanted {
+            let r = key.section, c = key.item
+            guard let top = virtualTops[r - 1] else { continue }
+            let cell: TableSheetCell
+            if let current = mounted[key] {
+                cell = current
+            } else {
+                cell = spare.popLast() ?? TableSheetCell(header: false)
+                let words = texts[r][c]
+                cell.setText(TextKitLayout(words, width: max(1, widths[c])))
+                let name = c < rows[0].count ? rows[0][c] : ""
+                cell.accessibilityLabel = words.string.isEmpty ? "Empty" : name.isEmpty ? words.string : "\(name), \(words.string)"
+                cell.accessibilityTraits = marked == r - 1 ? .selected : .none
+                cell.marks = needle.isEmpty ? [] : InlineCodeText.findRanges(of: needle, in: words.string)
+                (frozen && c == 0 ? columnLayer : bodyLayer).addSubview(cell)
+                mounted[key] = cell
+            }
+            cell.frame = CGRect(x: xs[c] + (c == 0 ? Self.edge : Self.padH), y: top + Self.padV,
+                                width: widths[c], height: heights[r] - 2 * Self.padV)
+            reading.append(cell)
+        }
+        scroll.accessibilityElements = reading
+    }
 
     // MARK: Sorting, marking, searching
 
@@ -638,6 +758,9 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     /// The search's matches, marked in the cells.
     private func applyMarks() {
         let needle = query.trimmingCharacters(in: .whitespaces)
+        for (key, cell) in mounted {
+            cell.marks = needle.isEmpty ? [] : InlineCodeText.findRanges(of: needle, in: texts[key.section][key.item].string)
+        }
         for (r, line) in cells.enumerated() {
             for (c, cell) in line.enumerated() {
                 cell.marks = needle.isEmpty ? [] : InlineCodeText.findRanges(of: needle, in: texts[r][c].string)
@@ -673,6 +796,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         let index = marked.flatMap { order.firstIndex(of: $0) }
         bodyLines.marked = index
         columnLines.marked = index
+        for (key, cell) in mounted { cell.accessibilityTraits = marked == key.section - 1 ? .selected : .none }
         for (r, line) in cells.enumerated() where r > 0 {
             for cell in line { cell.accessibilityTraits = marked == r - 1 ? .selected : .none }
         }
@@ -684,6 +808,12 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         for host in [cornerLayer, headerLayer, columnLayer, bodyLayer] where !host.isHidden {
             let p = scroll.convert(point, to: host)
             guard host.bounds.contains(p) else { continue }
+            for (key, cell) in mounted where cell.superview === host {
+                let r = key.section, c = key.item
+                if p.x >= xs[c], p.x < xs[c + 1], p.y >= cell.frame.minY - Self.padV, p.y < cell.frame.maxY + Self.padV {
+                    return (r, c, cell)
+                }
+            }
             for (r, line) in cells.enumerated() {
                 for (c, cell) in line.enumerated() where cell.superview === host && !cell.isHidden {
                     let pad = r == 0 ? Self.headerPadV : Self.padV
@@ -772,15 +902,27 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private func shareCSV() {
         let name = titles.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespaces)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent((name.isEmpty ? "Table" : name) + ".csv")
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "table-export-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let url = folder.appendingPathComponent((name.isEmpty ? "Table" : name) + ".csv")
         do {
-            try TableData.csv(shownRows).write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.createDirectory(
+                at: folder,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete]
+            )
+            let data = Data(TableData.csv(shownRows).utf8)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
         } catch {
+            try? FileManager.default.removeItem(at: folder)
             Haptics.play(.error)
             return
         }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceItem = shareItem
+        sheet.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: folder)
+        }
         present(sheet, animated: true)
     }
 
@@ -839,8 +981,14 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private func preview(for identifier: any NSCopying) -> UITargetedPreview? {
         guard let key = identifier as? NSString else { return nil }
         let parts = (key as String).split(separator: ",").compactMap { Int($0) }
-        guard parts.count == 2, parts[0] < cells.count, parts[1] < cells[parts[0]].count else { return nil }
-        let cell = cells[parts[0]][parts[1]]
+        guard parts.count == 2, cells.indices.contains(parts[0]), (0..<columns).contains(parts[1]) else { return nil }
+        let cell: TableSheetCell
+        if virtual, parts[0] > 0 {
+            guard let shown = mounted[IndexPath(item: parts[1], section: parts[0])] else { return nil }
+            cell = shown
+        } else {
+            cell = cells[parts[0]][parts[1]]
+        }
         guard cell.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = ChatPalette.page

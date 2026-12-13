@@ -119,7 +119,7 @@ public sealed partial class GatewaySession
             await using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true))
             {
                 var buffer = new byte[64 * 1024];
-                long received = 0;
+                long received = 0, lastReported = 0, nextReport = 0;
                 int n;
                 while ((n = await input.ReadAsync(buffer, cts.Token)) > 0)
                 {
@@ -127,8 +127,14 @@ public sealed partial class GatewaySession
                     if (received > ceiling) throw new GatewayException("too-large", "The file is too large.", status);
                     await output.WriteAsync(buffer.AsMemory(0, n), cts.Token);
                     cts.CancelAfter(idle);
-                    progress?.Invoke(received, expected);
+                    if (progress != null && Environment.TickCount64 >= nextReport)
+                    {
+                        progress(received, expected);
+                        lastReported = received;
+                        nextReport = Environment.TickCount64 + 100;
+                    }
                 }
+                if (received != lastReported) progress?.Invoke(received, expected);
             }
             File.Move(partial, file, overwrite: true);
             return (status, res.Content.Headers.ContentType?.MediaType, "", res.Headers);

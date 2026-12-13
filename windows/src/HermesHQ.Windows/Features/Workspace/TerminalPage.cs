@@ -173,12 +173,16 @@ public sealed partial class TerminalPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        await OpenPanelAsync((e.Parameter as HermesHQ.Shell.PlaceArgs)?.Argument as string ?? e.Parameter as string);
+    }
+
+    internal async Task OpenPanelAsync(string? initialArg = null)
+    {
         _navigatedOut = false;
         _active = new WeakReference<TerminalPage>(this);
         _ui = DispatcherQueue.GetForCurrentThread();
         if (AppState.Client is not { } client) return;
         _account = client.AccountId;
-        var initialArg = (e.Parameter as HermesHQ.Shell.PlaceArgs)?.Argument as string ?? e.Parameter as string;
         _pendingCommand = SanitizeInitialCommand(initialArg);
         _hadAllowedAtInit = _settings.Allowed(_account);
         var names = _settings.TabNames(_account);
@@ -195,6 +199,11 @@ public sealed partial class TerminalPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        ClosePanel();
+    }
+
+    internal void ClosePanel()
+    {
         _navigatedOut = true;
         if (_active?.TryGetTarget(out var current) == true && ReferenceEquals(current, this)) _active = null;
         if (App.Window is { } window) window.VisibilityChanged -= OnWindowVisibility;
@@ -313,7 +322,7 @@ public sealed partial class TerminalPage : Page
         var connection = new TerminalConnection(tab.Session, (q, ct) => dial(q, ct));
         connection.Output += data => _ui.TryEnqueue(() =>
         {
-            tab.View.Screen.Feed(data);
+            tab.View.Feed(data);
             if (data.Length > 0) NoteOutput(tab);
         });
         connection.Reset += () => _ui.TryEnqueue(() =>

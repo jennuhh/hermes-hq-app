@@ -67,10 +67,10 @@ internal static class AppShutdown
         plan.Add(ShutdownStage.Windows, "phone call window", PhoneCallsFeature.CloseForQuit);
         plan.Add(ShutdownStage.Windows, "image viewer window", ArtifactImageWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "chat photo viewer", MediaViewerWindow.CloseOpen);
-        plan.Add(ShutdownStage.Windows, "file and page windows", () =>
-            AppLog.Note("shutdown", $"file and page windows closed: {ArtifactFileWindow.CloseAllForQuit()}"));
         plan.Add(ShutdownStage.Windows, "pop-out place windows", () =>
             AppLog.Note("shutdown", $"place windows closed: {PlaceWindows.CloseAllForQuit()}"));
+        plan.Add(ShutdownStage.Windows, "file and page windows", () =>
+            AppLog.Note("shutdown", $"file and page windows closed: {ArtifactFileWindow.CloseAllForQuit()}"));
 
         // The main window's web views (tiles, page cards, the artifacts' viewers): Close() each one,
         // and stop active ProgressRings so no Lottie/compositor callback fires into ShutdownQueue.
@@ -78,6 +78,9 @@ internal static class AppShutdown
 
         plan.Add(ShutdownStage.Notifications, "toast registration", () =>
             AppLog.Note("shutdown", $"toast registration: {NotificationsFeature.UnregisterForQuit()}"));
+
+        // Purge app-owned temporary share/export/page copies once windows and web views are closed.
+        plan.Add(ShutdownStage.Drain, "app temp files", () => AppTempFiles.Purge());
 
         // What the steps above ended (a cancelled request's continuation) runs now, while XAML still dispatches.
         plan.Add(ShutdownStage.Drain, "let the UI thread settle", () => Task.Delay(300));

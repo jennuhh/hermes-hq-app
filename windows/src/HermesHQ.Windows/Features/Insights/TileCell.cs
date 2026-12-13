@@ -95,6 +95,7 @@ public sealed class TileCell : Grid
     private string? _shownHtml;
     private string? _themeKey;
     private bool _live;
+    private bool _webLive;
     private bool _editing;
     private bool _selected;
     private int _gridColumns = 2;
@@ -429,13 +430,16 @@ public sealed class TileCell : Grid
         if (Pin.IsPage && entry?.Html is { } html && allowWeb)
         {
             _live = entry.Head?.Live == true;
+            if (_web != null && _webLive != _live)
+                CloseWeb();
             if (_web == null)
             {
                 HermesHQ.Services.UiTree.ClearPanel(_pictureContent);
                 _web = new WebView2 { IsHitTestVisible = _live && !_editing, IsTabStop = _live };
+                _webLive = _live;
                 AutomationProperties.SetAutomationId(_web, "live-tile");
                 _pictureContent.Children.Add(_web);
-                _ = StartWeb(_web, html, dark);
+                _ = StartWeb(_web, html, dark, _live);
             }
             else if (_web.CoreWebView2 != null)
             {
@@ -500,15 +504,18 @@ public sealed class TileCell : Grid
         catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ArgumentException) { }
     }
 
-    private async Task StartWeb(WebView2 web, string html, bool dark)
+    private async Task StartWeb(WebView2 web, string html, bool dark, bool live)
     {
         _themeKey = TileWeb.ThemeKey(dark);
-        if (!await TileWeb.PrepareAsync(web, dark, talks: true, inTile: true)) return;
+        if (!await TileWeb.PrepareAsync(web, dark, talks: live, inTile: true)) return;
         if (web != _web) return;
-        web.CoreWebView2.WebMessageReceived += (_, e) =>
+        if (live)
         {
-            if (TileWeb.Read(e) is { } m) WebMessage?.Invoke(this, m, web);
-        };
+            web.CoreWebView2.WebMessageReceived += (_, e) =>
+            {
+                if (TileWeb.Read(e) is { } m) WebMessage?.Invoke(this, m, web);
+            };
+        }
         _shownHtml = html;
         TileWeb.Show(web, html);
     }

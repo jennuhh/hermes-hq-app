@@ -12,5 +12,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Hermes.Core.Tests" />
     <EmbeddedResource Include="Settings/licenses.json" LogicalName="Hermes.Core.Settings.licenses.json" />
+    <EmbeddedResource Include="Chat/ConversationGuidance.txt" LogicalName="Hermes.Core.Chat.ConversationGuidance.txt" />
   </ItemGroup>
 </Project>

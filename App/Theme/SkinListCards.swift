@@ -56,7 +56,7 @@ import UIKit
         // taken for ours, the way back below gave it its own colour of nil, which a cell draws as the tint, so a held bot
         // lifted as a solid blue row before its menu's card (owner 2026-11-04, "weird glitch when you hold down on a bot").
         let taken = objc_getAssociatedObject(cell, ownKey) != nil
-        let ours = taken && (config.backgroundColor === HQPalette.card || config.backgroundColor === rowCard || config.backgroundColor === HQPalette.cellPressed
+        let ours = taken && (config.backgroundColor === HQPalette.card || config.backgroundColor === HQPalette.paneCard || config.backgroundColor === HQPalette.cellPressed
                              || config.backgroundColor === SoftCard.rowClear || config.backgroundColor === SoftCard.rowPressed)
         let traits = cell.traitCollection
         // [soft-cards] A row of a list that stands on soft cards (Theme › App Background › Soft Cards) draws no card of
@@ -80,22 +80,10 @@ import UIKit
                 objc_setAssociatedObject(cell, ownKey, NSNull(), .OBJC_ASSOCIATION_RETAIN)
             }
         }
-        let wanted = soft ? (pressed ? SoftCard.rowPressed : SoftCard.rowClear) : (pressed ? HQPalette.cellPressed : rowCard)
+        let wanted = soft ? (pressed ? SoftCard.rowPressed : SoftCard.rowClear) : (pressed ? HQPalette.cellPressed : HQPalette.paneCard)
         guard config.backgroundColor !== wanted else { return nil }
         config.backgroundColor = wanted
         return config
-    }
-
-    /// The card a taken row draws: the skin's. [mac-inside-glass] In dark on the Mac's half-clear glass card (Settings,
-    /// owner 2026-12-01) the look's own dark card sat within a step of the see-through page, so it is a faint lit
-    /// sheet over the glass there, as a reply's frosted card is in a chat.
-    fileprivate static let rowCard = UIColor { @Sendable traits in
-        #if targetEnvironment(macCatalyst)
-        if traits.userInterfaceStyle == .dark, traits[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traits) {
-            return UIColor(white: 1, alpha: 0.08)
-        }
-        #endif
-        return HQPalette.card.resolvedColor(with: traits)
     }
 
     private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)

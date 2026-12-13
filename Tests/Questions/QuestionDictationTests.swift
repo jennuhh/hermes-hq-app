@@ -72,6 +72,26 @@ struct QuestionDictationTests {
         return try #require(view.answerField)
     }
 
+    @Test func delayedWordsDoNotReplaceAnEditedAnswerOrFollowAChangedChat() async throws {
+        let rig = Rig(questions: [name], draft: ClarifyDraft(page: 0, stages: [:]), words: "late")
+        defer { rig.close() }
+        let field = try field(rig, page: 0)
+        for changeChat in [false, true] {
+            rig.dictation.begin(into: field)
+            #expect(await waitUntil { rig.controller.phase == .recording })
+            rig.controller.done()
+            if changeChat {
+                let other = FakeTalkChat()
+                rig.dictation.chat = { other }
+            } else {
+                field.textView.text = "new answer"
+            }
+            #expect(await waitUntil { !rig.controller.isActive })
+            #expect(field.text == "new answer")
+            #expect(rig.controller.delivered == 0)
+        }
+    }
+
     @Test func anOpenQuestionsFieldHasTheMicAndTheWordsBecomeItsAnswer() async throws {
         let rig = Rig(questions: [name], draft: ClarifyDraft(page: 0, stages: ["q1": ClarifyStage(draft: "Call it")]), words: "  otto  ")
         defer { rig.close() }

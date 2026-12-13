@@ -43,7 +43,13 @@ public abstract record ComposioConnectOutcome
 
 internal static class ComposioBotsGate
 {
-    public static volatile bool Applying;
+    private static volatile bool _applying;
+    public static event Action? Released;
+    public static bool Applying
+    {
+        get => _applying;
+        set { _applying = value; if (!value) Released?.Invoke(); }
+    }
 }
 
 /// Persists non-secret Connect Apps metadata (session ids, multi-account ids, identities, verified bots, catalog cache).
@@ -1076,8 +1082,8 @@ internal sealed class ComposioReconciler
     private volatile bool _hasKey;
     private int _tries;
     private DateTimeOffset? _retryAt;
-    private int _rosterCount = -1;
-    private DateTimeOffset? _changedAt;
+    private Action? _wake;
+    private Action? _unsubscribe;
 
     public void Start(HermesClient? client)
     {
@@ -1087,49 +1093,72 @@ internal sealed class ComposioReconciler
         _hasKey = ConnectAppsFeature.KeyStore.Status(_account).Saved;
         _tries = 0;
         _retryAt = null;
-        _rosterCount = -1;
-        _changedAt = DateTimeOffset.UtcNow;
+
 
         var cts = new CancellationTokenSource();
         _loopCts = cts;
-        _ = RunLoopAsync(client, cts.Token);
+        var signal = new SemaphoreSlim(1, 1);
+        void Wake() { try { signal.Release(); } catch (SemaphoreFullException) { } }
+        void Connection(Hermes.Core.Rpc.ConnectionState state) => Wake();
+        client.BotsChanged += Wake;
+        client.Rpc.StateChanged += Connection;
+        ComposioBotsGate.Released += Wake;
+        _wake = Wake;
+        _unsubscribe = () =>
+        {
+            client.BotsChanged -= Wake;
+            client.Rpc.StateChanged -= Connection;
+            ComposioBotsGate.Released -= Wake;
+        };
+        _ = RunLoopAsync(client, signal, cts.Token);
     }
 
     public void Stop()
     {
+        _unsubscribe?.Invoke();
+        _unsubscribe = _wake = null;
         _loopCts?.Cancel();
         _loopCts = null;
     }
 
     public void KeySaved()
     {
+        if (_loopCts == null && AppState.Client is { } active) Start(active);
         _hasKey = true;
         _retryAt = null;
         _tries = 0;
+        _wake?.Invoke();
     }
 
-    private async Task RunLoopAsync(HermesClient client, CancellationToken ct)
+    private async Task RunLoopAsync(HermesClient client, SemaphoreSlim signal, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            try { await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false); }
+            try
+            {
+                var wait = _hasKey && _tries < 6 && _retryAt is { } next
+                    ? TimeSpan.FromMilliseconds(Math.Max(0, (next - DateTimeOffset.UtcNow).TotalMilliseconds))
+                    : Timeout.InfiniteTimeSpan;
+                if (await signal.WaitAsync(wait, ct).ConfigureAwait(false))
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                if (_retryAt <= DateTimeOffset.UtcNow) _retryAt = null;
+            }
             catch (OperationCanceledException) { return; }
 
-            if (AppShutdown.Stopping || ComposioBotsGate.Applying) continue;
+            if (AppShutdown.Stopping || ct.IsCancellationRequested) return;
+            if (ComposioBotsGate.Applying || !_hasKey) continue;
             if (client.Rpc.State != Hermes.Core.Rpc.ConnectionState.Open) continue;
             if (CapabilitiesServices.Api is not { } api || api.ReadOnly) continue;
 
             var bots = client.Bots;
             if (bots == null || bots.Count == 0) continue;
-            if (bots.Count != _rosterCount) { _rosterCount = bots.Count; _changedAt = DateTimeOffset.UtcNow; }
 
             var rosterIds = bots.Select(b => b.Name).ToList();
-            var verified = ComposioLocalCache.PrunedVerified(ComposioLocalCache.ReadStringSet(ComposioLocalCache.VerifiedKey(_account)), rosterIds);
-            ComposioLocalCache.WriteStringSet(ComposioLocalCache.VerifiedKey(_account), verified);
+            var verified = ComposioLocalCache.PrunedVerified(ComposioLocalCache.ReadStringSet(ComposioLocalCache.VerifiedKey(client.AccountId)), rosterIds);
+            ComposioLocalCache.WriteStringSet(ComposioLocalCache.VerifiedKey(client.AccountId), verified);
 
             var missing = rosterIds.Where(id => !verified.Contains(id)).ToList();
             if (missing.Count == 0) continue;
-            if (_changedAt is { } changedAt && DateTimeOffset.UtcNow - changedAt < TimeSpan.FromSeconds(2)) continue;
             if (_retryAt is { } retryAt && DateTimeOffset.UtcNow < retryAt) continue;
             if (_tries >= 6 || !_hasKey) continue;
 
@@ -1139,19 +1168,19 @@ internal sealed class ComposioReconciler
                 var record = await gateway.RecordAsync(ct).ConfigureAwait(false);
                 if (record == null || !record.AllBots || string.IsNullOrEmpty(record.SessionId))
                 {
-                    _changedAt = null;
                     _retryAt = DateTimeOffset.UtcNow.AddSeconds(60);
                     continue;
                 }
 
-                var secret = ConnectAppsFeature.KeyStore.ReadKey(_account);
+                ct.ThrowIfCancellationRequested();
+                var secret = ConnectAppsFeature.KeyStore.ReadKey(client.AccountId);
                 if (string.IsNullOrEmpty(secret))
                 {
                     BackOff();
                     continue;
                 }
 
-                using var composio = new ComposioClient(ConnectAppsFeature.KeyStore, _account);
+                using var composio = new ComposioClient(ConnectAppsFeature.KeyStore, client.AccountId);
                 var session = await composio.ReadSessionAsync(record.SessionId, ct).ConfigureAwait(false);
                 var done = new HashSet<string>(verified, StringComparer.Ordinal);
                 var failed = false;
@@ -1170,15 +1199,16 @@ internal sealed class ComposioReconciler
                     }
                 }
 
-                var merged = ComposioLocalCache.ReadStringSet(ComposioLocalCache.VerifiedKey(_account));
+                ct.ThrowIfCancellationRequested();
+                var merged = ComposioLocalCache.ReadStringSet(ComposioLocalCache.VerifiedKey(client.AccountId));
                 merged.UnionWith(done);
-                ComposioLocalCache.WriteStringSet(ComposioLocalCache.VerifiedKey(_account), merged);
+                ComposioLocalCache.WriteStringSet(ComposioLocalCache.VerifiedKey(client.AccountId), merged);
 
                 if (failed) BackOff();
                 else { _tries = 0; _retryAt = null; }
             }
             catch (OperationCanceledException) { return; }
-            catch (Exception) { BackOff(); }
+            catch (Exception) { if (!ct.IsCancellationRequested) BackOff(); }
         }
     }
 

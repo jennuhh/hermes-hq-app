@@ -374,7 +374,8 @@ struct OpenClawSessionsColumnsEditorSheet: View {
     var body: some View {
         NavigationStack {
             OCPage {
-                OCHint("A label and a description for each column. Use the arrows to change their order.")
+                OCHint("Each column needs a label and a description. Use the arrows to change their order.")
+                if let error = model.errorMessage { OCNotice(error, tone: .bad) }
                 ForEach($columns) { $column in
                     columnCard($column)
                 }
@@ -429,7 +430,7 @@ struct OpenClawSessionsColumnsEditorSheet: View {
                 TextField("Label", text: column.label).ocField()
             }
             OCFieldGroup("Description") {
-                TextField("Optional", text: column.description).ocField()
+                TextField("Description", text: column.description).ocField()
             }
         }
     }

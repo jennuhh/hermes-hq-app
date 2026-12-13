@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 /// Draws one piece of laid-out text (TextKit 1, the same layout `TextLayout` measured with). Redraws only when its
@@ -31,6 +32,7 @@ final class TextDrawView: UIView {
             // keep the layout and the drawing.
             if text.length == current.length && text.isEqual(to: current) { return }
         }
+        findInk = nil
         self.text = text
         self.width = width
         selection = nil
@@ -42,6 +44,7 @@ final class TextDrawView: UIView {
     func set(layout: TextKitLayout?) {
         if layout === textKit { return }
         selection = nil
+        findInk = nil
         textKit = layout
         text = layout?.text
         width = nil
@@ -117,6 +120,8 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private let grid = TableGridView()
     private var pieceViews: [Int: TextDrawView] = [:]
     private var spareViews: [TextDrawView] = []
+    private var orderedPieces = true
+    private var lastVisible: (indices: Range<Int>, x: CGFloat, width: CGFloat)?
     private var pieces: [TextPiece] = []
     private var hasLinks = false
     private var copyGlyphDone = false
@@ -158,9 +163,13 @@ final class BlockView: UIView, UIScrollViewDelegate {
     var onExpandMermaid: ((MermaidDiagram) -> Void)?
     /// [transcript] A link chip's tap (§3.7).
     var onOpenLink: ((URL) -> Void)?
+    /// Expanding an inline video card to the native full player (with optional cached URL and current timestamp).
+    var onOpenVideo: ((URL?, MediaRef, CMTime?) -> Void)?
     private var chip: LinkChipView?
     /// A page card (`PageCardView`): a bot's HTML page pictured, opened live on a tap.
     private var pageCard: PageCardView?
+    /// A rich inline video card (`VideoCardView`): plays inline in the bubble or expands to the native full player.
+    private var videoCard: VideoCardView?
     private var phoneCard: PhoneChatCardControl?
     private var mermaidCard: MermaidCardView?
     /// [transcript] A table card's footer: its size and Expand, a button the width of the card.
@@ -177,14 +186,15 @@ final class BlockView: UIView, UIScrollViewDelegate {
         if !expandButton.isHidden, expandButton.isEnabled { views.append(expandButton) }
         if let chip, !chip.isHidden { views.append(chip) }
         if let pageCard, !pageCard.isHidden { views.append(pageCard) }
+        if let videoCard, !videoCard.isHidden { views.append(videoCard) }
         if let phoneCard, !phoneCard.isHidden { views.append(phoneCard) }
         if let mermaidCard, !mermaidCard.isHidden { views.append(mermaidCard) }
         return views
     }
-    /// Whether this block is a card (a page, a call, a diagram, a link chip): the card is its own element, not part of
-    /// the bubble's words.
+    /// Whether this block is a card (a page, a video, a call, a diagram, a link chip): the card is its own element, not
+    /// part of the bubble's words.
     var showsStandaloneCard: Bool {
-        pageCard?.isHidden == false || phoneCard?.isHidden == false || mermaidCard?.isHidden == false || chip?.isHidden == false
+        pageCard?.isHidden == false || videoCard?.isHidden == false || phoneCard?.isHidden == false || mermaidCard?.isHidden == false || chip?.isHidden == false
     }
 
     override init(frame: CGRect) {
@@ -417,6 +427,12 @@ final class BlockView: UIView, UIScrollViewDelegate {
         layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection).cgColor
     }
 
+    /// A standalone block keeps its own corners. In a reply bubble the smaller inset bounds the curve.
+    private func blockRadius(mine: Bool) -> CGFloat {
+        guard !mine, !Theme.isDesktop, !HQShape.plainReplies else { return ChatMetrics.codeRadius }
+        return HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: min(ChatMetrics.bubblePadH, ChatMetrics.bubblePadV))
+    }
+
     /// `window`: the screen's visible rect in the bubble's coordinates, for a reply taller than the screen (nil: every
     /// piece draws). Owner 2026-11-17: a table showed its grid with no words in it. Its view had last drawn a long
     /// table in a reply read far down, and kept that reply's visible rect, so every cell of the new table was culled
@@ -465,9 +481,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .code(let lang, let code, _, _):
             isCard = true
             backgroundColor = ChatPalette.codeFill
-            layer.cornerRadius = (!Theme.isDesktop && !mine)
-                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
-                : ChatMetrics.codeRadius
+            layer.cornerRadius = blockRadius(mine: mine)
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop && (!portalBlocks || strongContrast)
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -483,9 +497,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .table(let table):
             isCard = true
             backgroundColor = ChatPalette.tableFill
-            layer.cornerRadius = (!Theme.isDesktop && !mine)
-                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
-                : ChatMetrics.codeRadius
+            layer.cornerRadius = blockRadius(mine: mine)
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop && (!portalBlocks || strongContrast)
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -497,7 +509,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
-        case .pageCard:
+        case .pageCard, .videoCard:
             isCard = true
             backgroundColor = ChatPalette.fill4
             layer.cornerRadius = HQShape.radius(12, .surface)
@@ -507,9 +519,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .mermaid(let diagram):
             isCard = true
             backgroundColor = ChatPalette.codeFill
-            layer.cornerRadius = (!Theme.isDesktop && !mine)
-                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
-                : ChatMetrics.codeRadius
+            layer.cornerRadius = blockRadius(mine: mine)
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -550,6 +560,24 @@ final class BlockView: UIView, UIScrollViewDelegate {
         } else if let pageCard {
             pageCard.isHidden = true
             pageCard.reset()
+        }
+        if case .videoCard(let ref) = placed.block {
+            let view = videoCard ?? {
+                let made = VideoCardView()
+                made.onExpand = { [weak self] url, ref, time in
+                    self?.onOpenVideo?(url, ref, time)
+                }
+                addSubview(made)
+                videoCard = made
+                return made
+            }()
+            view.isHidden = false
+            view.frame = CGRect(origin: .zero, size: placed.frame.size)
+            view.configure(ref, context: placed.pageContext, style: ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory),
+                           building: placed.pageBuilding)
+        } else if let videoCard {
+            videoCard.isHidden = true
+            videoCard.reset()
         }
         if case .phoneProposal(let url, let proposal) = placed.block {
             let view = phoneCard ?? {
@@ -710,6 +738,10 @@ final class BlockView: UIView, UIScrollViewDelegate {
         hasLinks = new.contains(where: \.hasLink)
         layoutWidth = width
         if !same {
+            lastVisible = nil
+            orderedPieces = zip(new, new.dropFirst()).allSatisfy {
+                $0.frame.minY <= $1.frame.minY && $0.frame.maxY <= $1.frame.maxY
+            }
             findMarks = [:]
             selectionMarks = [:]   // [mac] the cell's selection draws again on the new pieces (`ChatTextSelector.refresh`)
             cachedDrawnPieces = nil
@@ -757,7 +789,10 @@ final class BlockView: UIView, UIScrollViewDelegate {
            let paragraph = first.text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
            paragraph.maximumLineHeight > 0 {
             let readableHeight = placed.textFrame.height - fade / 2
-            let hidden = Int(ceil(max(0, bottom - readableHeight) / paragraph.maximumLineHeight))
+            var hidden = Int(ceil(max(0, bottom - readableHeight) / paragraph.maximumLineHeight))
+            if case .code(_, _, _, let lines) = placed.block, !ChatRenderOptions.codeBlocksWrap {
+                hidden = max(hidden, lines - Int(max(0, readableHeight - first.frame.minY) / paragraph.maximumLineHeight))
+            }
             if hidden > 0 { remaining = "\(hidden) more \(hidden == 1 ? "line" : "lines")" }
         }
         var config = toggleButton.configuration ?? .plain()
@@ -851,7 +886,33 @@ final class BlockView: UIView, UIScrollViewDelegate {
             let inContent = convert(windowRect, to: content).insetBy(dx: 0, dy: -dp(600))
             region = region.intersection(inContent)
         }
-        for (i, piece) in pieces.enumerated() {
+        // Stacked pieces have monotone starts and ends. A table with uneven cells uses the general path.
+        var candidates = pieces.indices
+        if orderedPieces && pieces.count > 1 {
+            func boundary(_ test: (CGRect) -> Bool) -> Int {
+                var low = 0, high = pieces.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if test(pieces[mid].frame) { high = mid } else { low = mid + 1 }
+                }
+                return low
+            }
+            if region.isEmpty { candidates = 0..<0 }
+            else {
+                let first = boundary { $0.maxY > region.minY }
+                let end = boundary { $0.minY >= region.maxY }
+                candidates = first..<max(first, end)
+            }
+            if let last = lastVisible, last.indices == candidates, last.x == region.minX, last.width == region.width { return }
+            lastVisible = (candidates, region.minX, region.width)
+        }
+        for (i, view) in pieceViews where !candidates.contains(i) {
+            park(view)
+            pieceViews[i] = nil
+            cachedDrawnPieces = nil
+        }
+        for i in candidates {
+            let piece = pieces[i]
             let wanted = pieces.count == 1 || piece.frame.intersects(region)
             if wanted, pieceViews[i] == nil {
                 let view = spareViews.popLast() ?? TextDrawView()
@@ -878,7 +939,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         view.selection = nil
         view.isHidden = true
         view.layer.contents = nil
-        spareViews.append(view)
+        view.set(nil, width: nil)
+        if spareViews.count < 4 { spareViews.append(view) }
+        else { view.removeFromSuperview() }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -994,9 +1057,25 @@ final class BlockView: UIView, UIScrollViewDelegate {
     /// [transcript] The link a hold at this point is on: the link chip's page, or a link in the text.
     func heldLink(at point: CGPoint) -> URL? {
         if let chip, !chip.isHidden, chip.frame.contains(point), let url = chip.url { return url }
-        // [pins] A held page card: its own menu (Open, Pin, Share…, Copy Path), not the message's.
+        // [pins] A held page card or video card: its own menu (Open, Pin, Share…, Save As…, Copy Path), not the message's.
         if let pageCard, !pageCard.isHidden, pageCard.frame.contains(point), let url = pageCard.link { return url }
+        if let videoCard, !videoCard.isHidden, videoCard.frame.contains(point), let url = videoCard.link { return url }
         return link(at: point)
+    }
+
+    func prepareForReuse() {
+        videoCard?.reset()
+        if pieces.count > 1 {
+            for view in pieceViews.values { park(view) }
+            pieceViews.removeAll()
+            cachedDrawnPieces = nil
+            lastVisible = nil
+            pieces.removeAll()
+            block = nil
+            copyText = ""
+            findMarks.removeAll()
+            selectionMarks.removeAll()
+        }
     }
 
     /// What one tap here copies: the inline code under the point, or a whole code card (Telegram copies a code block
@@ -1011,13 +1090,14 @@ final class BlockView: UIView, UIScrollViewDelegate {
     }
 
     /// The code card's Copy glyph turns into a check, as when its button is pressed.
-    func showCopied() {
-        guard case .code? = block else { return }
+    func showCopied() -> Bool {
+        guard case .code? = block else { return false }
         setCopyGlyph(done: true, animated: true)
         copyResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.setCopyGlyph(done: false, animated: true) }
         copyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+        return !copyButton.isHidden
     }
 
     /// [mac] The text pieces on screen in reading order, for selecting with the mouse.

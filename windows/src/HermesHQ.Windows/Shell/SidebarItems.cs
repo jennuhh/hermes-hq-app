@@ -174,13 +174,22 @@ public static class SidebarRowView
 
     private static UIElement Header(SidebarHeader h)
     {
-        var g = new Grid { Padding = new Thickness(2, 6, 4, 2) };
-        g.Children.Add(new TextBlock { Text = h.Title, FontSize = Tokens.SidebarSmall, FontWeight = FontWeights.Medium, Foreground = Res("TextFillColorSecondaryBrush") });
-        g.Children.Add(new FontIcon
+        // Let longer section names wrap beside the chevron at larger text sizes.
+        var g = new Grid { Padding = new Thickness(2, 6, 4, 2), ColumnSpacing = 6 };
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.Children.Add(new TextBlock
+        {
+            Text = h.Title, FontSize = Tokens.SidebarSmall, FontWeight = FontWeights.Medium, Foreground = Res("TextFillColorSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        var chevron = new FontIcon
         {
             Glyph = h.Collapsed ? "" : "", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Right,
             Foreground = Res("TextFillColorTertiaryBrush"),
-        });
+        };
+        Grid.SetColumn(chevron, 1);
+        g.Children.Add(chevron);
         return g;
     }
 

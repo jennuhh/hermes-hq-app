@@ -294,6 +294,17 @@ public class LinkPreviewFetcherLoopbackTests : IDisposable
 
     public void Dispose() { _stop.Cancel(); _listener.Stop(); }
 
+    // A fetch can stop after reading just the preview. A reset while waiting for the next
+    // keep-alive request ends this connection. Observe it before the next test runs.
+    private static async Task<string?> ReadRequestLine(StreamReader reader)
+    {
+        try { return await reader.ReadLineAsync(); }
+        catch (IOException ex) when (ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
+        {
+            return null;
+        }
+    }
+
     private async Task Serve()
     {
         while (!_stop.IsCancellationRequested)
@@ -306,7 +317,7 @@ public class LinkPreviewFetcherLoopbackTests : IDisposable
                 {
                     var stream = client.GetStream();
                     var reader = new StreamReader(stream, Encoding.ASCII);
-                    while (await reader.ReadLineAsync() is { Length: > 0 } requestLine)
+                    while (await ReadRequestLine(reader) is { Length: > 0 } requestLine)
                     {
                         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         while (await reader.ReadLineAsync() is { Length: > 0 } h)

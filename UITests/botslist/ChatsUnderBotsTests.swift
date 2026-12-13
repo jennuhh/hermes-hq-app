@@ -61,7 +61,8 @@ final class ChatsUnderBotsTests: XCTestCase {
     }
 
     @MainActor func testChatsUnderBots() throws {
-        let app = launch()
+        // This path uses context menus only. A pending drag makes XCTest wait for its whole timeout.
+        let app = launch(["-HQDebugNoDrag", "YES"])
         // Off is where everyone starts (the unit tests check the first launch; earlier runs leave a choice behind).
         openFilterSubmenu(app)
         item(app, "Off").tap()
@@ -127,32 +128,70 @@ final class ChatsUnderBotsTests: XCTestCase {
         item(app, "Same as All Bots").tap()
         XCTAssertTrue(app.cells["bot-chat-e-01"].waitForExistence(timeout: 5), "Otto follows all bots again")
 
-        // Hold Otto › View Sessions
+        // Hold Otto › View Chats. Closing returns to the list in place.
+        let scope = app.buttons["bot-chats-drawer.scope"]
+        let close = app.buttons["bot-chats-drawer.close"]
         otto.press(forDuration: 1.0)
-        let view = item(app, "View Sessions")
-        XCTAssertTrue(view.waitForExistence(timeout: 5), "the hold menu has View Sessions")
+        let view = item(app, "View Chats")
+        XCTAssertTrue(view.waitForExistence(timeout: 5))
         view.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["sessions.chip.otto"].waitForExistence(timeout: 8), "Sessions opens on Otto")
-        shot(app, "7b-view-sessions")
-        app.buttons["tab-bots"].tap()
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        XCTAssertEqual(scope.label, "Otto")
+        XCTAssertTrue(app.cells["bot-chats-drawer.chat.e-01"].waitForExistence(timeout: 5))
+        shot(app, "7b-view-chats")
+        close.tap()
+        XCTAssertTrue(scope.waitForNonExistence(timeout: 5))
 
-        // N more › Sessions with the bot picked
+        // N more opens only App's chats.
         app.swipeDown()
         let more = app.cells["bot-chats-more-app"]
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         more.tap()
-        let chip = app.descendants(matching: .any)["sessions.chip.app"]
-        XCTAssertTrue(chip.waitForExistence(timeout: 8), "Sessions opens with the bots' chips")
-        shot(app, "8-more-opens-sessions")
-        XCTAssertTrue(chip.isSelected || (chip.value as? String)?.isEmpty == false, "App's chip is picked")
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        XCTAssertEqual(scope.label, "App")
+        XCTAssertTrue(app.cells["bot-chats-drawer.chat.e-05"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.cells["bot-chats-drawer.chat.e-01"].exists)
+        shot(app, "8-more-opens-chats")
+        close.tap()
+        XCTAssertTrue(scope.waitForNonExistence(timeout: 5))
 
-        // A chat opens from its row
-        app.buttons["tab-bots"].tap()
+        // A chat opens from its row.
         let row = app.cells["bot-chat-e-05"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 15), "the chat opens")
         shot(app, "9-chat-opens")
+    }
+
+    /// No Sessions tab and no edge gesture. The toolbar and N more both reach the full chat list.
+    @MainActor func testDrawerWithSessionsHidden() {
+        let app = launch(["-HQDebugResetTabs", "YES", "-hqn.tabOrder", "(bots, jobs, workspace)",
+                          "-hqn.chatSwipeLeft", "off", "-HQDebugNoDrag", "YES", "-hq.bots.chatsUnder", "recent:2"])
+        XCTAssertFalse(app.buttons["tab-sessions"].exists)
+        let all = app.buttons["bots.all-chats"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertEqual(all.label, "All Chats")
+        for id in ["bots.all-chats", "bots.filter", "bots.search", "bots.compose"] {
+            XCTAssertTrue(app.buttons[id].isHittable, "\(id) is available on the bar")
+        }
+        shot(app, "bots-without-sessions")
+        all.tap()
+        let scope = app.buttons["bot-chats-drawer.scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        XCTAssertEqual(scope.label, "All Bots")
+        XCTAssertTrue(app.cells["bot-chats-drawer.chat.e-01"].waitForExistence(timeout: 8))
+        shot(app, "all-bots-without-sessions")
+        app.buttons["bot-chats-drawer.close"].tap()
+        XCTAssertTrue(scope.waitForNonExistence(timeout: 5))
+        let more = app.cells["bot-chats-more-app"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        XCTAssertEqual(scope.label, "App")
+        let chat = app.cells["bot-chats-drawer.chat.e-05"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 8))
+        chat.tap()
+        XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 15))
     }
 
     /// The same pinned row also has an “N more” beneath it in both modes. Check the drawn title, not the

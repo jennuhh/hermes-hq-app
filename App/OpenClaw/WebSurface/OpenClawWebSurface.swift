@@ -9,9 +9,200 @@ import SwiftUI
 import UIKit
 import WebKit
 
-// MARK: - Shared URL Sanitizer & Reachability Probe
+// MARK: - Shared URL Sanitizer, Ephemeral No-Redirect Session, Sandbox CSP & Reachability Probe
+
+private final class OpenClawNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = OpenClawNoRedirectDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        // Refuse all HTTP 3xx redirects so gateway access headers never leak to another origin.
+        completionHandler(nil)
+    }
+}
+
+/// Shared Content-Security-Policy and WebKit content-blocker policy preventing untrusted HTML sandboxes
+/// (`HTMLPageSheet`, `PageSnapshots`, `LiveTiles`, `OpenClawIsolatedHTMLSurface`, `ArtifactTextViewController`,
+/// `PluginWebPage`, and OpenClaw widgets) from making unauthorized external or private-network subresource requests.
+enum WebSandboxPolicy {
+    /// Strict CSP for local/isolated HTML documents: allows local inline scripts/styles and `data:`/`blob:` media
+    /// needed for artifact rendering, while blocking all external/loopback/LAN network subresources and frames.
+    nonisolated static let localDocumentCSP =
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; " +
+        "connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+
+    /// Strict CSP for `hqplugin://page` plugin pages: allows self-origin `hqplugin://page` bundles, inline styles/scripts,
+    /// `data:`/`blob:` media, and `connect-src 'self'` (routed through `PluginPageSchemeHandler` / native bridge),
+    /// while blocking all external, loopback, and LAN network egress.
+    nonisolated static let pluginPageCSP =
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; " +
+        "connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self';"
+
+    /// Strict CSP for OpenClaw widget host shell (`/host.html`).
+    nonisolated static let widgetHostShellCSP =
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+        "frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"
+
+    /// Strict baseline CSP for OpenClaw sandboxed widgets (`/widget.html`).
+    nonisolated static let defaultWidgetCSP =
+        "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; " +
+        "connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+
+    /// Combines the baseline widget CSP with an optional gateway-supplied `Content-Security-Policy` header.
+    /// Per W3C CSP3, comma-separated policies are intersected so both policies are enforced simultaneously.
+    nonisolated static func effectiveWidgetCSP(gatewayHeader: String?) -> String {
+        guard let raw = gatewayHeader?
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return defaultWidgetCSP
+        }
+        return "\(defaultWidgetCSP), \(raw)"
+    }
+
+    /// Prepends a `<meta http-equiv="Content-Security-Policy">` tag immediately after any leading `<!doctype ...>`
+    /// declaration (or at byte 0), so CSP is enforced from the start of HTML5 parsing and cannot be bypassed by
+    /// commented-out `<head>` tags (e.g. `<!-- <head> -->`).
+    nonisolated static func injectCSPMeta(into html: String, csp: String = localDocumentCSP) -> String {
+        let escaped = csp
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(escaped)\">"
+        if let range = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            var out = html
+            out.insert(contentsOf: "\n\(meta)\n", at: range.upperBound)
+            return out
+        }
+        return "\(meta)\n\(html)"
+    }
+
+    /// Document-start `WKUserScript` that prepends a `<meta http-equiv="Content-Security-Policy">` element before
+    /// page scripts run (for `file://` pages loaded directly via `loadFileURL`).
+    @MainActor
+    static func cspMetaUserScript(csp: String = localDocumentCSP) -> WKUserScript {
+        let jsonCSP = (try? JSONSerialization.data(withJSONObject: [csp]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let js = """
+        (function(){
+          try {
+            var csp = (\(jsonCSP))[0];
+            if (!csp) return;
+            var meta = document.createElement('meta');
+            meta.httpEquiv = 'Content-Security-Policy';
+            meta.content = csp;
+            var target = document.head || document.documentElement;
+            if (target) { target.insertBefore(meta, target.firstChild); }
+          } catch (_) {}
+        })();
+        """
+        return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
+    /// WebKit content-blocker JSON blocking all outbound HTTP(S)/WS(S)/FTP subresource egress (including loopback/LAN).
+    /// Excludes top-level `document` so user-tapped links still reach `decidePolicyFor` (`LinkOpener`), while
+    /// blocking all subresources (`image`, `style-sheet`, `script`, `font`, `raw` [fetch/XHR/WebSocket/sendBeacon],
+    /// `svg-document`, `media`, `popup`). Uses simple DFA patterns (no `|` alternation) per WebKit content-blocker rules.
+    nonisolated static let blockNetworkEgressRuleJSON = """
+    [
+      {
+        "trigger": {
+          "url-filter": "^https?://",
+          "resource-type": ["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup"]
+        },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": {
+          "url-filter": "^wss?://"
+        },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": {
+          "url-filter": "^ftp://",
+          "resource-type": ["image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup"]
+        },
+        "action": { "type": "block" }
+      }
+    ]
+    """
+
+    @MainActor private static var cachedRuleList: WKContentRuleList?
+    @MainActor private static var compileTask: Task<WKContentRuleList?, Never>?
+
+    /// Synchronously installs the document-start CSP meta user script and cached `WKContentRuleList` if compiled,
+    /// compiling and attaching the rule list asynchronously if not yet cached.
+    @MainActor
+    static func harden(_ controller: WKUserContentController, csp: String = localDocumentCSP, addCSPScript: Bool = true) {
+        if addCSPScript {
+            controller.addUserScript(cspMetaUserScript(csp: csp))
+        }
+        if let cached = cachedRuleList {
+            controller.add(cached)
+            return
+        }
+        Task { @MainActor in
+            if let list = await compiledEgressRuleList() {
+                controller.add(list)
+            }
+        }
+    }
+
+    /// Awaits compilation of the network-egress `WKContentRuleList` and installs it before loading untrusted HTML.
+    @MainActor
+    static func installEgressRuleList(on controller: WKUserContentController) async {
+        if let list = await compiledEgressRuleList() {
+            controller.add(list)
+        }
+    }
+
+    @MainActor
+    static func compiledEgressRuleList() async -> WKContentRuleList? {
+        if let cached = cachedRuleList { return cached }
+        if let existing = compileTask { return await existing.value }
+        let task = Task<WKContentRuleList?, Never> { @MainActor in
+            guard let store = WKContentRuleListStore.default() else { return nil }
+            let identifier = "hq-sandbox-block-network-egress-v1"
+            let compiled: WKContentRuleList? = await withCheckedContinuation { cont in
+                store.compileContentRuleList(
+                    forIdentifier: identifier,
+                    encodedContentRuleList: blockNetworkEgressRuleJSON
+                ) { list, _ in
+                    cont.resume(returning: list)
+                }
+            }
+            if let compiled {
+                cachedRuleList = compiled
+            }
+            compileTask = nil
+            return compiled
+        }
+        compileTask = task
+        return await task.value
+    }
+}
 
 nonisolated enum OpenClawWebSurfacePolicy {
+    /// Dedicated ephemeral `URLSession` that disables cache/cookies and refuses all HTTP redirects,
+    /// preventing gateway access headers (`openClawHTTPHeaders`) from leaking across 30x redirects.
+    static let noRedirectSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg, delegate: OpenClawNoRedirectDelegate.shared, delegateQueue: nil)
+    }()
+
     static let redactedQueryParams: Set<String> = [
         "openclaw_portal",
         "bt",
@@ -38,7 +229,7 @@ nonisolated enum OpenClawWebSurfacePolicy {
         return sanitizedDisplayURL(url).absoluteString
     }
 
-    /// Lightweight HEAD/GET reachability probe (2.5s timeout) to detect unreachable separate-port sandbox/portal hosts.
+    /// Lightweight HEAD reachability probe (2.5s timeout) using the ephemeral no-redirect session.
     static func probeReachable(_ url: URL, headers: [String: String] = [:]) async -> Bool {
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
@@ -46,13 +237,23 @@ nonisolated enum OpenClawWebSurfacePolicy {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
+            let (_, resp) = try await noRedirectSession.data(for: req)
             if let http = resp as? HTTPURLResponse {
                 return http.statusCode < 500
             }
             return true
         } catch {
             return false
+        }
+    }
+
+    @MainActor
+    static func openExternalLink(_ url: URL) {
+        let sanitized = sanitizedDisplayURL(url)
+        if let host = FailureAlert.topmost(MainTabController.current) {
+            LinkOpener.open(sanitized, from: host)
+        } else {
+            LinkOpener.openOutside(sanitized)
         }
     }
 }
@@ -87,6 +288,7 @@ struct OpenClawWidgetSurfaceView: View {
     var onPromptDispatch: (@MainActor (String) async -> Bool)? = nil
 
     @State private var htmlDocument: String?
+    @State private var widgetCSP: String?
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var sandboxUnreachableNote: String?
@@ -103,13 +305,8 @@ struct OpenClawWidgetSurfaceView: View {
             }
 
             if loading && htmlDocument == nil {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading widget \"\(descriptor.title)\"…")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                }
-                .frame(maxWidth: .infinity, minHeight: 96)
+                HQDelayedProgressView(label: "Loading \(descriptor.title)…")
+                    .frame(maxWidth: .infinity, minHeight: dp(96))
             } else if let err = errorMessage, htmlDocument == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Interactive widget unavailable", systemImage: "exclamationmark.triangle")
@@ -124,17 +321,15 @@ struct OpenClawWidgetSurfaceView: View {
                             .foregroundStyle(Color.hqLabel3)
                     }
                     HStack(spacing: 10) {
-                        Button("Retry") { reloadNonce += 1 }
-                            .buttonStyle(.bordered)
-                            .font(Font.hq(.caption))
-                        Button("Refresh Ticket") {
+                        Button("Try again") { reloadNonce += 1 }
+                            .ocButton()
+                        Button("Refresh ticket") {
                             Task {
                                 await onNeedsTicketRefresh()
                                 reloadNonce += 1
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .font(Font.hq(.caption))
+                        .ocButton()
                     }
                 }
                 .padding(10)
@@ -146,6 +341,7 @@ struct OpenClawWidgetSurfaceView: View {
                     account: account,
                     descriptor: descriptor,
                     htmlDocument: html,
+                    widgetCSP: widgetCSP,
                     onHeightChanged: { h in
                         let clamped = min(maxHeight, max(minHeight, h))
                         if abs(contentHeight - clamped) > 4 {
@@ -194,15 +390,18 @@ struct OpenClawWidgetSurfaceView: View {
         }
 
         // Check if remote separate-port sandbox is configured & unreachable (informational note while native host renders safely).
-        // SECURITY: Never send gateway `accessHeaders` to a different host!
+        // SECURITY: Require matching scheme AND host (never downgrading https -> http) before attaching gateway headers.
         if let probeURL = OpenClawDashboardsSupport.resolveSandboxProbeURL(
             sandboxUrl: descriptor.sandboxUrl,
             sandboxOrigin: descriptor.sandboxOrigin,
             sandboxPort: descriptor.sandboxPort,
             gatewayBaseURL: account.baseURL
         ), !OpenClawDashboardsSupport.sameOrigin(probeURL, account.baseURL) {
-            let sameHost = (probeURL.host ?? "").lowercased() == (account.baseURL.host ?? "").lowercased()
-            let probeHeaders = sameHost ? client.openClawHTTPHeaders : [:]
+            let sameScheme = (probeURL.scheme ?? "").lowercased() == (account.baseURL.scheme ?? "").lowercased()
+            let probeHost = (probeURL.host ?? "").lowercased()
+            let baseHost = (account.baseURL.host ?? "").lowercased()
+            let sameSchemeAndHost = sameScheme && !probeHost.isEmpty && probeHost == baseHost
+            let probeHeaders = sameSchemeAndHost ? client.openClawHTTPHeaders : [:]
             let reachable = await OpenClawWebSurfacePolicy.probeReachable(probeURL, headers: probeHeaders)
             if !reachable {
                 sandboxUnreachableNote = "Remote sandbox port is unreachable on this network; rendering via isolated native host."
@@ -218,29 +417,34 @@ struct OpenClawWidgetSurfaceView: View {
         }
 
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await OpenClawWebSurfacePolicy.noRedirectSession.data(for: req)
             guard let http = resp as? HTTPURLResponse else {
                 errorMessage = "Invalid HTTP response loading widget."
                 htmlDocument = nil
+                widgetCSP = nil
                 return
             }
             if http.statusCode == 401 || http.statusCode == 403 {
                 errorMessage = "Widget view ticket expired or unauthorized (HTTP \(http.statusCode))."
                 htmlDocument = nil
+                widgetCSP = nil
                 await onNeedsTicketRefresh()
                 return
             }
             guard (200...299).contains(http.statusCode) else {
                 errorMessage = "Gateway returned HTTP \(http.statusCode) loading widget content."
                 htmlDocument = nil
+                widgetCSP = nil
                 return
             }
+            widgetCSP = http.value(forHTTPHeaderField: "Content-Security-Policy")
             htmlDocument = String(decoding: data, as: UTF8.self)
         } catch is CancellationError {
             return
         } catch {
             errorMessage = "Could not load widget content: \(error.localizedDescription)"
             htmlDocument = nil
+            widgetCSP = nil
         }
     }
 }
@@ -250,6 +454,7 @@ private struct OpenClawWidgetWKRepresentable: UIViewRepresentable {
     let account: GatewayAccount
     let descriptor: OpenClawWidgetDescriptor
     let htmlDocument: String
+    let widgetCSP: String?
     let onHeightChanged: @MainActor (CGFloat) -> Void
     let onError: @MainActor (String) -> Void
     let onPromptDispatch: (@MainActor (String) async -> Bool)?
@@ -259,6 +464,7 @@ private struct OpenClawWidgetWKRepresentable: UIViewRepresentable {
             client: client,
             account: account,
             descriptor: descriptor,
+            widgetCSP: widgetCSP,
             onHeightChanged: onHeightChanged,
             onError: onError,
             onPromptDispatch: onPromptDispatch
@@ -273,6 +479,7 @@ private struct OpenClawWidgetWKRepresentable: UIViewRepresentable {
         let proxy = OpenClawWeakBridgeProxy(coord)
         config.userContentController.addScriptMessageHandler(proxy, contentWorld: .page, name: "ocWidgetBridge")
         config.userContentController.add(proxy, name: "ocWidgetSize")
+        WebSandboxPolicy.harden(config.userContentController, addCSPScript: false)
 
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = coord
@@ -283,12 +490,12 @@ private struct OpenClawWidgetWKRepresentable: UIViewRepresentable {
         web.scrollView.isScrollEnabled = true
         web.allowsBackForwardNavigationGestures = false
         coord.webView = web
-        coord.load(html: htmlDocument, descriptor: descriptor)
+        coord.load(html: htmlDocument, descriptor: descriptor, widgetCSP: widgetCSP)
         return web
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.update(html: htmlDocument, descriptor: descriptor)
+        context.coordinator.update(html: htmlDocument, descriptor: descriptor, widgetCSP: widgetCSP)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: OpenClawWidgetCoordinator) {
@@ -325,6 +532,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
     weak var webView: WKWebView?
     private let instanceHost = "w-\(UUID().uuidString.prefix(12).lowercased())"
     private var currentHTML = ""
+    private var widgetCSP: String?
     private var lastLoadedDocumentKey = ""
     private var liveTasks: Set<ObjectIdentifier> = []
 
@@ -336,6 +544,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         client: any GatewayClient,
         account: GatewayAccount,
         descriptor: OpenClawWidgetDescriptor,
+        widgetCSP: String?,
         onHeightChanged: @escaping @MainActor (CGFloat) -> Void,
         onError: @escaping @MainActor (String) -> Void,
         onPromptDispatch: (@MainActor (String) async -> Bool)?
@@ -343,6 +552,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         self.client = client
         self.account = account
         self.descriptor = descriptor
+        self.widgetCSP = widgetCSP
         self.onHeightChanged = onHeightChanged
         self.onError = onError
         self.onPromptDispatch = onPromptDispatch
@@ -354,20 +564,21 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         webView = nil
     }
 
-    func load(html: String, descriptor: OpenClawWidgetDescriptor) {
+    func load(html: String, descriptor: OpenClawWidgetDescriptor, widgetCSP: String?) {
         self.descriptor = descriptor
         self.currentHTML = html
-        self.lastLoadedDocumentKey = "\(descriptor.name)|\(descriptor.revision)|\(descriptor.viewGeneration ?? "")|\(html.hashValue)"
+        self.widgetCSP = widgetCSP
+        self.lastLoadedDocumentKey = "\(descriptor.name)|\(descriptor.revision)|\(descriptor.viewGeneration ?? "")|\(html.hashValue)|\(widgetCSP ?? "")"
         guard let url = URL(string: "\(Self.scheme)://\(instanceHost)/host.html") else { return }
         webView?.load(URLRequest(url: url))
     }
 
-    func update(html: String, descriptor: OpenClawWidgetDescriptor) {
+    func update(html: String, descriptor: OpenClawWidgetDescriptor, widgetCSP: String?) {
         let oldTicket = self.descriptor.viewTicket
         self.descriptor = descriptor
-        let newKey = "\(descriptor.name)|\(descriptor.revision)|\(descriptor.viewGeneration ?? "")|\(html.hashValue)"
+        let newKey = "\(descriptor.name)|\(descriptor.revision)|\(descriptor.viewGeneration ?? "")|\(html.hashValue)|\(widgetCSP ?? "")"
         if newKey != lastLoadedDocumentKey {
-            load(html: html, descriptor: descriptor)
+            load(html: html, descriptor: descriptor, widgetCSP: widgetCSP)
         } else if oldTicket != descriptor.viewTicket, !descriptor.viewTicket.isEmpty {
             // Renew ticket in-place without reloading the widget DOM!
             if let encoded = try? JSONSerialization.data(withJSONObject: [descriptor.viewTicket]),
@@ -392,9 +603,21 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
                 ticket: descriptor.viewTicket,
                 controlUiBaseUrl: client.openClawHandshakeInfo?.controlUiUrl
             )
-            finishTask(urlSchemeTask, status: 200, type: "text/html; charset=utf-8", data: Data(hostHTML.utf8))
+            finishTask(
+                urlSchemeTask,
+                status: 200,
+                type: "text/html; charset=utf-8",
+                data: Data(hostHTML.utf8),
+                csp: WebSandboxPolicy.widgetHostShellCSP
+            )
         case "/widget.html":
-            finishTask(urlSchemeTask, status: 200, type: "text/html; charset=utf-8", data: Data(currentHTML.utf8))
+            finishTask(
+                urlSchemeTask,
+                status: 200,
+                type: "text/html; charset=utf-8",
+                data: Data(currentHTML.utf8),
+                csp: WebSandboxPolicy.effectiveWidgetCSP(gatewayHeader: widgetCSP)
+            )
         default:
             finishTask(urlSchemeTask, status: 404, type: "text/plain", data: Data())
         }
@@ -404,19 +627,24 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         liveTasks.remove(ObjectIdentifier(urlSchemeTask))
     }
 
-    private func finishTask(_ task: any WKURLSchemeTask, status: Int, type: String, data: Data) {
+    private func finishTask(_ task: any WKURLSchemeTask, status: Int, type: String, data: Data, csp: String? = nil) {
         let oid = ObjectIdentifier(task)
         guard liveTasks.contains(oid), let url = task.request.url else { return }
         liveTasks.remove(oid)
+        var headers: [String: String] = [
+            "Content-Type": type,
+            "Content-Length": "\(data.count)",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        ]
+        if let csp, !csp.isEmpty {
+            headers["Content-Security-Policy"] = csp
+        }
         let resp = HTTPURLResponse(
             url: url,
             statusCode: status,
             httpVersion: "HTTP/1.1",
-            headerFields: [
-                "Content-Type": type,
-                "Content-Length": "\(data.count)",
-                "Cache-Control": "no-store",
-            ]
+            headerFields: headers
         )!
         task.didReceive(resp)
         task.didReceive(data)
@@ -584,7 +812,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
                   let url = URL(string: rawUrl) else {
                 throw RPCError(code: -32602, message: "Widget link URL is invalid", data: nil)
             }
-            await UIApplication.shared.open(url)
+            OpenClawWebSurfacePolicy.openExternalLink(url)
             return .object(["ok": .bool(true)])
 
         case "data.read":
@@ -701,16 +929,17 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         if url.scheme == Self.scheme { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated,
            OpenClawDashboardsSupport.isAllowedExternalWidgetLink(url.absoluteString) {
-            UIApplication.shared.open(url)
+            OpenClawWebSurfacePolicy.openExternalLink(url)
         }
         decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url,
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
            OpenClawDashboardsSupport.isAllowedExternalWidgetLink(url.absoluteString) {
-            UIApplication.shared.open(url)
+            OpenClawWebSurfacePolicy.openExternalLink(url)
         }
         return nil
     }
@@ -740,6 +969,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
 struct OpenClawAuthenticatedWebSurface: View {
     let title: String
     let url: URL
+    let gatewayBaseURL: URL
     let headers: [String: String]
     var allowExternalOpen: Bool = true
 
@@ -751,11 +981,16 @@ struct OpenClawAuthenticatedWebSurface: View {
         OpenClawWebSurfacePolicy.sanitizedDisplayURL(url)
     }
 
+    private var canOpenDisplayURL: Bool {
+        let s = (displayURL.scheme ?? "").lowercased()
+        return s == "https" || s == "http"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let err = loadError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Couldn't Reach Surface", systemImage: "wifi.exclamationmark")
+                    Label("Couldn’t load \(title)", systemImage: "wifi.exclamationmark")
                         .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqOrange)
                     Text(err)
@@ -764,17 +999,18 @@ struct OpenClawAuthenticatedWebSurface: View {
                     Text(displayURL.absoluteString)
                         .font(Font.hqSystem(.caption2, design: .monospaced))
                         .foregroundStyle(Color.hqLabel3)
-                    HStack(spacing: 12) {
-                        Button("Retry") {
+                    OCChipFlow {
+                        Button("Try again") {
+                            loading = true
                             loadError = nil
                             reloadNonce += 1
                         }
-                        .buttonStyle(.borderedProminent)
-                        if allowExternalOpen {
-                            Button("Open in Browser") {
-                                UIApplication.shared.open(displayURL)
+                        .ocButton(.primary)
+                        if allowExternalOpen && canOpenDisplayURL {
+                            Button("Open in browser") {
+                                LinkOpener.openOutside(displayURL)
                             }
-                            .buttonStyle(.bordered)
+                            .ocButton()
                         }
                     }
                 }
@@ -785,15 +1021,16 @@ struct OpenClawAuthenticatedWebSurface: View {
                 ZStack {
                     OpenClawAuthURLWKRepresentable(
                         url: url,
+                        gatewayBaseURL: gatewayBaseURL,
                         headers: headers,
                         reloadNonce: reloadNonce,
                         onLoadingChanged: { loading = $0 },
                         onError: { loadError = $0 }
                     )
                     if loading {
-                        ProgressView("Loading \(title)…")
-                            .padding(16)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        HQDelayedProgressView(label: "Loading \(title)…")
+                            .padding(dp(16))
+                            .allowsHitTesting(false)
                     }
                 }
             }
@@ -803,13 +1040,14 @@ struct OpenClawAuthenticatedWebSurface: View {
 
 private struct OpenClawAuthURLWKRepresentable: UIViewRepresentable {
     let url: URL
+    let gatewayBaseURL: URL
     let headers: [String: String]
     let reloadNonce: Int
     let onLoadingChanged: @MainActor (Bool) -> Void
     let onError: @MainActor (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(originURL: url, headers: headers, onLoadingChanged: onLoadingChanged, onError: onError)
+        Coordinator(gatewayBaseURL: gatewayBaseURL, headers: headers, onLoadingChanged: onLoadingChanged, onError: onError)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -833,14 +1071,14 @@ private struct OpenClawAuthURLWKRepresentable: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        let originURL: URL
+        let gatewayBaseURL: URL
         let headers: [String: String]
         let onLoadingChanged: @MainActor (Bool) -> Void
         let onError: @MainActor (String) -> Void
         private var lastKey = ""
 
-        init(originURL: URL, headers: [String: String], onLoadingChanged: @escaping @MainActor (Bool) -> Void, onError: @escaping @MainActor (String) -> Void) {
-            self.originURL = originURL
+        init(gatewayBaseURL: URL, headers: [String: String], onLoadingChanged: @escaping @MainActor (Bool) -> Void, onError: @escaping @MainActor (String) -> Void) {
+            self.gatewayBaseURL = gatewayBaseURL
             self.headers = headers
             self.onLoadingChanged = onLoadingChanged
             self.onError = onError
@@ -850,13 +1088,42 @@ private struct OpenClawAuthURLWKRepresentable: UIViewRepresentable {
             let key = "\(url.absoluteString)#\(nonce)"
             guard key != lastKey else { return }
             lastKey = key
+            // SECURITY: Require strict same-origin (matching scheme, host, and port — never downgrading https -> http)
+            // against the active gateway base URL before attaching gateway access headers or loading.
+            guard OpenClawDashboardsSupport.sameOrigin(url, gatewayBaseURL) else {
+                onLoadingChanged(false)
+                onError("Surface URL is outside the active gateway origin.")
+                return
+            }
             var req = URLRequest(url: url)
             req.cachePolicy = .reloadIgnoringLocalCacheData
-            if OpenClawDashboardsSupport.sameOrigin(url, originURL) {
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-            }
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
             onLoadingChanged(true)
             web.load(req)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            guard let target = navigationAction.request.url else {
+                decisionHandler(.cancel)
+                return
+            }
+            let scheme = (target.scheme ?? "").lowercased()
+            if scheme == "about" {
+                decisionHandler(.allow)
+                return
+            }
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+            if OpenClawDashboardsSupport.sameOrigin(target, gatewayBaseURL) {
+                decisionHandler(.allow)
+                return
+            }
+            if isMainFrame,
+               navigationAction.navigationType == .linkActivated,
+               scheme == "https" {
+                OpenClawWebSurfacePolicy.openExternalLink(target)
+            }
+            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -879,9 +1146,10 @@ private struct OpenClawAuthURLWKRepresentable: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let target = navigationAction.request.url,
-               OpenClawDashboardsSupport.isAllowedExternalWidgetLink(target.absoluteString) {
-                UIApplication.shared.open(OpenClawWebSurfacePolicy.sanitizedDisplayURL(target))
+            if navigationAction.navigationType == .linkActivated,
+               let target = navigationAction.request.url,
+               (target.scheme ?? "").lowercased() == "https" {
+                OpenClawWebSurfacePolicy.openExternalLink(target)
             }
             return nil
         }
@@ -908,6 +1176,7 @@ private struct OpenClawIsolatedHTMLWKRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        WebSandboxPolicy.harden(config.userContentController, csp: WebSandboxPolicy.localDocumentCSP, addCSPScript: true)
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
@@ -931,7 +1200,8 @@ private struct OpenClawIsolatedHTMLWKRepresentable: UIViewRepresentable {
             let hash = html.hashValue
             guard hash != lastHTMLHash else { return }
             lastHTMLHash = hash
-            let escaped = html
+            let hardenedHTML = WebSandboxPolicy.injectCSPMeta(into: html, csp: WebSandboxPolicy.localDocumentCSP)
+            let escaped = hardenedHTML
                 .replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "\"", with: "&quot;")
                 .replacingOccurrences(of: "<", with: "&lt;")
@@ -941,6 +1211,7 @@ private struct OpenClawIsolatedHTMLWKRepresentable: UIViewRepresentable {
             <html>
             <head>
               <meta charset="utf-8">
+              <meta http-equiv="Content-Security-Policy" content="\(WebSandboxPolicy.localDocumentCSP)">
               <meta name="viewport" content="width=device-width, initial-scale=1.0">
               <style>
                 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
@@ -958,26 +1229,28 @@ private struct OpenClawIsolatedHTMLWKRepresentable: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else {
-                decisionHandler(.allow)
+                decisionHandler(.cancel)
                 return
             }
             let scheme = (url.scheme ?? "").lowercased()
-            if scheme == "about" || scheme == "data" {
+            // Allow only `about:` (`about:blank` / `about:srcdoc`); disallow `data:` navigations.
+            if scheme == "about" {
                 decisionHandler(.allow)
                 return
             }
             if navigationAction.navigationType == .linkActivated,
                OpenClawDashboardsSupport.isAllowedExternalWidgetLink(url.absoluteString) {
-                UIApplication.shared.open(OpenClawWebSurfacePolicy.sanitizedDisplayURL(url))
+                OpenClawWebSurfacePolicy.openExternalLink(url)
             }
             decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let target = navigationAction.request.url,
+            if navigationAction.navigationType == .linkActivated,
+               let target = navigationAction.request.url,
                OpenClawDashboardsSupport.isAllowedExternalWidgetLink(target.absoluteString) {
-                UIApplication.shared.open(OpenClawWebSurfacePolicy.sanitizedDisplayURL(target))
+                OpenClawWebSurfacePolicy.openExternalLink(target)
             }
             return nil
         }

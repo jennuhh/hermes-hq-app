@@ -9,6 +9,8 @@ public static class KanbanFeature
     public static void Register()
     {
         Places.Register("kanban", typeof(KanbanPage));
+#if !HERMES_SHIP_RELEASE
         KanbanWalks.Register();   // the CI's board picker pictures (8 menu, 9 list, 13 search)
+#endif
     }
 }

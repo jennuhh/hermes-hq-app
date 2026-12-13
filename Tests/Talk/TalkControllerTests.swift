@@ -9,6 +9,18 @@ import Testing
 @Suite("Talk controller", .serialized)
 @MainActor
 struct TalkControllerTests {
+    @Test func introRetryRequiresTheSameUninterruptedIntent() {
+        let discarded = TalkIntroIntent()
+        #expect(!discarded.consume(current: nil, cancelled: false))
+        let next = TalkIntroIntent()
+        #expect(!discarded.consume(current: next, cancelled: false))
+        #expect(!next.consume(current: next, cancelled: true))
+        #expect(!next.consume(current: next, cancelled: false))
+        let active = TalkIntroIntent()
+        #expect(active.consume(current: active, cancelled: false))
+        #expect(!active.consume(current: active, cancelled: false))
+    }
+
     private func make(script: String, transcripts: [String] = ["What is the plan"], config: TalkConfig = TalkConfig(),
                       permission: String = "granted") -> (TalkController, FakeSpeaker, Transcripts) {
         AudioSessionCoordinator.shared.reset()
@@ -194,7 +206,11 @@ struct TalkControllerTests {
     @Test func theStartNoticesUseTheSpecsWords() {
         let denied = TalkWiring.startNotice(.microphoneDenied, name: "Ivy", app: "HQ")
         #expect(denied.title == "Microphone Access Is Off")
+        #if targetEnvironment(macCatalyst)
+        #expect(denied.message == "Turn on Microphone for HQ in System Settings to talk with Ivy.")
+        #else
         #expect(denied.message == "Turn on Microphone for HQ in Settings to talk with Ivy.")
+        #endif
         #expect(denied.action == .openSettings)
         #expect(denied.tone == .warning)
         let off = TalkWiring.startNotice(.speechToTextOff, name: "Ivy", app: "HQ")
@@ -212,7 +228,11 @@ struct TalkControllerTests {
         #expect(none.message == "No microphone was found.")
         #expect(none.action == nil)
         let away = TalkWiring.startNotice(.notOnScreen, name: "Ivy", app: "HQ")
+        #if targetEnvironment(macCatalyst)
+        #expect(away.message == "Talk starts while HQ is on screen, then keeps going when you leave. Click Talk to start again.")
+        #else
         #expect(away.message == "Talk starts while HQ is on screen, then keeps going when you leave. Tap Talk to start again.")
+        #endif
         #expect(away.tone == .info)
     }
 
@@ -292,7 +312,7 @@ struct TalkControllerTests {
     }
 
     /// [talk-background] A conversation holds the gateway socket through the background for as long as it runs, and its
-    /// Live Activity follows the dock's words.
+    /// Live Activity follows the dock's words where supported. Mac shows only the dock.
     @Test func aConversationHoldsTheSocketAndShowsOnTheLockScreen() async throws {
         let (talk, _, _) = make(script: "hold;hold")
         let chat = FakeTalkChat()
@@ -300,13 +320,24 @@ struct TalkControllerTests {
         talk.start(in: chat, name: "Ivy")
         #expect(client.holds == [true])
         #expect(await waitUntil { phase(talk) == .listening })
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         #expect(TalkActivity.shared.debugShown?.phase == "listening")
         #expect(TalkActivity.shared.debugShown?.title == "Listening")
+        #else
+        #expect(talk.view?.title == "Listening")
+        #expect(TalkActivity.shared.debugShown == nil)
+        #endif
         talk.debugLeaveScreen()
         #expect(talk.isLive)
         talk.toggleMute()
+        #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
         #expect(await waitUntil { TalkActivity.shared.debugShown?.muted == true })
         #expect(TalkActivity.shared.debugShown?.phase == "muted")
+        #else
+        #expect(phase(talk) == .muted)
+        #expect(talk.view?.title == "Muted")
+        #expect(TalkActivity.shared.debugShown == nil)
+        #endif
         talk.end()
         #expect(await waitUntil { !talk.isLive })
         #expect(client.holds == [true, false])
@@ -363,7 +394,11 @@ struct TalkControllerTests {
         #expect(await waitUntil { phase(talk) == .listening })
         talk.toggleMute()
         #expect(phase(talk) == .muted)
+        #if targetEnvironment(macCatalyst)
+        #expect(talk.view?.hint == "Ivy can’t hear you. Click Mute to talk again.")
+        #else
         #expect(talk.view?.hint == "Ivy can’t hear you. Tap Mute to talk again.")
+        #endif
         #expect(talk.view?.centerEnabled == false)
         talk.toggleMute()
         #expect(phase(talk) == .listening)

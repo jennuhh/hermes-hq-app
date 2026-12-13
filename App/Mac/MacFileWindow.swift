@@ -1,4 +1,5 @@
 #if targetEnvironment(macCatalyst)
+import AVFoundation
 import QuickLook
 import UIKit
 
@@ -13,6 +14,7 @@ import UIKit
     static let activityType = "com.hermeshq.file-window"
     private static let userInfoKey = "HQFileWindow"
     private static let pathKey = "path"
+    private static let startTimeKey = "startTime"
 
     /// The open file windows.
     static var scenes: [UIWindowScene] {
@@ -27,7 +29,7 @@ import UIKit
     /// be asked for (the caller then shows the file as before).
     /// [Mac UI check 2026-11-13] It no longer fails without a word: a file gone from the cache, or a window the Mac
     /// refuses, says so over the main window.
-    @discardableResult static func open(_ url: URL) -> Bool {
+    @discardableResult static func open(_ url: URL, startTime: CMTime? = nil) -> Bool {
         let path = url.standardizedFileURL.path
         guard FileManager.default.fileExists(atPath: path) else {
             AppLog.note("mac", "file window: the file isn't there")
@@ -36,7 +38,11 @@ import UIKit
         }
         let open = scenes.first { ($0.delegate as? FileSceneDelegate)?.url?.standardizedFileURL.path == path }
         let activity = NSUserActivity(activityType: activityType)
-        activity.userInfo = [pathKey: path]
+        var info: [String: Any] = [pathKey: path]
+        if let startTime, startTime.isNumeric, CMTimeGetSeconds(startTime) > 0 {
+            info[startTimeKey] = CMTimeGetSeconds(startTime)
+        }
+        activity.userInfo = info
         AppLog.note("mac", open == nil ? "file window: open" : "file window: to the front")
         let name = url.lastPathComponent
         UIApplication.shared.requestSceneSessionActivation(open?.session, userActivity: activity, options: nil) { error in
@@ -135,6 +141,14 @@ import UIKit
         guard activity?.activityType == activityType, let path = activity?.userInfo?[pathKey] as? String else { return nil }
         return URL(fileURLWithPath: path)
     }
+    fileprivate static func startTime(in options: UIScene.ConnectionOptions) -> CMTime? {
+        startTime(in: options.userActivities.first { $0.activityType == activityType })
+    }
+    fileprivate static func startTime(in activity: NSUserActivity?) -> CMTime? {
+        guard activity?.activityType == activityType, let seconds = activity?.userInfo?[startTimeKey] as? Double,
+              seconds.isFinite, seconds > 0 else { return nil }
+        return CMTime(seconds: seconds, preferredTimescale: 600)
+    }
 
     // MARK: The Mac's app for a file
 
@@ -174,20 +188,40 @@ import UIKit
 
     // MARK: What the window shows
 
-    /// The page for `url`: a spreadsheet this app can read in its own table (a header that stays put, sorting, search;
-    /// `SpreadsheetFile`), with the workbook's other sheets in a menu; any other file in Quick Look.
-    static func viewer(for url: URL, sheets known: [SpreadsheetFile.Sheet]? = nil, showing index: Int = 0) -> UIViewController {
-        guard let sheets = known ?? SpreadsheetFile.read(url), sheets.indices.contains(index) else {
+    /// The page for `url`: a playable video in `VideoPlayerController` (`AVPlayerViewController`), a spreadsheet this
+    /// app can read in its own table (`SpreadsheetFile`), or any other file in Quick Look.
+    static func viewer(for url: URL, sheets known: [SpreadsheetFile.Sheet]? = nil, showing index: Int = 0,
+                       startTime: CMTime? = nil, expanded: Bool = false) -> UIViewController {
+        if VideoPlayerController.handles(url) {
+            let viewer = VideoPlayerController(url: url, startTime: startTime)
+            viewer.navigationItem.largeTitleDisplayMode = .never
+            pageBar(viewer)
+            return viewer
+        }
+        if known == nil, SpreadsheetFile.reads(url) {
+            let loading = SpreadsheetLoadingPage(url: url)
+            pageBar(loading)
+            return loading
+        }
+        guard let sheets = known, sheets.indices.contains(index) else {
             let viewer = FileWindowController(url: url)
             viewer.navigationItem.largeTitleDisplayMode = .never
             pageBar(viewer)
             return viewer
         }
         let sheet = sheets[index]
-        let page = TableSheetController.filePage(SpreadsheetFile.table(sheet, named: url.lastPathComponent))
+        // The rich table measures and instantiates every cell. Virtualize large previews,
+        // keeping the full table commands available on demand.
+        let page: UIViewController
+        if !expanded && sheet.rows.count * (sheet.rows.first?.count ?? 0) > 256 {
+            page = SpreadsheetGrid(sheet: sheet)
+        } else {
+            let table = TableSheetController.filePage(SpreadsheetFile.table(sheet, named: url.lastPathComponent))
+            table.fileSheet = sheets.count > 1 ? sheet.name : nil
+            table.fileRows = sheet.isCut ? sheet.totalRows : nil
+            page = table
+        }
         page.title = url.lastPathComponent
-        page.fileSheet = sheets.count > 1 ? sheet.name : nil
-        page.fileRows = sheet.isCut ? sheet.totalRows : nil
         var items: [UIBarButtonItem] = []
         if let app = defaultApp(for: url) {
             let open = UIBarButtonItem(title: "Open in \(app)", primaryAction: UIAction { [weak page] _ in
@@ -200,7 +234,7 @@ import UIKit
         if sheets.count > 1 {
             let pick = UIBarButtonItem(title: sheet.name, image: nil, primaryAction: nil, menu: UIMenu(title: "Sheets", children: sheets.enumerated().map { at, other in
                 UIAction(title: other.name, state: at == index ? .on : .off) { [weak page] _ in
-                    guard at != index, let navigation = page?.navigationController else { return }
+                    guard at != index, let navigation = page?.navigationController, navigation.topViewController === page else { return }
                     navigation.setViewControllers([viewer(for: url, sheets: sheets, showing: at)], animated: false)
                 }
             }))
@@ -208,8 +242,7 @@ import UIKit
             pick.accessibilityIdentifier = "file.window.sheets"
             items.append(pick)
         }
-        page.fileItems = items
-        page.fileShare = [
+        let share: [UIMenuElement] = [
             UIAction(title: "Share File…", image: UIImage(systemName: "doc")) { [weak page] _ in
                 guard let page else { return }
                 let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
@@ -221,6 +254,19 @@ import UIKit
                 FileSaver.present(url, from: page)
             },
         ]
+        if let table = page as? TableSheetController {
+            table.fileItems = items
+            table.fileShare = share
+        } else if let grid = page as? SpreadsheetGrid {
+            let full = UIAction(title: "Open Formatted Table") { [weak grid] _ in
+                guard let navigation = grid?.navigationController, navigation.topViewController === grid else { return }
+                navigation.setViewControllers([viewer(for: url, sheets: sheets, showing: index, expanded: true)], animated: false)
+            }
+            let menu = UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"), menu: UIMenu(children: share + [full]))
+            menu.accessibilityLabel = "Share and Table Options"
+            let copy = UIBarButtonItem(title: "Copy as Text", primaryAction: UIAction { [weak grid] _ in grid?.copyRows() })
+            grid.navigationItem.rightBarButtonItems = [menu, copy] + items
+        }
         pageBar(page)
         return page
     }
@@ -335,6 +381,165 @@ import UIKit
     #endif
 }
 
+/// Only visible coordinates create cells. The first section stays pinned while scrolling.
+private final class SpreadsheetLayout: UICollectionViewLayout {
+    let size = CGSize(width: 200, height: 48)
+    override var collectionViewContentSize: CGSize {
+        guard let view = collectionView, view.numberOfSections > 0 else { return .zero }
+        return CGSize(width: CGFloat(view.numberOfItems(inSection: 0)) * size.width,
+                      height: CGFloat(view.numberOfSections) * size.height)
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { true }
+
+    override func layoutAttributesForItem(at path: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
+        let header = path.section == 0
+        let y = header ? max(0, collectionView?.contentOffset.y ?? 0) : CGFloat(path.section) * size.height
+        attributes.frame = CGRect(origin: CGPoint(x: CGFloat(path.item) * size.width, y: y), size: size)
+        attributes.zIndex = header ? 1 : 0
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let view = collectionView, view.numberOfSections > 0 else { return [] }
+        let first = max(0, Int(rect.minX / size.width))
+        let last = min(view.numberOfItems(inSection: 0), Int(rect.maxX / size.width) + 1)
+        let top = max(1, Int(rect.minY / size.height))
+        let end = min(view.numberOfSections, Int(rect.maxY / size.height) + 1)
+        guard first < last else { return [] }
+        var result: [UICollectionViewLayoutAttributes] = []
+        for row in [0] + Array(top..<max(top, end)) {
+            for column in first..<last {
+                if let item = layoutAttributesForItem(at: IndexPath(item: column, section: row)) { result.append(item) }
+            }
+        }
+        return result
+    }
+}
+
+private final class SpreadsheetGrid: UICollectionViewController, UISearchResultsUpdating {
+    private let sheet: SpreadsheetFile.Sheet
+    private let body: [[String]]
+    private var order: [Int]
+    private var sortedColumn: Int?
+    private var ascending = true
+
+    init(sheet: SpreadsheetFile.Sheet) {
+        self.sheet = sheet
+        body = Array(sheet.rows.dropFirst())
+        order = Array(body.indices)
+        super.init(collectionViewLayout: SpreadsheetLayout())
+        navigationItem.largeTitleDisplayMode = .never
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "cell")
+        collectionView.backgroundColor = ChatPalette.page
+        collectionView.accessibilityIdentifier = "table.sheet"
+        let search = UISearchController(searchResultsController: nil)
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchResultsUpdater = self
+        search.searchBar.placeholder = "Search \(body.count) Rows"
+        navigationItem.searchController = search
+        refresh()
+    }
+
+    func updateSearchResults(for searchController: UISearchController) { refresh() }
+
+    private func refresh() {
+        let query = navigationItem.searchController?.searchBar.text ?? ""
+        order = sortedColumn.map { TableData.order(body, column: $0, ascending: ascending) } ?? Array(body.indices)
+        if !query.isEmpty { order.removeAll { !body[$0].contains { $0.localizedCaseInsensitiveContains(query) } } }
+        let prefix = sheet.isCut && query.isEmpty ? "first " : ""
+        navigationItem.subtitle = "\(sheet.name) · \(prefix)\(order.count) of \(sheet.totalRows) rows · \(sheet.rows[0].count) columns"
+        collectionView.reloadData()
+    }
+
+    func copyRows() { UIPasteboard.general.string = TableText.text([sheet.rows[0]] + order.map { body[$0] }) }
+
+    override func numberOfSections(in collectionView: UICollectionView) -> Int { order.count + 1 }
+    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { sheet.rows[0].count }
+
+    override func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: path)
+        let header = path.section == 0
+        let name = sheet.rows[0][path.item]
+        let value = header ? name : body[order[path.section - 1]][path.item]
+        var config = UIListContentConfiguration.cell()
+        config.text = String(value.prefix(512)) + (header && path.item == sortedColumn ? (ascending ? " ↑" : " ↓") : "")
+        config.textProperties.numberOfLines = 2
+        config.textProperties.font = HQFont.preferred(header ? .headline : .body)
+        cell.contentConfiguration = config
+        cell.backgroundColor = header ? .secondarySystemBackground : (path.section.isMultiple(of: 2) ? .tertiarySystemBackground : .systemBackground)
+        cell.isAccessibilityElement = true
+        cell.accessibilityLabel = header ? name : "\(name): \(value)"
+        cell.accessibilityTraits = header ? [.button, .header] : .staticText
+        cell.accessibilityHint = header ? "Sorts the rows by this column." : nil
+        return cell
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
+        collectionView.deselectItem(at: path, animated: false)
+        guard path.section == 0 else { return }
+        ascending = sortedColumn == path.item ? !ascending : true
+        sortedColumn = path.item
+        refresh()
+    }
+}
+
+/// The placeholder owns the worker. Neither an obsolete URL nor a disconnected scene
+/// may replace a newer page, even if a synchronous Foundation read finishes late.
+private final class SpreadsheetLoadingPage: UIViewController, MacWindowPage {
+    private let url: URL
+    private var worker: Task<[SpreadsheetFile.Sheet]?, Never>?
+
+    init(url: URL) {
+        self.url = url
+        super.init(nibName: nil, bundle: nil)
+        title = url.lastPathComponent
+        navigationItem.largeTitleDisplayMode = .never
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = ChatPalette.page
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        spinner.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        spinner.accessibilityLabel = "Loading spreadsheet"
+        view.addSubview(spinner)
+        spinner.startAnimating()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard worker == nil else { return }
+        let task = Task.detached(priority: .userInitiated) { [url] in SpreadsheetFile.read(url) }
+        worker = task
+        Task { [weak self] in
+            let sheets = await task.value
+            guard !task.isCancelled, let self, let navigation = self.navigationController,
+                  navigation.topViewController === self else { return }
+            let page = MacFileWindow.viewer(for: self.url, sheets: sheets ?? [])
+            navigation.setViewControllers([page], animated: false)
+        }
+    }
+
+    override func willMove(toParent parent: UIViewController?) {
+        if parent == nil { windowClosed() }
+        super.willMove(toParent: parent)
+    }
+
+    func windowClosed() { worker?.cancel() }
+    deinit { worker?.cancel() }
+}
+
 /// A file window: the file's name in the bar, Quick Look under it.
 final class FileSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -378,7 +583,7 @@ final class FileSceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         self.url = url
-        show(MacFileWindow.viewer(for: url), title: url.lastPathComponent, in: windowScene)
+        show(MacFileWindow.viewer(for: url, startTime: MacFileWindow.startTime(in: connectionOptions)), title: url.lastPathComponent, in: windowScene)
         AppLog.note("mac", "file window: shown")
     }
 
@@ -467,11 +672,19 @@ final class FileSceneDelegate: UIResponder, UIWindowSceneDelegate {
             navigation.setViewControllers([page], animated: false)
             return
         }
-        guard let url = MacFileWindow.url(in: userActivity), url != self.url else { return }
+        let startTime = MacFileWindow.startTime(in: userActivity)
+        guard let url = MacFileWindow.url(in: userActivity) else { return }
+        if url == self.url {
+            if let video = navigation.topViewController as? VideoPlayerController {
+                video.seekAndPlay(to: startTime)
+            }
+            return
+        }
+        if let video = navigation.topViewController as? VideoPlayerController { video.stopPlayback() }
         if let old = self.url { MediaLoader.shared.purgeBigPreview(old) }
         self.url = url
         (scene as? UIWindowScene)?.title = url.lastPathComponent
-        let viewer = MacFileWindow.viewer(for: url)
+        let viewer = MacFileWindow.viewer(for: url, startTime: startTime)
         navigation.setViewControllers([viewer], animated: false)
     }
 

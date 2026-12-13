@@ -80,6 +80,10 @@ nonisolated enum ChatPalette {
     /// [asks] Elevated decision-card surface and badge tokens (`ThemeTokens.decisionCard` / `decisionEdge` / `decisionTag*`).
     static let decisionCard = ThemedColor.make(\.decisionCard)
     static let decisionEdge = ThemedColor.make(\.decisionEdge)
+    static let askCard = ThemedColor.make(\.ask.fill)
+    static let askEdge = ThemedColor.make(\.ask.edge)
+    static let askDetail = ThemedColor.make(\.ask.detail)
+    static let askMark = ThemedColor.make(\.askMark)
     static let decisionTagBg = ThemedColor.make(\.decisionTagBg)
     static let decisionTagFg = ThemedColor.make(\.decisionTagFg)
     static let meBubble = ThemedColor.make(\.meBubble)

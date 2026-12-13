@@ -231,16 +231,14 @@ struct InfoRow: View {
     }
 
     var body: some View {
-        LabeledContent {
-            Text(value).foregroundStyle(Color.hqLabel2)
-        } label: {
+        HQFormRow(value: value) {
             Text(title).foregroundStyle(Color.hqLabel)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// A row with a title, a value and a chevron that opens its editor. Uniform 1-line at standard text sizes (title wins
-/// over value, matching `NavRow`); stacks cleanly at accessibility text sizes.
+/// A value that opens an editor. It uses the same text column as page links.
 struct ValueRow: View {
     var title: String
     var value: String?
@@ -249,38 +247,11 @@ struct ValueRow: View {
     /// Gateway page's Name row has none (Mac polish #96).
     var opensPrompt = false
     var action: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            let hasValue = value.map { !$0.isEmpty } ?? false
-            let stacked = typeSize.isAccessibilitySize && hasValue
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                Group {
-                    if let systemImage {
-                        // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
-                        // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
-                        SettingsRowLabel(title: title, systemImage: systemImage)
-                    } else {
-                        Text(title).foregroundStyle(Color.hqLabel)
-                    }
-                }
-                .lineLimit(stacked ? nil : 1)
-                .layoutPriority(1)
-                if !stacked { Spacer(minLength: 12) }
-                HStack(spacing: dp(4)) {
-                    if let value, !value.isEmpty {
-                        Text(value)
-                            .foregroundStyle(Color.hqLabel2)
-                            .lineLimit(stacked ? nil : 1)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(stacked ? .leading : .trailing)
-                    }
-                    if !(opensPrompt && DeviceWord.isMac) { SettingsChevron() }  // [mac] Stress test 2026-10-28 #51: no › on the Mac
-                }
-            }
-            .contentShape(Rectangle())
+            SettingsDisclosureFace(title: title, systemImage: systemImage, value: value,
+                                   showsChevron: !(opensPrompt && DeviceWord.isMac))
         }
         .hqMacFormRowHeight()   // [mac] Stress test 2026-10-28 round 8: the form's one row height (a row with a symbol was taller)
         .accessibilityElement(children: .combine)

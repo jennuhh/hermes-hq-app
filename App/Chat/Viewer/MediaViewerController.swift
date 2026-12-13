@@ -257,6 +257,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
     let index: Int
     var onSingleTap: (() -> Void)?
 
+    private let taps = PhotoTapPair()
     private let scroll = UIScrollView()
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -300,12 +301,8 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         spinner.hidesWhenStopped = true
         view.addSubview(spinner)
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
-        double.numberOfTapsRequired = 2
-        scroll.addGestureRecognizer(double)
-        let single = UITapGestureRecognizer(target: self, action: #selector(singleTapped))
-        single.require(toFail: double)
-        scroll.addGestureRecognizer(single)
+        taps.install(on: scroll, preview: { [weak self] in self?.singleTapped() },
+                     zoom: { [weak self] in self?.doubleTapped($0) })
         let menu = ViewerImageMenu { [weak self] in
             guard let self, self.imageView.image != nil else { return nil }
             // The viewer (not this page inside the pager) shows "Copied" / "Saved" and the share sheet.
@@ -456,7 +453,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
 
-    @objc private func doubleTapped(_ gr: UITapGestureRecognizer) {
+    private func doubleTapped(_ gr: UITapGestureRecognizer) {
         if !isAtMinimumZoom {
             scroll.setZoomScale(scroll.minimumZoomScale, animated: true)
             return
@@ -467,7 +464,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 
-    @objc private func singleTapped() { onSingleTap?() }
+    private func singleTapped() { onSingleTap?() }
 }
 
 /// The viewer as other streams open it (spec §13.4 seam: activity cards): `items` are reply media refs.
@@ -478,5 +475,39 @@ enum MediaViewer {
         guard let presenter = responder as? UIViewController else { return }
         let media = items.filter { $0.kind == .image }.map { MediaItem(attachment: $0.attachment, index: -1, context: context, label: $0.label) }
         MediaViewerController.present(from: presenter, items: media, index: index) { [weak view] _ in view }
+    }
+}
+/// Only these two taps may recognize together. The first release previews the bars;
+/// UIKit still decides whether the sequence qualifies for zoom (no custom timeout).
+@MainActor final class PhotoTapPair: NSObject, UIGestureRecognizerDelegate {
+    private let single = UITapGestureRecognizer()
+    private let double = UITapGestureRecognizer()
+    private var preview: (() -> Void)?
+    private var zoom: ((UITapGestureRecognizer) -> Void)?
+
+    func install(on view: UIView, preview: @escaping () -> Void, zoom: @escaping (UITapGestureRecognizer) -> Void) {
+        self.preview = preview
+        self.zoom = zoom
+        single.delegate = self
+        single.addTarget(self, action: #selector(firstRelease))
+        double.numberOfTapsRequired = 2
+        double.addTarget(self, action: #selector(zoomRelease))
+        view.addGestureRecognizer(single)
+        view.addGestureRecognizer(double)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.tapCount < 2
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        other === double
+    }
+
+    @objc private func firstRelease() { preview?() }
+    @objc private func zoomRelease() {
+        preview?() // reverse the first release before changing zoom
+        zoom?(double)
     }
 }

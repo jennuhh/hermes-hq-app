@@ -482,6 +482,7 @@ struct ChatProjectBadge: Equatable {
     var name: String
     var emoji: String? = nil
     var color: UIColor? = nil
+    var key: String? = nil   // A label alone cannot distinguish two folders with the same name.
 }
 
 /// [compact-composer] The active model shown under the bot name in the full-capsule header pill, paired with its
@@ -1513,18 +1514,20 @@ final class ChatNoticeToast: UIView {
         isUserInteractionEnabled = action != nil || sticky
         isAccessibilityElement = sticky
         accessibilityHint = sticky ? "Dismisses it." : nil   // [macpass-chat] what it does, not a touch gesture (the Mac has none)
-        if sticky, tapToDismiss == nil {
+        if dismissOnTap, tapToDismiss == nil {
             let tap = UITapGestureRecognizer(target: self, action: #selector(dismissTapped))
+            tap.delegate = self
             addGestureRecognizer(tap)
             tapToDismiss = tap
         }
-        tapToDismiss?.isEnabled = sticky
+        tapToDismiss?.isEnabled = dismissOnTap
         hideWork?.cancel()
         hideWork = nil
         layer.removeAllAnimations()
         UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState]) { self.alpha = 1 }   // motion-ok: opacity only
         if !isShowing { isShowing = true; onShowingChange?() }
-        HQAnnounce.say(text)
+        if dismissOnTap, let action { HQAnnounce.say("\(text) \(action.title)") }
+        else { HQAnnounce.say(text) }
         clock = nil
         guard let duration else { return }
         let category = traitCollection.preferredContentSizeCategory
@@ -1586,6 +1589,12 @@ final class ChatNoticeToast: UIView {
 
     @objc private func dismissTapped() { hide() }
 
+    override func accessibilityPerformEscape() -> Bool {
+        guard isShowing, tapToDismiss?.isEnabled == true else { return false }
+        hide()
+        return true
+    }
+
     override func accessibilityActivate() -> Bool {
         guard isAccessibilityElement, isUserInteractionEnabled else { return false }
         hide()
@@ -1613,6 +1622,11 @@ final class ChatNoticeToast: UIView {
 }
 
 extension ChatNoticeToast: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // A tap on the action must only invoke the button, even if it immediately presents Undo.
+        gestureRecognizer !== tapToDismiss || touch.view?.isDescendant(of: actionButton) != true
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

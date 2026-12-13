@@ -35,19 +35,25 @@ public static class SettingsFile
 
     private static bool IsReference(string text) => Matches(text, @"\$\{[A-Za-z_][A-Za-z0-9_]*\}");
 
+    private static readonly Regex PemShape = new(
+        @"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)",
+        RegexOptions.CultureInvariant);
+
     // Swift's `replacingOccurrences(…, options: .regularExpression)`: case-sensitive.
+    // Aligned with DiagnosticRedactor.Provider so API keys/tokens in non-secret-named settings are scrubbed on export.
     private static readonly Regex ValueShapes = new(
-        @"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|xox[abprs]-[A-Za-z0-9-]{8,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b",
+        @"\b(?:sk-[A-Za-z0-9_-]{8,}|[rs]k_(?:live|test)_[A-Za-z0-9]{20,}|(?:xai-|gsk_|pplx-|r8_|hf_)[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{35}|(?:AKIA|ASIA)[0-9A-Z]{16}|eyJ(?>[A-Za-z0-9_-]{2,1024})\.(?>[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+)\b",
         RegexOptions.CultureInvariant);
     private const string SecretParams = @"^(?:auth|sig|signature|code|session(?:[-_]?id)?|hmac|hash|access|customer[-_]?id|user[-_]?id)$";
 
     /// A whole value replaced, unless it is empty or a ${VAR} reference.
     private static string Whole(string text) => text.Length == 0 || IsReference(text) ? text : Placeholder;
 
-    /// Free text: provider key shapes and JWTs; URLs' user info and credential parameters.
+    /// Free text: provider key shapes, PEM private keys, and JWTs; URLs' user info and credential parameters.
     private static string Scrub(string text, bool connector)
     {
-        var output = ValueShapes.Replace(text, Placeholder);
+        var output = PemShape.Replace(text, Placeholder);
+        output = ValueShapes.Replace(output, Placeholder);
         output = MaskUrls(output);
         if (connector)
         {

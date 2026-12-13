@@ -22,44 +22,53 @@ internal sealed class WindowsPhoneKeyStore : IPhoneKeyStore
     private static string UserFor(string accountId) =>
         "samplehost-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(accountId)))[..24];
 
-    public string? ReadKey(string accountId)
+    public string? ReadKey(string accountId) => TryReadKey(accountId, out var key) ? key : null;
+
+    public bool TryReadKey(string accountId, out string? value)
     {
+        value = null;
         try
         {
-            if (Vault() is not { } vault) return null;
+            if (Vault() is not { } vault) return false;
             var cred = vault.Retrieve(Resource, UserFor(accountId));
             cred.RetrievePassword();
-            return string.IsNullOrWhiteSpace(cred.Password) ? null : cred.Password;
+            if (string.IsNullOrWhiteSpace(cred.Password)) return false;
+            value = cred.Password;
+            return true;
         }
-        catch (Exception ex) when (ex.HResult == ElementNotFound)
-        {
-            return null;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
+        catch (Exception ex) when (ex.HResult == ElementNotFound) { return true; }
+        catch (Exception) { return false; }
     }
 
     public void SaveKey(string accountId, string apiKey)
     {
-        DeleteKey(accountId);
         var clean = apiKey.Trim();
-        if (clean.Length == 0) return;
-        Vault()?.Add(new PasswordCredential(Resource, UserFor(accountId), clean));
-    }
-
-    public void DeleteKey(string accountId)
-    {
+        if (clean.Length == 0) throw new ArgumentException("Paste your samplehost API key first.");
+        var vault = Vault() ?? throw new InvalidOperationException("Windows Credential Locker isn’t available. Try again.");
+        // Add updates the same resource/user pair. Never delete a working key before saving its replacement.
         try
         {
-            if (Vault() is not { } vault) return;
-            var cred = vault.Retrieve(Resource, UserFor(accountId));
-            vault.Remove(cred);
+            vault.Add(new PasswordCredential(Resource, UserFor(accountId), clean));
+            if (ReadKey(accountId) != clean) throw new InvalidOperationException();
         }
         catch (Exception)
         {
-            // Nothing stored or vault unavailable.
+            throw new InvalidOperationException("Windows couldn’t save this key. Check Credential Locker and try again.");
         }
+    }
+
+    public void DeleteKey(string accountId) => TryDeleteKey(accountId);
+
+    public bool TryDeleteKey(string accountId)
+    {
+        try
+        {
+            if (Vault() is not { } vault) return false;
+            var cred = vault.Retrieve(Resource, UserFor(accountId));
+            vault.Remove(cred);
+            return true;
+        }
+        catch (Exception ex) when (ex.HResult == ElementNotFound) { return true; }
+        catch (Exception) { return false; }
     }
 }

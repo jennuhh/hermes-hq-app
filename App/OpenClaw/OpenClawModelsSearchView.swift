@@ -12,25 +12,28 @@ import UIKit
 enum OpenClawModelsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawModelsModel(client: client, account: account)
-        let page = MorePageController(title: "Models", identifier: "openclaw.models.page", OpenClawModelsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.models, identifier: "openclaw.models.page", OpenClawModelsView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load(refresh: true) } }
         page.onAppear = { [weak model] in Task { await model?.load(refresh: false) } }
 
-        // The bar keeps refresh and the ••• menu (Guided model setup, Connect provider).
+        // The catalog and admin scope arrive after navigation. Resolve availability when the menu opens.
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIAction(title: "Guided model setup", image: UIImage(systemName: "wand.and.stars")) { [weak model] _ in
-                Task { @MainActor in
-                    guard let model, model.isAdmin else { return }
-                    model.openGuidedSetup()
-                }
-            },
-            UIAction(title: "Connect provider", image: UIImage(systemName: "plus.circle")) { [weak model] _ in
-                Task { @MainActor in
-                    guard let model, model.isAdmin, !model.capabilities.isEmpty else { return }
-                    model.showingAddProvider = true
-                }
-            },
+            UIDeferredMenuElement.uncached { [weak model] completion in
+                guard let model else { completion([]); return }
+                completion([
+                    UIAction(title: "Guided model setup", image: UIImage(systemName: "wand.and.stars"),
+                             attributes: model.isAdmin ? [] : .disabled) { [weak model] _ in
+                        guard let model, model.isAdmin else { return }
+                        model.openGuidedSetup()
+                    },
+                    UIAction(title: "Connect provider", image: UIImage(systemName: "plus.circle"),
+                             attributes: model.isAdmin && !model.capabilities.isEmpty ? [] : .disabled) { [weak model] _ in
+                        guard let model, model.isAdmin, !model.capabilities.isEmpty else { return }
+                        model.showingAddProvider = true
+                    }
+                ])
+            }
         ]))
         more.accessibilityLabel = "More"
         more.accessibilityIdentifier = "openclaw.models.more"
@@ -144,6 +147,7 @@ final class OpenClawModelsModel {
     var agentChoices: [AgentChoice] = [AgentChoice(id: "", label: "Gateway default")]
     var selectedAgentId = "" // "" = default / omit agentId
     var searchQuery = ""
+    @ObservationIgnored private var providerRequest = 0
 
     var providers: [ProviderRow] = []
     var capabilities: [ProviderCapability] = []
@@ -211,6 +215,26 @@ final class OpenClawModelsModel {
         agentChoices.first(where: { $0.id == selectedAgentId })?.label ?? selectedAgentId
     }
 
+    /// Keep short names for unambiguous choices. If two providers offer the same name, keep
+    /// the provider visible on the closed row too. Versions within one provider need the full ID.
+    static func displayNames(_ names: [String: String]) -> [String: String] {
+        let matches = Dictionary(grouping: names.keys) { names[$0]?.lowercased() }
+        var result = names
+        for refs in matches.values where refs.count > 1 {
+            let providers = Dictionary(grouping: refs) { String($0.prefix { $0 != "/" }) }
+            for (provider, variants) in providers {
+                for ref in variants {
+                    if variants.count == 1, ref.contains("/"), let name = names[ref] {
+                        result[ref] = "\(name) · \(provider)"
+                    } else {
+                        result[ref] = ref
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     func modelName(_ ref: String) -> String { catalogNames[ref] ?? ref }
 
     func modelCount(for providerId: String) -> Int {
@@ -258,10 +282,12 @@ final class OpenClawModelsModel {
     // MARK: Loading
 
     func load(refresh: Bool) async {
+        providerRequest += 1
+        let request = providerRequest
         loading = true
         errorMessage = nil
         unavailableBanner = nil
-        defer { loading = false }
+        defer { if request == providerRequest { loading = false } }
 
         if let agentsRes = try? await client.openClawNativeRequest("agents.list", params: .object([:]), timeout: .seconds(10)) {
             var list = [AgentChoice(id: "", label: "Gateway default")]
@@ -273,11 +299,13 @@ final class OpenClawModelsModel {
             agentChoices = list
         }
 
+        guard request == providerRequest else { return }
         var statusParams: [String: JSONValue] = ["refresh": .bool(refresh)]
         if !selectedAgentId.isEmpty { statusParams["agentId"] = .string(selectedAgentId) }
 
         do {
             let res = try await client.openClawNativeRequest("models.authStatus", params: .object(statusParams), timeout: .seconds(20))
+            guard request == providerRequest else { return }
             if let unavail = res["unavailable"]?.object {
                 let code = RosterText.trimmed(unavail["code"]) ?? "UNAVAILABLE"
                 let msg = RosterText.trimmed(unavail["message"]) ?? "Model authentication status unavailable."
@@ -348,6 +376,7 @@ final class OpenClawModelsModel {
             }
             updatedAt = Date()
         } catch {
+            guard request == providerRequest else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
 
@@ -388,8 +417,12 @@ final class OpenClawModelsModel {
                 return made
             }
             catalogModels = Array(NSOrderedSet(array: ids).compactMap { $0 as? String })
-            catalogNames = names
-            let decisions = (mRes["decisionModels"]?.array ?? []).compactMap { ref($0) }
+            let decisions = (mRes["decisionModels"]?.array ?? []).compactMap { m -> String? in
+                guard let made = ref(m) else { return nil }
+                if names[made] == nil, let name = RosterText.trimmed(m["name"]) { names[made] = name }
+                return made
+            }
+            catalogNames = Self.displayNames(names)
             decisionCatalog = decisions.isEmpty ? catalogModels : Array(NSOrderedSet(array: decisions).compactMap { $0 as? String })
             automaticUtilityModel = RosterText.trimmed(mRes["defaultModels"]?["automaticUtilityModel"])
         }
@@ -772,7 +805,10 @@ private struct OpenClawSettingRow<Control: View>: View {
                             withAnimation(.easeOut(duration: HQMotion.fade)) { showsHelp.toggle() }
                         }
                     } label: {
-                        Image(systemName: "info.circle").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel3)
+                        Image(systemName: "info.circle").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            .frame(minWidth: DeviceWord.isMac ? dp(28) : 44, minHeight: dp(20))
+                            .contentShape(Rectangle())
+                            .ocTapRoom(drawn: dp(20))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About \(title)")
@@ -807,46 +843,6 @@ private struct OpenClawProviderTile: View {
     }
 }
 
-/// A page's head whose grey line ends in a "Learn more" link, as the mockups run it: the title, the line with the
-/// link inside the sentence, actions at the right. The kit's head takes plain words only, so the Models, Voice and
-/// Profile pages draw theirs with this (same measures as `OCPageHead`).
-struct OpenClawLinkedPageHead<Actions: View>: View {
-    var title: String
-    var subtitle: String
-    var link: URL?
-    var identifier: String
-    @ViewBuilder var actions: Actions
-
-    private var line: AttributedString {
-        var line = AttributedString(subtitle)
-        guard let link else { return line }
-        var more = AttributedString("Learn more")
-        more.link = link
-        line.append(AttributedString(" "))
-        line.append(more)
-        return line
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .accessibilityAddTraits(.isHeader)
-                Text(line)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-                    .tint(OCColor.accentText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(identifier)
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: dp(8)) { actions }
-        }
-    }
-}
-
 /// A pull-down's label as a field across the whole row (a phone's stacked setting): the pick at the left, the mark at
 /// the right edge.
 private struct OpenClawWideMenuLabel: View {
@@ -854,7 +850,9 @@ private struct OpenClawWideMenuLabel: View {
 
     var body: some View {
         HStack(spacing: dp(8)) {
-            Text(text).lineLimit(1).truncationMode(.middle)
+            Text(text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: OCLook.on ? "chevron.down" : "chevron.up.chevron.down")
                 .font(Font.hq(.caption2, weight: .semibold))
@@ -921,35 +919,23 @@ private struct OpenClawModelMenuItems: View {
 struct OpenClawModelsView: View {
     @Bindable var model: OpenClawModelsModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.openURL) private var openURL
 
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
         OCPage {
-            OpenClawLinkedPageHead(
-                title: "Models",
-                subtitle: "Global model defaults and provider access for your agents.",
-                link: URL(string: "https://docs.openclaw.ai/concepts/model-providers"),
-                identifier: "openclaw.models.learnmore"
-            ) {
-                if wide {
-                    Button {
-                        Task { await model.load(refresh: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .ocButton(iconOnly: true)
-                    .disabled(model.loading)
-                    .accessibilityLabel("Refresh")
-                }
-            }
+            // MorePageController owns the title, refresh and provider commands at every width.
+            OCPageHead(
+                subtitle: "An agent’s own settings take priority. View them in \(OpenClawPageTitle.files) → Overview.",
+                learnMore: URL(string: "https://docs.openclaw.ai/concepts/model-providers"),
+                helpIdentifier: "openclaw.models.learnmore"
+            ) { EmptyView() }
             strip
             if let probe = model.setupProbe {
                 setupCard
                 OpenClawGuidedSetupContent(setup: probe) { wizard in model.wizardModel = wizard }
             }
-            OpenClawModelsDefaultsCard(model: model, wide: wide)
+            OpenClawModelsDefaultsCard(model: model)
             OpenClawModelsAccess(model: model, wide: wide)
         }
         .refreshable { await model.load(refresh: true) }
@@ -1063,32 +1049,99 @@ private struct OpenClawModelsSheets: ViewModifier {
 
 // MARK: Defaults for all agents
 
+/// Keep the chooser in the background so its entire row opens the menu, except for
+/// the independent help button. Only the words rearrange when the column gets narrow.
+private struct OpenClawModelChoice<Control: View>: View {
+    var title: String
+    var value: String
+    var note: String?
+    var help: String?
+    var opensEditor = false
+    @ViewBuilder var control: Control
+    @State private var showsHelp = false
+
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HQFormRow(value: value, valueFont: OCLook.rowTitle, controlSuppliesValue: true) {
+                    HStack(spacing: 0) {
+                        Text(title)
+                            .font(OCLook.rowTitle.weight(.medium))
+                            .foregroundStyle(Color.hqLabel)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        if help != nil {
+                            Button {
+                                showsHelp.toggle()
+                            } label: {
+                                Image(systemName: "info.circle")
+                                    .font(OCLook.rowNote)
+                                    .foregroundStyle(Color.hqLabel2)
+                                    .frame(minWidth: DeviceWord.isMac ? dp(28) : 44, minHeight: dp(20))
+                                    .contentShape(Rectangle())
+                                    .ocTapRoom(drawn: dp(20))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("About \(title)")
+                            .accessibilityValue(showsHelp ? "Expanded" : "Collapsed")
+                        }
+                    }
+                }
+                if let explanation = showsHelp ? help : note {
+                    Text(explanation)
+                        .font(OCLook.rowNote)
+                        .foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .allowsHitTesting(false)
+                }
+            }
+            Image(systemName: opensEditor ? "chevron.forward" : "chevron.up.chevron.down")
+                .font(Font.hq(.footnote, weight: .semibold))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(minWidth: dp(20))
+                .fixedSize()
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? dp(36) : 44, alignment: .leading)
+        .background {
+            control
+                .accessibilityLabel(title)
+                .accessibilityValue(value)
+        }
+    }
+}
+
 private struct OpenClawModelsDefaultsCard: View {
     @Bindable var model: OpenClawModelsModel
-    var wide: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var groups: [OpenClawModelsModel.CatalogGroup] { OpenClawModelsModel.groups(model.catalogModels) }
-
-    /// The provider's first letter in a square before a picked model's name ("provider/model"), where OpenClaw's
-    /// page shows the provider's logo. Nothing for a pick with no provider (Auto, Disabled, a bare id).
-    private func providerGlyph(_ ref: String?) -> String? {
-        guard let ref, let slash = ref.firstIndex(of: "/") else { return nil }
-        let name = model.displayName(forProvider: String(ref[..<slash]))
-        guard let letter = name.lowercased().unicodeScalars.first, ("a"..."z").contains(letter) else { return nil }
-        return "\(letter).square.fill"
+    private var primaryLabel: String {
+        model.defaultPrimaryModel.isEmpty ? "Select a model" : model.modelName(model.defaultPrimaryModel)
+    }
+    private var decisionLabel: String {
+        model.defaultDecisionModel.isEmpty ? "Disabled" : model.modelName(model.defaultDecisionModel)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            OpenClawModelsSectionHead(
-                "Defaults for all agents",
-                hint: "Model and behavior defaults for all agents. Agent-specific settings override these defaults. View each agent's model in Agents → Overview.")
+            OpenClawModelsSectionHead("Defaults for all agents")
             OCRows {
                 if model.catalogModels.isEmpty && !model.loading { noModels }
                 primaryRow
                 utilityRow
                 decisionRow
                 fallbackRow
+            }
+            .hqFormGroup([
+                ("Model", primaryLabel), ("Utility Model", utilityLabel),
+                ("Decision Model", decisionLabel), ("Fallback Model", model.fallbackSummary)
+            ], minimum: HQContainerWidth.medium)
+            .disabled(!model.isAdmin || model.savingDefaults)
+            OCRows {
                 thinkingRow
                 fastRow
             }
@@ -1113,7 +1166,7 @@ private struct OpenClawModelsDefaultsCard: View {
     }
 
     private var primaryRow: some View {
-        OpenClawSettingRow(title: "Model") {
+        OpenClawModelChoice(title: "Model", value: primaryLabel) {
             Menu {
                 OpenClawModelMenuItems(groups: groups, chosen: model.defaultPrimaryModel, name: model.modelName) { ref in
                     Task { await model.setPrimary(ref) }
@@ -1124,8 +1177,7 @@ private struct OpenClawModelsDefaultsCard: View {
                     model.showingCustomModel = true
                 }
             } label: {
-                OCMenuLabel(text: model.defaultPrimaryModel.isEmpty ? "Select a model" : model.modelName(model.defaultPrimaryModel),
-                            systemImage: providerGlyph(model.defaultPrimaryModel))
+                Color.clear.contentShape(Rectangle())
             }
             .accessibilityIdentifier("openclaw.models.defaults.model")
         }
@@ -1140,10 +1192,10 @@ private struct OpenClawModelsDefaultsCard: View {
     }
 
     private var utilityRow: some View {
-        OpenClawSettingRow(
+        OpenClawModelChoice(
             title: "Utility Model",
-            help: "Handles short background tasks such as generated titles, progress narration, and session summaries. Automatic uses the primary model provider's recommended small model when available. Generated titles otherwise use the primary model.",
-            stacked: !wide
+            value: utilityLabel,
+            help: "Handles generated titles, progress narration and session summaries. Auto uses the main provider’s recommended small model when available. Otherwise, the main model generates titles."
         ) {
             Menu {
                 OpenClawMenuChoice(title: model.automaticUtilityModel.map { "Auto · \(model.modelName($0))" } ?? "Auto",
@@ -1157,7 +1209,7 @@ private struct OpenClawModelsDefaultsCard: View {
                     Task { await model.setUtilityModel(ref) }
                 }
             } label: {
-                OCMenuLabel(text: utilityLabel, systemImage: providerGlyph(model.defaultUtilityModel ?? model.automaticUtilityModel))
+                Color.clear.contentShape(Rectangle())
             }
             .disabled(model.catalogModels.isEmpty)
             .accessibilityIdentifier("openclaw.models.defaults.utility")
@@ -1165,9 +1217,10 @@ private struct OpenClawModelsDefaultsCard: View {
     }
 
     private var decisionRow: some View {
-        OpenClawSettingRow(
+        OpenClawModelChoice(
             title: "Decision Model",
-            subtitle: "Makes typed choices, scores, and yes/no judgments. Disabled until you select a decision model; chat models are not used as a fallback."
+            value: decisionLabel,
+            note: "Typed choices, scores and yes/no answers require a decision model. The chat model cannot take its place."
         ) {
             Menu {
                 OpenClawMenuChoice(title: "Disabled", chosen: model.defaultDecisionModel.isEmpty) {
@@ -1178,22 +1231,19 @@ private struct OpenClawModelsDefaultsCard: View {
                     Task { await model.setDecisionModel(ref) }
                 }
             } label: {
-                OCMenuLabel(text: model.defaultDecisionModel.isEmpty ? "Disabled" : model.modelName(model.defaultDecisionModel),
-                            systemImage: providerGlyph(model.defaultDecisionModel))
+                Color.clear.contentShape(Rectangle())
             }
             .accessibilityIdentifier("openclaw.models.defaults.decision")
         }
     }
 
     private var fallbackRow: some View {
-        OpenClawSettingRow(title: "Fallback Model", subtitle: wide ? "Tried in order when the main model fails." : nil) {
-            Button {
-                model.openFallbackEditor()
-            } label: {
-                OCMenuLabel(text: model.fallbackSummary)
+        OpenClawModelChoice(title: "Fallback Model", value: model.fallbackSummary, opensEditor: true) {
+            Button { model.openFallbackEditor() } label: {
+                Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Fallback models, \(model.fallbackSummary)")
+            .accessibilityHint("Edit which models are tried in order when the main model fails.")
             .accessibilityIdentifier("openclaw.models.defaults.fallback")
         }
     }
@@ -1228,33 +1278,54 @@ private struct OpenClawModelsDefaultsCard: View {
     private var thinkingRow: some View {
         OpenClawSettingRow(
             title: "Thinking",
-            help: "Sets the global default for new sessions when no session-specific thinking level is set. OpenClaw maps unsupported levels to the closest option supported by the selected model. Default uses the selected model's thinking policy instead of saving a global thinking override.",
-            stacked: !wide
+            help: "Sets the default thinking level for new sessions. OpenClaw uses the closest level supported by the chosen model. Default uses that model’s own policy.",
+            stacked: true
         ) {
-            if wide {
-                OCSeg("Thinking", options: thinkingOptions, selection: thinking)
-            } else {
-                HStack(spacing: dp(10)) {
-                    // With the look off, every level whole ("Medium" was cut on a phone): the segments take the
-                    // width their own words need when equal ones are too narrow.
-                    if OCLook.on {
-                        OCSeg("Thinking", options: Self.thinkingShort, selection: thinking, fills: true)
-                    } else {
-                        HQSegmentedPicker("Thinking", options: Self.thinkingShort, selection: thinking, keepsLabelsWhole: true)
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    segments("Thinking", options: thinkingOptions, selection: thinking)
+                    HStack(spacing: dp(8)) {
+                        segments("Thinking", options: Self.thinkingShort, selection: thinking)
+                        levelMenu("More thinking levels", options: thinkingMore, selection: thinking, fallback: "More")
+                            .fixedSize()
                     }
-                    Menu {
-                        ForEach(thinkingMore, id: \.value) { option in
-                            OpenClawMenuChoice(title: option.title, chosen: option.value == model.defaultThinking) {
-                                Task { await model.setThinking(option.value) }
-                            }
-                        }
-                    } label: {
-                        OCMenuLabel(text: thinkingMore.first(where: { $0.value == model.defaultThinking })?.title ?? "More", bare: true)
-                    }
-                    .accessibilityLabel("More thinking levels")
                 }
+                levelMenu("Thinking", options: thinkingOptions, selection: thinking)
             }
         }
+    }
+
+    @ViewBuilder private func segments(_ label: String, options: [(title: String, value: String)],
+                                       selection: Binding<String>) -> some View {
+        if OCLook.on {
+            OCSeg(label, options: options, selection: selection, fills: true)
+        } else {
+            HQSegmentedPicker(label, options: options, selection: selection, keepsLabelsWhole: true)
+        }
+    }
+
+    private func levelMenu(_ label: String, options: [(title: String, value: String)],
+                           selection: Binding<String>, fallback: String = "") -> some View {
+        let current = options.first { $0.value == selection.wrappedValue }?.title ?? fallback
+        return Menu {
+            ForEach(options, id: \.value) { option in
+                OpenClawMenuChoice(title: option.title, chosen: option.value == selection.wrappedValue) {
+                    selection.wrappedValue = option.value
+                }
+            }
+        } label: {
+            HStack(spacing: dp(6)) {
+                Text(current).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(OCLook.rowNote)
+            }
+            .font(OCLook.rowTitle)
+            .foregroundStyle(OCColor.accentText)
+            .frame(minHeight: DeviceWord.isMac ? dp(28) : 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .accessibilityValue(current)
     }
 
     private var fast: Binding<String> {
@@ -1274,14 +1345,13 @@ private struct OpenClawModelsDefaultsCard: View {
         OpenClawSettingRow(
             title: "Fast Mode",
             help: "Sets the global default for new sessions. Auto starts in fast mode and returns to standard mode after the model's configured interval; On and Off keep that behavior fixed. Default uses the selected model's fast-mode policy. Unlike Auto, Default does not enable fast mode by itself.",
-            stacked: !wide
+            stacked: true
         ) {
-            if wide {
-                OCSeg("Fast Mode", options: fastOptions, selection: fast)
-            } else if OCLook.on {
-                OCSeg("Fast Mode", options: fastOptions, selection: fast, fills: true)
-            } else {
-                HQSegmentedPicker("Fast Mode", options: fastOptions, selection: fast)
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    segments("Fast Mode", options: fastOptions, selection: fast)
+                }
+                levelMenu("Fast Mode", options: fastOptions, selection: fast)
             }
         }
     }
@@ -1314,8 +1384,10 @@ private struct OpenClawModelsAccess: View {
                     connectButton
                 }
             }
-            OCSearchField("Search providers…", text: $model.searchQuery)
-                .accessibilityIdentifier("openclaw.models.search")
+            if !model.providers.isEmpty || !model.searchQuery.isEmpty {
+                OCSearchField("Search providers…", text: $model.searchQuery)
+                    .accessibilityIdentifier("openclaw.models.search")
+            }
             if let unavailable = model.unavailableBanner {
                 OCNotice("Provider credentials are currently unavailable. \(unavailable)", tone: .warn)
             }
@@ -1331,6 +1403,10 @@ private struct OpenClawModelsAccess: View {
                     OpenClawMenuChoice(title: choice.label, chosen: choice.id == model.selectedAgentId) {
                         guard choice.id != model.selectedAgentId else { return }
                         model.selectedAgentId = choice.id
+                        model.providers = []
+                        model.capabilities = []
+                        model.probeByProvider = [:]
+                        model.updatedAt = nil
                         Task { await model.load(refresh: false) }
                     }
                 }
@@ -1365,13 +1441,23 @@ private struct OpenClawModelsAccess: View {
                 }
             }
         } else if model.providers.isEmpty {
-            if model.unavailableBanner == nil {
+            if model.unavailableBanner != nil || model.errorMessage != nil {
+                Button("Retry") { Task { await model.load(refresh: true) } }.ocButton()
+            } else {
                 OCCard {
-                    OCEmpty("No model providers configured", message: "Sign in to a provider or add an API key, then refresh.")
+                    OCEmpty("No model providers configured", message: model.isAdmin
+                            ? "Sign in to a provider or add an API key to get started."
+                            : "A gateway administrator can connect a model provider.", systemImage: "key") {
+                        if model.isAdmin && model.capabilities.isEmpty {
+                            Button("Guided model setup") { model.openGuidedSetup() }.ocButton(.primary)
+                        }
+                    }
                 }
             }
         } else if model.filteredProviders.isEmpty {
-            OCEmpty("No providers match your search.")
+            OCEmpty("No matching providers", systemImage: "magnifyingglass") {
+                Button("Clear Search") { model.searchQuery = "" }.ocButton()
+            }
         } else {
             ForEach(model.filteredProviders) { provider in
                 OpenClawProviderCard(model: model, provider: provider, wide: wide)
@@ -1904,6 +1990,10 @@ private struct OpenClawModelsKeySheet: View {
 private struct OpenClawModelsFallbackSheet: View {
     @Bindable var model: OpenClawModelsModel
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var target: CGFloat { DeviceWord.isMac ? dp(28) : 44 }
+
     var body: some View {
         NavigationStack {
             OCPage {
@@ -1914,31 +2004,37 @@ private struct OpenClawModelsFallbackSheet: View {
                         ForEach(Array(model.fallbackDraft.enumerated()), id: \.offset) { index, ref in row(ref, at: index) }
                     }
                 }
-                HStack(spacing: dp(8)) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8)))
+                    : AnyLayout(HStackLayout(spacing: dp(8)))
+                layout {
                     TextField("Add fallback model…", text: $model.newFallbackModel)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { model.addFallbackDraft() }
                         .ocField(mono: true)
                         .accessibilityIdentifier("openclaw.models.fallback.field")
-                    if !pickable.isEmpty {
-                        Menu {
-                            OpenClawModelMenuItems(groups: OpenClawModelsModel.groups(pickable), chosen: nil, name: model.modelName) { ref in
-                                model.newFallbackModel = ref
-                                model.addFallbackDraft()
+                    HStack(spacing: dp(8)) {
+                        if !pickable.isEmpty {
+                            Menu {
+                                OpenClawModelMenuItems(groups: OpenClawModelsModel.groups(pickable), chosen: nil, name: model.modelName) { ref in
+                                    model.newFallbackModel = ref
+                                    model.addFallbackDraft()
+                                }
+                            } label: {
+                                Image(systemName: "list.bullet")
+                                    .font(Font.hq(.subheadline))
+                                    .foregroundStyle(Color.hqLabel)
+                                    .frame(minWidth: target, minHeight: target)
+                                    .ocFieldBack()
                             }
-                        } label: {
-                            Image(systemName: "list.bullet")
-                                .font(Font.hq(.subheadline))
-                                .foregroundStyle(Color.hqLabel)
-                                .frame(width: dp(DeviceWord.isMac ? 28 : 36), height: dp(DeviceWord.isMac ? 28 : 36))
-                                .ocFieldBack()
+                            .accessibilityLabel("Pick from the catalog")
                         }
-                        .accessibilityLabel("Pick from the catalog")
+                        Button("Add") { model.addFallbackDraft() }
+                            .ocButton()
+                            .disabled(model.newFallbackModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    Button("Add") { model.addFallbackDraft() }
-                        .ocButton()
-                        .disabled(model.newFallbackModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .fixedSize()
                 }
                 VStack(alignment: .leading, spacing: dp(6)) {
                     OCHint("Tried top to bottom when the main model fails.")
@@ -1965,25 +2061,34 @@ private struct OpenClawModelsFallbackSheet: View {
     }
 
     private func row(_ ref: String, at index: Int) -> some View {
-        HStack(spacing: dp(10)) {
-            Image(systemName: "line.3.horizontal")
-                .font(Font.hq(.footnote))
-                .foregroundStyle(Color.hqLabel3)
-                .frame(width: dp(18), height: dp(28))
-                .contentShape(Rectangle())
-                .draggable(ref)
-                .accessibilityHidden(true)
-            Text(ref).font(OCLook.mono).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)
+        let name = model.modelName(ref)
+        return HStack(spacing: dp(8)) {
+            Text(name)
+                .font(name == ref ? OCLook.mono : OCLook.rowTitle)
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityValue("\(index + 1) of \(model.fallbackDraft.count)")
+                .accessibilityActions { reorderActions(at: index) }
+            if model.fallbackDraft.count > 1 {
+                Image(systemName: "line.3.horizontal")
+                    .font(OCLook.rowNote)
+                    .foregroundStyle(Color.hqLabel2)
+                    .frame(minWidth: target, minHeight: target)
+                    .contentShape(Rectangle())
+                    .draggable(ref)
+                    .accessibilityHidden(true)
+            }
             Button {
                 if model.fallbackDraft.indices.contains(index) { model.fallbackDraft.remove(at: index) }
             } label: {
-                Image(systemName: "trash").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
-                    .frame(width: dp(28), height: dp(28))
+                Image(systemName: "trash").font(OCLook.rowNote).foregroundStyle(Color.hqRed)
+                    .frame(minWidth: target, minHeight: target)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(ref)")
+            .accessibilityLabel("Remove \(name)")
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(8))
@@ -1995,15 +2100,19 @@ private struct OpenClawModelsFallbackSheet: View {
             return true
         }
         .contextMenu {
-            if index > 0 {
-                Button { model.moveFallbackDraft(from: index, by: -1) } label: { Label("Move up", systemImage: "arrow.up") }
-            }
-            if index + 1 < model.fallbackDraft.count {
-                Button { model.moveFallbackDraft(from: index, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }
-            }
+            reorderActions(at: index)
             Button(role: .destructive) {
                 if model.fallbackDraft.indices.contains(index) { model.fallbackDraft.remove(at: index) }
             } label: { Label("Remove", systemImage: "trash") }
+        }
+    }
+
+    @ViewBuilder private func reorderActions(at index: Int) -> some View {
+        if index > 0 {
+            Button { model.moveFallbackDraft(from: index, by: -1) } label: { Label("Move up", systemImage: "arrow.up") }
+        }
+        if index + 1 < model.fallbackDraft.count {
+            Button { model.moveFallbackDraft(from: index, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }
         }
     }
 }
@@ -2020,23 +2129,22 @@ private struct OpenClawModelsConnectSheet: View {
                 OCHint("Save credentials for this agent. Choose the active model separately.")
                 OCSearchField("Search providers…", text: $model.addProviderQuery)
                     .accessibilityIdentifier("openclaw.models.connect.search")
-                if model.filteredCapabilities.isEmpty {
-                    OCEmpty(model.capabilities.isEmpty ? "No providers are available to connect." : "No providers match your search.")
+                if model.capabilities.isEmpty {
+                    OCEmpty("No providers are available to connect.")
+                } else if model.filteredCapabilities.isEmpty {
+                    OCEmpty("No matching providers", systemImage: "magnifyingglass") {
+                        Button("Clear Search") { model.addProviderQuery = "" }.ocButton()
+                    }
                 }
                 ForEach(model.filteredCapabilities) { capability in tile(capability) }
-                HStack(spacing: dp(8)) {
-                    Button {
-                        model.showingAddProvider = false
-                        model.openGuidedSetup()
-                    } label: {
-                        Label("On this Gateway", systemImage: "wand.and.stars")
-                    }
-                    .ocButton()
-                    .accessibilityIdentifier("openclaw.models.connect.gateway")
-                    Spacer(minLength: 0)
-                    Button("Cancel") { model.showingAddProvider = false }
-                        .ocButton(.ghost)
+                Button {
+                    model.showingAddProvider = false
+                    model.openGuidedSetup()
+                } label: {
+                    Label("On this Gateway", systemImage: "wand.and.stars")
                 }
+                .ocButton()
+                .accessibilityIdentifier("openclaw.models.connect.gateway")
             }
             .navigationTitle("Connect a provider")
             .navigationBarTitleDisplayMode(.inline)
@@ -2119,7 +2227,7 @@ private struct OpenClawModelsConnectSheet: View {
 enum OpenClawWebSearchScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawWebSearchModel(client: client, account: account)
-        let page = MorePageController(title: "Web Search", identifier: "openclaw.websearch.page", OpenClawWebSearchView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.search, identifier: "openclaw.websearch.page", OpenClawWebSearchView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -2591,8 +2699,8 @@ struct OpenClawWebSearchView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("Search", subtitle: "Choose how agents search the web and check provider health.", actions: {
-            if wide {
+        OCPage(subtitle: "Search settings apply to all agents. Choose an agent and model to see which provider they use.", actions: {
+            if DeviceWord.isMac {
                 Button {
                     Task { await model.load() }
                 } label: {
@@ -2644,15 +2752,12 @@ private struct OpenClawSearchSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            // The web page has no name over this card, only its grey line.
-            OCHint("Search settings apply to all agents. Choose an agent and model to see their effective route.")
-                .padding(.horizontal, dp(OCLook.on ? 2 : 16))
             OCRows {
                 OCToggleRow("Web search", subtitle: "Allow agents to find up-to-date information on the web.", isOn: enabled)
                     .accessibilityIdentifier("openclaw.websearch.enabled")
                 OpenClawSettingRow(
                     title: "Search provider",
-                    subtitle: "Prefer native search when supported; otherwise use a configured search provider.",
+                    subtitle: "Use the model’s own search when available, then the selected provider.",
                     stacked: !wide
                 ) {
                     Menu {

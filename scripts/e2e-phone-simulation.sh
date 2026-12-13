@@ -52,6 +52,8 @@ xcodegen generate -q
 tests=(-only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsSimulatedAcceptance -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsAccountSwitch
   -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsVoicemailInOneSecond -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsQuestionAskedTwice
   -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsTellTheAssistant -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsHistorySurvivesRelaunch
+  -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsKeyReplacement
+  -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsPrivateReview
   -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsAgentProposal
   -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsRingingCancel
   -only-testing:HermesHQNativeUITests/SessionsTests/testPhoneCallsHangUpTakesTwoTaps
@@ -65,7 +67,7 @@ RESULT="$OUT/PhoneAcceptance-$(date +%Y%m%d-%H%M%S).xcresult"
 set +e
 TEST_RUNNER_HQN_PHONE_GATEWAY="https://127.0.0.1:$PORT" TEST_RUNNER_HQN_PHONE_A="$fixture_a" TEST_RUNNER_HQN_PHONE_B="$fixture_b" \
 TEST_RUNNER_HQN_SAMPLEHOST_URL="https://127.0.0.1:$TPORT" TEST_RUNNER_HQN_SHOTS_DIR="$OUT/shots" \
- xcodebuild -project HermesHQNative.xcodeproj -scheme HermesHQNativeUI -destination "platform=iOS Simulator,id=$SIM" \
+ xcodebuild -jobs "${HQ_PHONE_BUILD_JOBS:-4}" -project HermesHQNative.xcodeproj -scheme HermesHQNativeUI -destination "platform=iOS Simulator,id=$SIM" \
  -derivedDataPath "$DERIVED" -resultBundlePath "$RESULT" \
  -parallel-testing-enabled NO -collect-test-diagnostics never "${tests[@]}" test > "$OUT/xcodebuild.log" 2>&1
 STATUS=$?

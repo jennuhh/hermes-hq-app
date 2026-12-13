@@ -22,8 +22,8 @@ public enum SessionStatus { NeedsInput, Working, Unread, Draft, Idle }
 /// What the pills under the bar are: the bots ("Chats" side), or the projects.
 public enum SessionPills { Bots, Projects }
 
-/// The header's status chips after All: New (a reply not read yet, or waiting on you) and Working.
-public enum SessionStatusChip { New, Working }
+/// Requests for input take precedence over both ongoing work and unread replies.
+public enum SessionStatusChip { NeedsYou, Working, New }
 
 /// The choices, kept per gateway account on the device.
 public sealed class SessionsViewPrefs
@@ -132,6 +132,8 @@ public sealed record SessionGroup
     public DateTimeOffset? Newest { get; init; }
     public string? LatestTitle { get; init; }
     public bool Working { get; init; }
+    public bool VerifiedEmpty { get; init; }
+    public string? DistinguishingPath { get; init; }
     public List<string> Profiles { get; init; } = [];
     // The project page's header.
     public string? PageKey { get; init; }

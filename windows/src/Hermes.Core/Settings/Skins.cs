@@ -29,7 +29,7 @@ public sealed record SkinOwnLookPair(SkinOwnLook Light, SkinOwnLook Dark)
 public sealed record Skin(string Id, string Label, string Description, string? SansFamily, SkinSeeds Light, SkinSeeds? Dark,
     SkinOwnLookPair? OwnLook = null)
 {
-    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk, Lobster): Light and Dark draw the same.
+    /// A single palette draws the same in Light and Dark.
     public bool HasOneLook => Dark == null;
 
     /// The theme card's tag for a one-palette skin: "Dark Only" / "Light Only", null otherwise.
@@ -74,6 +74,7 @@ public static partial class SkinCatalog
         ("slate", "Slate", "Cool slate blue — focused developer theme", null),
         ("cyberpunk", "Cyberpunk", "Neon green on black — matrix terminal", "Courier New"),
         ("lobster", "Lobster", "Deep slate navy with crisp zinc text and coral red", null),
+        ("factory-dark", "Haze", "Soft white and charcoal with lavender accents", null),
         ("ios", "Apple System", "Apple’s system colors, true black in dark, system blue", null),
         ("pastel-prism", "Pastel Prism", "Pastel ombré and Liquid Glass — blush, lavender, mint, baby blue, peach & buttercream", null),
     ];
@@ -137,6 +138,13 @@ public static partial class SkinCatalog
                 Reply: Rgba.Hex(0x343F44), IconTile: Rgba.Hex(0x3D484D), Grouped: Rgba.Hex(0x232A2E), MeText: Rgba.Hex(0xE8DEC8))),
         ["mono"] = new(MonoOwnLook, MonoOwnLook),
         ["cyberpunk"] = new(CyberpunkOwnLook, CyberpunkOwnLook),
+        ["factory-dark"] = new(
+            new SkinOwnLook(Rgba.Hex(0xF8F7FB), Rgba.Hex(0xFFFFFF), Rgba.Hex(0xE5DFFB), Rgba.Hex(0xE5DFFB), Rgba.Hex(0xEFEDF5),
+                Rgba.Hex(0x777184), [0.20, 0.16, 0.12, 0.08], Rgba.Hex(0xD8D5E2), Rgba.Hex(0xD8D5E2),
+                Rgba.Hex(0xECEAF3), 0.85, Rgba.Hex(0x534F60), Rgba.Hex(0x635F70), IconTile: Rgba.Hex(0xE5DFFB)),
+            new SkinOwnLook(Rgba.Hex(0x1A191F), Rgba.Hex(0x27262E), Rgba.Hex(0x2C293E), Rgba.Hex(0x2C293E), Rgba.Hex(0x15141A),
+                Rgba.Hex(0xA4A1B2), [0.28, 0.22, 0.16, 0.12], Rgba.Hex(0x393740), Rgba.Hex(0x393740),
+                Rgba.Hex(0x2C2B33), 0.85, Rgba.Hex(0xBDBACB), Rgba.Hex(0xA4A1B2), IconTile: Rgba.Hex(0x2C293E))),
         ["vercel"] = new(
             new SkinOwnLook(Rgba.Hex(0xFFFFFF), Rgba.Hex(0xF4F4F5), Rgba.Hex(0xE6E6E8), Rgba.Hex(0x006AFF), Rgba.Hex(0xEFEFF1),
                 Rgba.Hex(0x737373), [0.20, 0.16, 0.12, 0.08], Rgba.Hex(0x737373, 0.32), Rgba.Hex(0x737373, 0.24),

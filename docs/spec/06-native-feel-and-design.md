@@ -1,5 +1,7 @@
 # 06 — Native feel and design (milestone 1)
 
+> **Historical reference for milestone 1.** Use the [current interface guide](design.md) and [menu rules](menu-uniformity.md) for new work. The precedence notes, measurements and rejected alternatives below describe the original build. Later choices include optional plain replies, configurable corners, composer modes, send feedback and the shared sheet close control.
+
 What the native chat, bot list and heads must look and feel like, taken from the web app the owner uses today
 (reference: `~/Projects/hermes-hq-native-ref238`, release-build238) and from the owner's recorded decisions
 (memory directory `~/.claude/projects/-Users-me-Projects-hermes-ios/memory/`).

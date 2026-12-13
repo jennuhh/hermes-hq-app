@@ -1296,6 +1296,7 @@ final class StepBarsView: UIView {
 }
 
 final class MarkView: UIView {
+    var ringColor = ChatPalette.label3 { didSet { update() } }
     var multi = false { didSet { setNeedsLayout() } }
     var on = false { didSet { update() } }
     private let check = UIImageView()
@@ -1308,7 +1309,7 @@ final class MarkView: UIView {
         addSubview(check)
         layer.borderWidth = 1.5
         update()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MarkView, _) in view.update() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: MarkView, _) in view.update() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1322,7 +1323,7 @@ final class MarkView: UIView {
 
     private func update() {
         backgroundColor = on ? ChatPalette.tint : .clear
-        layer.borderColor = (on ? ChatPalette.tint : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
+        layer.borderColor = (on ? ChatPalette.tint : ringColor).resolvedColor(with: traitCollection).cgColor
         check.isHidden = !on
     }
 }

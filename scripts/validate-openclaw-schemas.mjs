@@ -59,6 +59,22 @@ const cases = goldenPath
       // Negative check: unknown key must be rejected by closedObject
       { validator: "validateWizardCancelParams", expectValid: false, params: { sessionId: "wiz-1", bogusKey: true } },
 
+      // HQ's command drawer, full session directory and grouped chat creation.
+      { validator: "validateCommandsListParams", expectValid: true, params: { agentId: "otto", sessionKey: "agent:otto:main", scope: "text", includeArgs: true } },
+      { validator: "validateSessionsListParams", expectValid: true, params: { limit: 100, offset: 100, archived: "all", includeGlobal: true, includeUnknown: true, includeDerivedTitles: true } },
+      { validator: "validateSessionsListParams", expectValid: true, params: { agentId: "otto", limit: 30, rowMode: "compact", includeDerivedTitles: true } },
+      { validator: "validateSessionsListParams", expectValid: true, params: { rowMode: "compact", archived: "all", includeActivitySummary: true, activityPulseBoundaries: [1000, 2000, 3000], sortBy: "activity", includePeople: true, involvingProfileId: "p1", limit: 100 } },
+      { validator: "validateSessionsUsageParams", expectValid: true, params: { limit: 1000, includeContextWeight: true, range: "30d", agentScope: "all", mode: "specific", timeZone: "America/Chicago" } },
+      { validator: "validateSessionsUsageParams", expectValid: true, params: { limit: 1000, includeContextWeight: true, startDate: "2026-11-01", endDate: "2026-11-07", agentId: "otto", creatorKey: "p1", mode: "utc", groupBy: "family" } },
+      { validator: "validateSessionsCreateParams", expectValid: true, params: { agentId: "otto", key: "agent:otto:hq-1", idempotencyKey: "k-1", category: "Work", cwd: "/demo", worktree: true, displayName: "Demo" } },
+      { validator: "validateSessionsPatchParams", expectValid: true, params: { key: "agent:otto:main", expectedSessionId: "demo-1", thinkingLevel: "high", fastMode: "ultrafast", verboseLevel: "full", reasoningLevel: "stream", responseUsage: "tokens" } },
+      { validator: "validateSessionsPatchParams", expectValid: true, params: { key: "agent:otto:main", thinkingLevel: null, fastMode: null, verboseLevel: null, reasoningLevel: null, responseUsage: null } },
+
+      { validator: "validateSessionsPatchManyParams", expectValid: true, params: { targets: [{ key: "agent:otto:hq-1", expectedSessionId: "demo" }], patch: { archived: true } } },
+      { validator: "validateChatSendParams", expectValid: true, params: { sessionKey: "agent:otto:main", message: "/think high", agentId: "otto", idempotencyKey: "demo-1" } },
+      { validator: "validateChatHistoryParams", expectValid: true, params: { sessionKey: "agent:otto:main", limit: 100, offset: 100 } },
+      { validator: "validateChatAbortParams", expectValid: true, params: { sessionKey: "agent:otto:main", runId: "demo-1" } },
+
       // Wave 2 — Unified Approvals & Questions
       { validator: "validateApprovalResolveParams", expectValid: true, params: { id: "apr-1", kind: "exec", decision: "allow-once" } },
       { validator: "validateApprovalResolveParams", expectValid: true, params: { id: "apr-2", kind: "system-agent", decision: "deny" } },
@@ -94,6 +110,7 @@ const cases = goldenPath
       { validator: "validateSessionsRewindParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", entryId: "entry-1" } },
 
       // Wave 2 — Cron Jobs
+      { validator: "validateCronListParams", expectValid: true, params: { includeDisabled: true, limit: 200, offset: 200 } },
       { validator: "validateCronGetParams", expectValid: true, params: { id: "job-1" } },
       { validator: "validateCronUpdateParams", expectValid: true, params: { id: "job-1", expectedConfigRevision: "rev-abc123", patch: { payload: { kind: "systemEvent", text: "Check inbox" } } } },
       { validator: "validateCronUpdateParams", expectValid: false, params: { id: "job-1", expectedConfigRevision: 4, patch: { enabled: true } } },
@@ -118,6 +135,9 @@ const cases = goldenPath
       { validator: "validateAgentsListParams", expectValid: true, params: {} },
       { validator: "validateAgentsCreateParams", expectValid: true, params: { name: "Herald", workspace: "/Users/me/herald", model: "openai/gpt-5", emoji: "🦉" } },
       { validator: "validateAgentsUpdateParams", expectValid: true, params: { agentId: "otto", name: "Otto Prime", model: null } },
+      { validator: "validateAgentsUpdateParams", expectValid: true, params: { agentId: "wren", avatar: "data:image/png;base64,AAAA" } },
+      { validator: "validateAgentsUpdateParams", expectValid: true, params: { agentId: "wren", avatar: "🧭" } },
+      { validator: "validateAgentIdentityParams", expectValid: true, params: { agentId: "wren" } },
       { validator: "validateAgentsDeleteParams", expectValid: true, params: { agentId: "herald", deleteFiles: false } },
       { validator: "validateAgentsFilesListParams", expectValid: true, params: { agentId: "otto" } },
       { validator: "validateAgentsFilesGetParams", expectValid: true, params: { agentId: "otto", name: "SOUL.md" } },
@@ -196,6 +216,7 @@ const cases = goldenPath
       { validator: "validateArtifactsListParams", expectValid: true, params: { sessionKey: "agent:otto:main" } },
       { validator: "validateArtifactsListParams", expectValid: false, params: { limit: 50 } },
       { validator: "validateArtifactsDownloadParams", expectValid: true, params: { sessionKey: "agent:otto:main", artifactId: "art-1" } },
+      { validator: "validateArtifactsDownloadParams", expectValid: true, params: { sessionKey: "agent:ivy:notes", agentId: "ivy", artifactId: "image-1" } },
       { validator: "validateSystemAgentChatParams", expectValid: true, params: { sessionId: "hq-custodian-1" } },
       { validator: "validateSystemAgentChatParams", expectValid: true, params: { sessionId: "hq-custodian-1", message: "Check health" } },
       { validator: "validateSystemAgentChatParams", expectValid: true, params: { sessionId: "hq-custodian-1", wizardAnswer: { stepId: "step-1", value: "yes" } } },

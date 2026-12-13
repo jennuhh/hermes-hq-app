@@ -234,6 +234,50 @@ import Testing
         }.contains { $0.title == "Side Gig" })
     }
 
+    @Test func directoryCanOpenTheFirstSavedProjectBeforeTheAccountsFirstChat() throws {
+        let saved = SessionProject(id: "a", label: "Website", root: "/work/site", paths: ["/work/site"], sessionCount: 0)
+        let twin = SessionProject(id: "b", label: "Website", root: "/home/site", paths: ["/home/site"])
+        let folder = SessionProject(id: "c", label: "Scratch", root: "/scratch", paths: ["/scratch"], isAuto: true)
+        let byProfile = ["ivy": [saved, twin, folder]]
+        var input = SessionListInput(projectsByProfile: byProfile, projects: SessionProjects.menuEntries(byProfile, order: []))
+        input.prefs.groupBy = .project
+        let groups = SessionListPipeline.groups(input)
+        #expect(groups.count == 2)
+        let first = try #require(groups.first { $0.id == "project-/work/site" })
+        #expect(first.pathSuffix == "work/site" && first.verifiedEmpty && first.total == 0)
+        #expect(groups.first { $0.id == "project-/home/site" }?.verifiedEmpty == false)
+        input.archivedProjects = ["/home/site"]
+        #expect(SessionListPipeline.groups(input).map(\.id) == ["project-/work/site"])
+        input.prefs.statusFilter = [.working]
+        #expect(SessionListPipeline.groups(input).isEmpty)
+        input.prefs.statusFilter = []
+        input.prefs.projectFilter = ["/work/site"]
+        let header = try #require(SessionListPipeline.groups(input).first)
+        #expect(header.pageKey == "/work/site" && header.verifiedEmpty && header.pathSuffix == "work/site")
+        var partial = saved
+        partial.hasMore = true
+        #expect(SessionProjects.verifiedEmpty(["ivy": [saved], "otto": [partial]], bot: nil).isEmpty)
+    }
+
+    @Test func favoritesStayTogetherWhenWorkStartsAndHomeCanAskForInput() {
+        let paths = ["/a", "/b", "/c", "/d"]
+        let projects = ["ivy": paths.map { SessionProject(id: $0, label: $0, root: $0, paths: [$0]) }]
+        let rows = [
+            Self.chat("star", profile: "ivy", ago: 10, status: .needsInput, cwd: "/a"),
+            Self.chat("other", profile: "ivy", ago: 300, cwd: "/b"),
+            Self.chat("quiet", profile: "ivy", ago: 20, cwd: "/c"),
+            Self.chat("busy", profile: "ivy", ago: 30, status: .working, cwd: "/d"),
+            Self.chat("home", profile: "ivy", ago: 500, status: .needsInput)
+        ]
+        var input = SessionListInput(live: rows, projectsByProfile: projects, projects: SessionProjects.menuEntries(projects, order: []))
+        input.prefs.groupBy = .project
+        input.favoriteProjects = ["/a", "/b"]
+        input.favoriteOrder = ["/b", "/a"]
+        #expect(SessionListPipeline.groups(input).map(\.title) == ["/b", "/a", "Home", "/c", "/d"])
+        input.projectOrder = ["/d", "/a", "/b", "/c"]
+        #expect(SessionListPipeline.groups(input).map(\.title) == ["/a", "/b", "Home", "/d", "/c"])
+    }
+
     /// [sessions-shape] Group By Recent's Projects is a shortcut: the starred projects (the newest two while none is
     /// starred), no See All; a filter narrowing the list shows every project it finds. Recent lists every chat.
     /// [chats-projects] All of it with Show › Projects on (`theChatsSideHasNoProjectsUnlessShown`).
@@ -609,17 +653,20 @@ import Testing
             $0.projectsByProfile = Self.projects; $0.projects = entries; $0.prefs.groupBy = .project
         }.filter { SessionListPipeline.isProject($0.id) }.map(\.id)
         #expect(cards == ["project-/home/hermes/site", "project-/home/hermes/reading", "project-home"])
-        // [three-piles] Home is last even when a chat of its own waits on the owner, until it is given a place (Reorder).
-        func homePlace(_ order: [String]) -> Int? {
-            Self.run(rows + [Self.chat("e", status: .needsInput)]) {
+        // Home stays last for Working/Ready/Quiet until manually ordered, but bubbles up when it has a Needs You chat.
+        func homePlace(_ extra: SessionSummary, order: [String] = []) -> Int? {
+            Self.run(rows + [extra]) {
                 $0.projectsByProfile = Self.projects; $0.projects = entries; $0.prefs.groupBy = .project; $0.projectOrder = order
             }.firstIndex { $0.id == "project-home" }
         }
-        #expect(homePlace([]) == 2 && homePlace([SessionProjects.homeKey, "/home/hermes/site", "/home/hermes/reading"]) == 0)
+        #expect(homePlace(Self.chat("e", status: .working)) == 2)
+        #expect(homePlace(Self.chat("e", status: .needsInput)) == 1) // beside site (both Needs You), ahead of reading (Ready)
+        #expect(homePlace(Self.chat("e", status: .needsInput), order: [SessionProjects.homeKey, "/home/hermes/site", "/home/hermes/reading"]) == 0)
         var input = SessionListInput(live: rows, now: Self.now, calendar: Self.calendar)
         input.projectsByProfile = Self.projects; input.projects = entries; input.prefs.pills = .projects
         input.archivedProjects = ["/home/hermes/site"]
         #expect(SessionListPipeline.chipCounts(input)[.working] == nil)
+        #expect(SessionListPipeline.statusCounts(input) == [.unread: 1, .idle: 1])
     }
 
     /// [three-piles] Owner 2026-11-17 (picked from pictures): a project's page is three piles. Pinned draws every
@@ -1332,7 +1379,34 @@ extension SessionListPipelineTests {
         #expect(ProjectAutoDone.title(days: nil) == "Never" && ProjectAutoDone.title(days: 7) == "After 7 Days")
     }
 
-    /// A waiting (`needsInput`) chat whose turn still reports `isRunning == true` counts under New / Needs You only,
+    /// Mirrors the Windows SessionsPipelineTests fixture. A held chat stays in the list without inflating the count.
+    @Test func triageSeparatesRequestsAndPreservesUnreadWorkAndRetainedRows() {
+        let held = Self.chat("held")
+        var asking = Self.chat("ask-running", status: .needsInput)
+        asking.unread = true
+        asking.isRunning = true
+        var working = Self.chat("unread-running", status: .working)
+        working.unread = true
+        var archived = Self.chat("archived", status: .needsInput)
+        archived.archived = true
+        archived.unread = true
+        let rows = [Self.chat("ask", status: .needsInput), asking, working, Self.chat("unread", status: .unread), held, archived]
+        let counts = SessionListPipeline.chipCounts(SessionListInput(live: rows, archived: [], now: Self.now, calendar: Self.calendar))
+        func ids(_ chip: SessionStatusChip) -> [String] {
+            Self.ids(Self.run(rows) {
+                $0.statusChip = chip
+                $0.keepNew = [SessionListPipeline.key(held)]
+            }).sorted()
+        }
+        #expect(counts[.needsYou] == 2)
+        #expect(counts[.working] == 1)
+        #expect(counts[.new] == 2)
+        #expect(ids(.needsYou) == ["ask", "ask-running"])
+        #expect(ids(.working) == ["unread-running"])
+        #expect(ids(.new) == ["held", "unread", "unread-running"])
+    }
+
+    /// A waiting (`needsInput`) chat whose turn still reports `isRunning == true` counts under Needs You only,
     /// never double-counted under Working or a project group's `working` flag.
     @Test func waitingChatWithIsRunningIsNotDoubleCountedAsWorking() {
         let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
@@ -1365,7 +1439,61 @@ extension SessionListPipelineTests {
         #expect(SessionList.needsYouCount([unread, busy, quiet]) == 0)
     }
 
-    /// Option 2A compact project rows carry strict triage counts and live digest metadata ranking Needs You -> Working -> Ready -> Quiet.
+    @Test func digestAndCountsMatchTheProjectAndLiftTheDecisionExactlyOnce() throws {
+        var waiting = Self.chat("question", ago: 180, status: .needsInput, pinned: true, cwd: Self.site)
+        waiting.unread = true
+        waiting.isRunning = true
+        waiting.inputDetail = "Which cover?"
+        let reply = Self.chat("reply", ago: 90, status: .unread, cwd: Self.site)
+        let working = Self.chat("work", ago: 10, status: .working, cwd: Self.site)
+        let pin = Self.chat("pin", ago: 60, pinned: true, cwd: Self.site)
+        var input = SessionListInput(live: [working, waiting, reply, pin], projectsByProfile: Self.projects,
+                                     projects: SessionProjects.menuEntries(Self.projects, order: []))
+        input.prefs.groupBy = .project
+        input.projectRowsOpenPages = true
+        let card = try #require(SessionListPipeline.groups(input).first)
+        #expect(card.digestSubtitle == "Which cover?" && card.digestDate == waiting.lastActive)
+        #expect(card.ready == 1 && card.needs == 1 && card.busy == 1)
+        #expect(SessionProjectState.of(waiting) == [.needsYou])
+        input.prefs.projectFilter = [Self.site]
+        input.collapsedGroups = ["state-needs"]
+        let page = SessionListPipeline.groups(input)
+        #expect(page.map(\.id) == ["page", "state-needs", "state-pinned", "state-active"])
+        #expect(Self.ids(page) == ["question", "pin", "reply", "work"])
+        #expect(page[1].sessions.first?.pinned == true && page[1].title.isEmpty)
+        #expect(SessionListPipeline.chipCounts(input) == [.needsYou: 1, .new: 1, .working: 1])
+        input.prefs.projectFilter = []
+        input.live = [working, reply, pin]
+        let next = try #require(SessionListPipeline.groups(input).first)
+        #expect(next.digestKey == SessionListPipeline.key(reply) && next.digestDate == reply.lastActive)
+        #expect(next.newest == working.lastActive)
+        input.live = [working, pin]
+        #expect(SessionListPipeline.groups(input).first?.digestKey == SessionListPipeline.key(working))
+    }
+
+    @Test func scopedCountsAndDoneSearchIncludeAutomaticDoneAndActiveArchivedReplies() {
+        let old = Self.chat("old", ago: 864_000, cwd: Self.site)
+        var reply = Self.chat("reply", status: .unread, cwd: Self.site)
+        reply.archived = true
+        let rule = ProjectAutoDone(days: 3)
+        var input = SessionListInput(live: [old], archived: [reply], projectsByProfile: Self.projects,
+                                     projects: SessionProjects.menuEntries(Self.projects, order: []),
+                                     projectAutoDone: [Self.site: rule], now: Self.now)
+        input.prefs.groupBy = .project
+        input.prefs.projectFilter = [Self.site]
+        #expect(SessionListPipeline.chipCounts(input) == [.new: 1, .done: 1])
+        input.statusChip = .done
+        #expect(Self.ids(SessionListPipeline.groups(input)) == ["old"])
+        var scope = SessionSearchScope(projects: [Self.site], chip: .done, onProjectPage: true, autoDone: rule, showsArchived: true)
+        var past = old
+        past.lastActive = .distantPast
+        #expect(scope.matches(past, projectsByProfile: Self.projects))
+        #expect(!scope.matches(reply, projectsByProfile: Self.projects))
+        scope.projectPins = [SessionListPipeline.key(past)]
+        #expect(!scope.matches(past, projectsByProfile: Self.projects))
+    }
+
+    /// Compact project rows prioritize questions, new replies, work in progress, then quiet chats.
     @Test func projectCompactRowsComputeTriageCountsAndLiveDigest() {
         let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
         var ask = Self.chat("ask", ago: 300, status: .needsInput, cwd: Self.site)

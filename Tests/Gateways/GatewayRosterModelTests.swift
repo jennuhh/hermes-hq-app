@@ -142,6 +142,25 @@ struct GatewayRosterModelTests {
         ])
     }
 
+    @Test func sameNameBotsKeepIdentityOnTheRowTileAndDeleteConfirmation() {
+        func source(_ id: String, title: String, pinned: Bool = false) -> GatewayRosterBuilder.Source {
+            .init(accountId: id, title: title, hostAndPort: "\(id).example.com", kind: .standard, tone: .online,
+                  statusLabel: nil, isPrimary: id == "first", isHydrating: false,
+                  bots: [makeBot("ivy", name: "Ivy", pinned: pinned, unread: true, preview: "Ready")], rooms: [])
+        }
+        let sources = [source("first", title: "Work"), source("second", title: "Home", pinned: true)]
+        let list = GatewayRosterBuilder.build(sources: sources, savedOrder: [])
+        let items = list.gateways.flatMap(\.bots) + list.pinnedBots
+        #expect(items.map(\.displayName) == ["Ivy · Work", "Ivy · Home"])
+        #expect(items.map(\.actionName) == items.map(\.displayName))
+        let speech = items.map { BotList.accessibilityLabel($0.bot, time: "", gatewayTag: $0.gatewayTag) }
+        #expect(speech == ["Ivy · Work. Ready. Unread", "Ivy · Home. Ready. Unread. Pinned"])
+        #expect(items.allSatisfy { BotExtrasRules.deleteTitle($0.actionName).contains($0.displayName) })
+        let twins = GatewayRosterBuilder.build(sources: [source("first", title: "Work"), source("second", title: "Work")],
+                                               savedOrder: [], query: "Ivy")
+        #expect(twins.searchBots.map(\.displayName) == ["Ivy · Work (first.example.com)", "Ivy · Work (second.example.com)"])
+    }
+
     @Test func searchAndActivityFilterSpanAllGatewaysWithDisambiguation() {
         let sourceA = GatewayRosterBuilder.Source(
             accountId: "gw-mac",

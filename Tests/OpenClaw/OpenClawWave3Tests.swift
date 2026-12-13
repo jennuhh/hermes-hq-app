@@ -431,6 +431,86 @@ struct OpenClawWave3Tests {
         #expect(model.editing == nil)
     }
 
+    @Test("Agent Files and Jobs agree on effective ownership across pages, including paused and default jobs")
+    @MainActor func paginatedAutomations() async throws {
+        let fake = FakeOpenClawNativeClient()
+        fake.on("cron.list") { params, _ in
+            #expect(params["includeDisabled"] == true)
+            if params["offset"] == nil {
+                return ["jobs": [["id": "a", "effectiveAgentId": "ivy", "agentId": "otto"],
+                                 ["id": "b", "owner": ["agentId": "ivy"]]], "hasMore": true, "nextOffset": 2]
+            }
+            #expect(params["offset"] == 2)
+            return ["jobs": [["id": "b", "agentId": "ivy"], ["jobId": "c", "enabled": false],
+                             ["id": "d", "displayName": "Morning news", "effectiveAgentId": "otto", "agentId": "ivy"]],
+                    "hasMore": false]
+        }
+        let model = OpenClawAgentFilesModel(client: fake, account: fake.account, bots: [], initialAgentId: "otto")
+        model.agentChoices = [.init(id: "otto", label: "Otto", isDefault: true), .init(id: "ivy", label: "Ivy")]
+        await model.loadAutomations()
+        #expect(model.automations.map(\.id) == ["c", "d"])
+        #expect(model.automations.map(\.enabled) == [false, true])
+        #expect(model.automations.last?.title == "Morning news")
+        let all = try await fake.openClawCronJobs(timeout: .seconds(1))
+        #expect(all.count == 4)
+        let mapped = OpenClawTranslation.cronJobsPayload(from: .array(all), profileFilter: "otto", defaultAgentId: "otto")
+        #expect(mapped["jobs"]?.array?.compactMap { $0["id"]?.string } == model.automations.map(\.id))
+        fake.resetCalls()
+        let first = try await fake.openClawCronJobs(timeout: .seconds(1), through: "a")
+        #expect(first.count == 1)
+        #expect(fake.recordedCalls.count == 1)
+    }
+
+    @Test("A stuck cron cursor surfaces a retryable error instead of partial jobs")
+    @MainActor func badCronCursor() async {
+        let fake = FakeOpenClawNativeClient()
+        fake.on("cron.list") { _, _ in ["jobs": [["id": "one"]], "hasMore": true, "nextOffset": 0] }
+        let model = OpenClawAgentFilesModel(client: fake, account: fake.account, bots: [])
+        await model.loadAutomations()
+        #expect(fake.recordedCalls.count == 1)
+        #expect(model.automationsError != nil)
+        #expect(!model.automationsLoading)
+        fake.on("cron.list") { _, _ in [["id": "one"]] }
+        await model.loadAutomations()
+        #expect(model.automationsError == nil)
+        #expect(model.automations.map(\.id) == ["one"])
+    }
+
+    @Test("Replacing a removed agent clears its directory and ignores late tool replies")
+    @MainActor func replacedAgentHasIndependentFiles() async {
+        let fake = FakeOpenClawNativeClient()
+        let model = OpenClawAgentFilesModel(client: fake, account: fake.account, bots: [], initialAgentId: "otto")
+        model.currentPath = "notes"
+        model.workspaceRoot = "/Users/me/old"
+        model.workspaceEntries = [.init(name: "old", path: "notes/old", isDirectory: false)]
+        let (signal, sender) = AsyncStream.makeStream(of: Bool.self)
+        let (gate, release) = AsyncStream.makeStream(of: Bool.self)
+        fake.on("tools.catalog") { _, _ in
+            sender.yield(true)
+            for await _ in gate { break }
+            return ["groups": [["id": "past", "tools": [["id": "old"]]]]]
+        }
+        fake.on("agents.list") { _, _ in ["agents": [["id": "ivy"]], "defaultId": "ivy"] }
+        fake.on("agents.files.list") { params, _ in
+            #expect(params["agentId"] == "ivy")
+            return ["files": []]
+        }
+        fake.on("agents.workspace.list") { params, _ in
+            #expect(params["path"] == nil)
+            return ["entries": []]
+        }
+        let old = Task { await model.loadTools() }
+        for await _ in signal { break }
+        await model.load()
+        release.yield(true)
+        await old.value
+        #expect(model.selectedAgentId == "ivy")
+        #expect(model.toolGroups.isEmpty)
+        #expect(!model.toolsLoading)
+        #expect(model.workspaceRoot.isEmpty)
+        #expect(model.workspaceEntries.isEmpty)
+    }
+
     // MARK: - Profiles Translation Enrichment
 
     @Test("OpenClawTranslation.profilesList populates workspace path, provider, avatar metadata, and omits fake skill_count")

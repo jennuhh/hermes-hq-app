@@ -182,6 +182,37 @@ final class CapabilitiesEndToEndTests: XCTestCase {
 
     // MARK: - Plugins (L723–L729, L997)
 
+    @MainActor func testC6_PluginSearch() throws {
+        let app = launch()
+        openCapabilities(app, tab: "Plugins")
+        let field = app.searchFields["capabilities.search.field"]
+        let clipper = app.descendants(matching: .any)["plugin-row-web-clipper"]
+        let kanban = app.descendants(matching: .any)["plugin-row-kanban"]
+        XCTAssertTrue(kanban.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.isHittable, "Search Plugins is visible when the list opens")
+        XCTAssertEqual(field.placeholderValue, "Search Plugins")
+        XCTAssertFalse(app.buttons["capabilities.search"].exists)
+        field.tap()
+        field.typeText("web clipper")
+        XCTAssertTrue(kanban.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(clipper.isHittable)
+        XCTAssertTrue(app.switches["plugin-switch-catalog:web-clipper"].firstMatch.exists)
+        shot(app, "plugins-search")
+        clipper.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plugin-page"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons["Plugins"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "web clipper")
+        field.tap()
+        field.typeText(" zzz")
+        XCTAssertTrue(app.staticTexts["plugins.no-results"].waitForExistence(timeout: 5))
+        XCTAssertFalse(clipper.exists)
+        field.buttons["Clear text"].tap()
+        XCTAssertTrue(kanban.waitForExistence(timeout: 5))
+        XCTAssertTrue(clipper.exists)
+        XCTAssertFalse(app.staticTexts["plugins.no-results"].exists)
+    }
+
     @MainActor func testC6_PluginsListTogglePageInstall() throws {
         let app = launch()
         openCapabilities(app, tab: "Plugins")

@@ -93,6 +93,24 @@ public sealed class LinkChipView : HyperlinkButton
         PointerEntered += (_, _) => _card.Background = Res<Brush>("SubtleFillColorTertiaryBrush");
         PointerExited += (_, _) => _card.Background = Res<Brush>("SubtleFillColorSecondaryBrush");
         Click += (_, _) => ChatLinks.Open(_url);
+        ContextRequested += (_, e) =>
+        {
+            if (e.Handled || LinkTargets.Target(_url).Kind != LinkTargetKind.Page) return;
+            for (DependencyObject? owner = this; owner != null; owner = VisualTreeHelper.GetParent(owner))
+            {
+                if (owner is not Pages.ChatPage { PreviewLink: { } open } chat || chat != Pages.ChatPage.Current) continue;
+                var menu = new MenuFlyout();
+                var here = new MenuFlyoutItem { Text = "Open in HQ Browser" };
+                here.Click += (_, _) => { if (_onScreen && chat.PreviewLink == open) open(_url); };
+                var outside = new MenuFlyoutItem { Text = "Open in Default Browser" };
+                outside.Click += (_, _) => ChatLinks.Open(_url);
+                menu.Items.Add(here);
+                menu.Items.Add(outside);
+                menu.ShowAt(this);
+                e.Handled = true;
+                return;
+            }
+        };
 
         // Before any read: where it goes, in words (host and path; "…" for a query it leaves out).
         Show(LinkPreviews.Shared.Known(_raw));
@@ -287,7 +305,7 @@ public static class ReplyWords
     /// [page-cards] `page`: the reply's chat and message, when its lone pages draw as page cards (a bot's reply, settled
     /// or still arriving: the card is the same size either way, "Building page…" until it settles).
     public static void Render(string markdown, Panel into, string? trailing, bool settled,
-        (HermesHQ.ViewModels.ChatViewModel? Owner, string MessageId)? page = null)
+        (HermesHQ.ViewModels.ChatViewModel? Owner, string MessageId)? page = null, Hermes.Core.Chat.ChatSession? phoneChat = null)
     {
         if (page is { } chat && PageCards.Split(markdown) is var pieces && pieces.Any(p => p is PageSegment))
         {
@@ -300,7 +318,7 @@ public static class ReplyWords
                     if (last && trailing != null)
                         into.Children.Add(Clock(trailing));
                 }
-                else if (pieces[i] is WordsSegment words) Render(words.Markdown, into, last ? trailing : null, settled);
+                else if (pieces[i] is WordsSegment words) Render(words.Markdown, into, last ? trailing : null, settled, phoneChat: phoneChat);
             }
             return;
         }
@@ -313,7 +331,7 @@ public static class ReplyWords
                 case WordsSegment words:
                     MarkdownRenderer.Render(words.Markdown, into, foreground: ThemeBrushes.Get("HQReplyTextBrush"),
                         emphasisInk: ThemeBrushes.Get("HQLabelBrush"),
-                        trailing: last ? trailing : null, chatType: Type);
+                        trailing: last ? trailing : null, chatType: Type, phoneChat: settled ? phoneChat : null);
                     break;
                 case ChipSegment chip:
                     into.Children.Add(new LinkChipView(chip));

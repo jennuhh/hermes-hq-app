@@ -242,6 +242,7 @@ public sealed partial class ChatSession
         var staged = new Dictionary<string, StagedFile>();
         foreach (var a in attachments)
         {
+            if (a.Kind == DraftKind.Image && AttachmentSender.IsAuthority(_client.Rpc)) continue;
             StagedFile file;
             try { file = await center.AwaitUploadedAsync(a.Id, retryFailed: true); }
             catch (AttachmentUploadException e)
@@ -268,7 +269,19 @@ public sealed partial class ChatSession
             foreach (var a in attachments)
             {
                 if (Stopped()) { await DetachPhotosAsync(sent); center.SendEnded(ids); return (null, null); }
-                if (!staged.TryGetValue(a.Id, out var file)) continue;
+                if (!staged.TryGetValue(a.Id, out var file) && !sent.ViaAuthority)
+                {
+                    // The runtime may have changed authority during resume. Fall back to
+                    // staging exactly once, just as for an ordinary gateway.
+                    try { file = staged[a.Id] = await center.AwaitUploadedAsync(a.Id, retryFailed: true); }
+                    catch (AttachmentUploadException e)
+                    {
+                        await DetachPhotosAsync(sent);
+                        center.SendEnded(ids);
+                        return (null, Stopped() ? null : e.Reason);
+                    }
+                    SetUploadedPath(localId, a.Id, file.Path);
+                }
                 if (a.Kind == DraftKind.Link)
                 {
                     if (a.RefText is { } r) sent.FileRefs.Add(r);
@@ -290,9 +303,9 @@ public sealed partial class ChatSession
                     if (ok != null) sent.SubmitAttachments.Add(new JsonObject { ["path"] = ok.StoredPath, ["mime"] = mime });
                 }
                 else if (a.Kind == DraftKind.Image)
-                    (ok, failed) = await AttachmentSender.AttachImageAsync(_client.Rpc, rid, file.Path, a.Name, Profile, ct);
+                    (ok, failed) = await AttachmentSender.AttachImageAsync(_client.Rpc, rid, file!.Path, a.Name, Profile, ct);
                 else
-                    (ok, failed) = await AttachmentSender.AttachFileAsync(_client.Rpc, rid, file.Path, a.Name, Profile, ct);
+                    (ok, failed) = await AttachmentSender.AttachFileAsync(_client.Rpc, rid, file!.Path, a.Name, Profile, ct);
 
                 if (ok != null)
                 {
@@ -301,13 +314,13 @@ public sealed partial class ChatSession
                         // The path Hermes keeps: the stored @image: row, image.detach and the media store all use it.
                         sent.Photos.Add((a.Id, ok.StoredPath));
                         sent.StoredPaths[a.Id] = ok.StoredPath;
-                        if (ok.StoredPath != file.Path) SetUploadedPath(localId, a.Id, ok.StoredPath);
+                        if (ok.StoredPath != file?.Path) SetUploadedPath(localId, a.Id, ok.StoredPath);
                     }
                     else
                     {
                         if (ok.RefText != null) sent.FileRefs.Add(ok.RefText);
                         sent.StoredPaths[a.Id] = (ok.RefText != null ? AttachmentSender.RefPath(ok.RefText) : null) ?? ok.StoredPath;
-                        if (AttachmentStager.StagedCopyReleased(ok.Uploaded, ok.StoredPath, file.Folder)) sent.ReleasedFolders.Add(file.Folder);
+                        if (AttachmentStager.StagedCopyReleased(ok.Uploaded, ok.StoredPath, file!.Folder)) sent.ReleasedFolders.Add(file.Folder);
                     }
                     continue;
                 }

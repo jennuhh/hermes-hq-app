@@ -30,6 +30,7 @@ enum DesktopBars {
         barsHooked = true
         exchange(UINavigationBar.self, #selector(UIView.layoutSubviews), #selector(UINavigationBar.hqDesktopLayoutSubviews))
         #if targetEnvironment(macCatalyst)
+        exchange(UINavigationBar.self, #selector(UIView.didMoveToWindow), #selector(UINavigationBar.hqDesktopDidMoveToWindow))
         // [mac] Mac polish #67: a sheet's bottom toolbar too (the Table page's Share was a round glass bubble).
         exchange(UIToolbar.self, #selector(UIView.layoutSubviews), #selector(UIToolbar.hqDesktopLayoutSubviews))
         exchange(UIToolbar.self, #selector(setter: UIToolbar.items), #selector(UIToolbar.hqDesktopSetItems(_:)))
@@ -162,12 +163,8 @@ enum DesktopBars {
     /// [paper-solid] Bar items drawn plain in the iOS look: the Mac's, and Paper's (`Theme.solidChrome`).
     static var plainItems: Bool { macPlain || Theme.solidChrome }
 
-    /// [mac] Stress test 2026-10-28 #66: the magnifier moved from tab to tab (x 599 on Bots, Sessions and Jobs, 655 on
-    /// Artifacts and More) because each page put its own items outside it. On the Mac a page's magnifier
-    /// (`PageBarCapsule.searchItem`, "<page>.search") is the trailing-most item, so it sits in the same place on every
-    /// tab, as a Mac toolbar's search does; the page's other items keep their order inside it. Put right after the
-    /// bar's layout, so it is never set while the bar lays out.
-    /// [mac] Stress test 2026-10-28 #55: a sheet's parked Done (`SheetClose`) stays outside the magnifier.
+    /// Keep Search at the trailing edge after layout. A sheet's Done and the Sessions pencil
+    /// take precedence so New Chat stays in the same place when opening or leaving a project.
     static func searchToEdge(_ item: UINavigationItem) {
         let items = item.rightBarButtonItems ?? []
         guard let index = items.firstIndex(where: { $0.accessibilityIdentifier?.hasSuffix(".search") == true }),
@@ -183,8 +180,9 @@ enum DesktopBars {
     }
 
     private static func searchEdge(_ items: [UIBarButtonItem], _ item: UINavigationItem) -> Int {
-        guard let close = SheetClose.parked(on: item), items.first === close else { return 0 }
-        return 1
+        guard let first = items.first else { return 0 }
+        if first === SheetClose.parked(on: item) { return 1 }
+        return first.accessibilityIdentifier == "sessions.compose" && !first.isHidden ? 1 : 0
     }
 
     private static let glyphKey = malloc(1)!
@@ -414,6 +412,11 @@ extension UINavigationBar {
     private static let pinKey = malloc(1)!
     private static let watchKey = malloc(1)!
 
+    @objc dynamic func hqDesktopDidMoveToWindow() {
+        hqDesktopDidMoveToWindow()   // the original (the implementations were exchanged)
+        if window != nil { hqPinOwnStyle() }
+    }
+
     /// [Mac AAA 2026-11-17] The owner caught it twice on the chat: with a dark or saturated message under a bar, the
     /// system drew everything on the bar light-on-dark over a light band. On the Mac every navigation bar (the list
     /// places, the inspector's pages, Settings' panes in either window, file windows) and so everything on it (titles,
@@ -422,7 +425,7 @@ extension UINavigationBar {
     /// it). Its soft edge and backing are untouched. A bar whose style someone else set on purpose is left alone: the
     /// pin only ever replaces itself.
     func hqPinOwnStyle() {
-        guard let holder = superview else { return }
+        guard let holder = superview, holder.window != nil else { return }
         // The pinned bar no longer hears a change of light or dark itself: its holder's change pins it again.
         if (objc_getAssociatedObject(self, Self.watchKey) as? PinHolder)?.view !== holder {
             objc_setAssociatedObject(self, Self.watchKey, PinHolder(holder), .OBJC_ASSOCIATION_RETAIN)
@@ -431,12 +434,21 @@ extension UINavigationBar {
             }
         }
         let own = holder.traitCollection.userInterfaceStyle
+        guard own != .unspecified else { return }
         let mine = objc_getAssociatedObject(self, Self.pinKey) as? Int
         let current = overrideUserInterfaceStyle
         guard current == .unspecified || mine == current.rawValue else { return }   // set on purpose elsewhere
         guard current != own else { return }
         overrideUserInterfaceStyle = own
         objc_setAssociatedObject(self, Self.pinKey, own.rawValue, .OBJC_ASSOCIATION_RETAIN)
+        updateTraitsIfNeeded()
+        setNeedsLayout()
+    }
+
+    /// Re-syncs every pinned navigation bar inside `root` after a window or system appearance change.
+    static func hqSyncPinnedStyles(in root: UIView) {
+        if let bar = root as? UINavigationBar { bar.hqPinOwnStyle() }
+        for child in root.subviews { hqSyncPinnedStyles(in: child) }
     }
 }
 

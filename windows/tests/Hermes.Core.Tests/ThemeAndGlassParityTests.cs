@@ -3,7 +3,7 @@ using Hermes.Core.Transcripts;
 
 namespace Hermes.Core.Tests;
 
-/// Wave 2A parity tests: 19 skins + OwnLooks (`5d05f77ba`), DarkInkBubble (`687406870`), configurable Hermes Look
+/// Wave 2A parity tests: skins + OwnLooks (`5d05f77ba`), DarkInkBubble (`687406870`), configurable Hermes Look
 /// border radius & ShapeRadius role scaling (`a78139597`), Reply Bubbles toggle in Hermes Look High Contrast
 /// (`1a1f7200d`), WindowTransparency core pref & layered glass colors (`e2f3aaf39`), Crisp Frosted Chrome WhisperLine
 /// (`ddcf7975e`), and Backgrounds 4-way CardStyle + 6 preset categories + Wash copy.
@@ -16,22 +16,22 @@ public sealed class ThemeAndGlassParityTests
         public void Set(string key, string? value) { if (value == null) Values.Remove(key); else Values[key] = value; }
     }
 
-    // ---------------------------------------------------------------- 19 Skins + OwnLooks (5d05f77ba)
+    // ---------------------------------------------------------------- Skins + OwnLooks (5d05f77ba)
 
     [Fact]
-    public void NineteenSkinsInMacOrderWithFiveNewThemesAndFourNewOwnLooks()
+    public void SkinsInMacOrderWithTheirOwnLooks()
     {
         string[] expected =
         [
             "nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
             "codex", "notion", "vercel", "night-owl",
-            "midnight", "ember", "mono", "slate", "cyberpunk", "lobster",
+            "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "factory-dark",
             "ios", "pastel-prism",
         ];
-        Assert.Equal(20, SkinCatalog.All.Count);
+        Assert.Equal(21, SkinCatalog.All.Count);
         Assert.Equal(expected, SkinCatalog.All.Select(s => s.Id));
 
-        // 6 dark-only one-look skins (5 original + lobster); Night Owl has Light Owl for light.
+        // Dark-only skins. Night Owl has Light Owl for light.
         Assert.Equal(["midnight", "ember", "mono", "slate", "cyberpunk", "lobster"],
             SkinCatalog.All.Where(s => s.HasOneLook).Select(s => s.Id));
 
@@ -69,8 +69,7 @@ public sealed class ThemeAndGlassParityTests
         Assert.Equal("Dark Only", lobster.OnlyModeTag);
         Assert.Equal(Rgba.Hex(0xFF5C5C), lobster.Light.Brand);
 
-        // 7 skins with OwnLooks: paper, rose-pine, everforest, mono, cyberpunk, vercel, and pastel-prism.
-        Assert.Equal(["paper", "everforest", "rose-pine", "vercel", "mono", "cyberpunk", "pastel-prism"],
+        Assert.Equal(["paper", "everforest", "rose-pine", "vercel", "mono", "cyberpunk", "factory-dark", "pastel-prism"],
             SkinCatalog.All.Where(s => s.OwnLook != null).Select(s => s.Id));
 
         var everforest = ThemeResolver.Resolve(ThemeState.Default with { SkinId = "everforest" });
@@ -98,7 +97,45 @@ public sealed class ThemeAndGlassParityTests
     }
 
     [Fact]
-    public void AllNineteenSkinsPassLegibilityAndStandaloneCardElevation()
+    public void HazeKeepsTheSavedSkinAndFollowsAppearanceInBothLooks()
+    {
+        var store = new ThemeStore(new MemPrefs());
+        store.PickSkin("factory-dark");
+        var state = store.Load();
+        Assert.Equal("Haze", state.Skin.Label);
+        Assert.Null(state.Skin.OnlyModeTag);
+        Assert.False(Appearance.DrawsDark(state.Skin, AppearanceSetting.System, systemDark: false));
+        Assert.True(Appearance.DrawsDark(state.Skin, AppearanceSetting.System, systemDark: true));
+        Assert.False(Appearance.DrawsDark(state.Skin, AppearanceSetting.Light, systemDark: true));
+        Assert.True(Appearance.DrawsDark(state.Skin, AppearanceSetting.Dark, systemDark: false));
+
+        var native = ThemeResolver.Resolve(state);
+        Assert.Null(native.ForcedDark);
+        Assert.Equal(Rgba.Hex(0xF8F7FB), native.Light.Page);
+        Assert.Equal(Rgba.Hex(0xEFEDF5), native.Light.Sidebar);
+        Assert.Equal(Rgba.White, native.Light.GroupedCard);
+        Assert.Equal(Rgba.Hex(0xE5DFFB), native.Light.CellPressed);
+        Assert.Equal(Rgba.Hex(0xE5DFFB), native.Light.MeBubble);
+        Assert.Equal(Rgba.Hex(0x6046B3), native.Light.Tint);
+        Assert.True(native.Light.Muted.Contrast(native.Light.CellPressed) >= 4.5);
+        Assert.True(state.Skin.Light.MutedForeground.Contrast(state.Skin.Light.Accent) >= 4.5);
+        Assert.Equal(Rgba.Hex(0x1A191F), native.Dark.Page);
+        Assert.Equal(Rgba.Hex(0x15141A), native.Dark.Sidebar);
+        Assert.Equal(Rgba.Hex(0x27262E), native.Dark.GroupedCard);
+        Assert.Equal(Rgba.Hex(0x2C293E), native.Dark.CellPressed);
+        Assert.Equal(Rgba.Hex(0x2C293E), native.Dark.MeBubble);
+        Assert.Equal(Rgba.Hex(0xA99AF5), native.Dark.Tint);
+
+        var desktop = ThemeResolver.Resolve(state with { DesktopLook = true });
+        Assert.Null(desktop.ForcedDark);
+        Assert.Equal(native.Light.Sidebar, desktop.Light.Sidebar);
+        Assert.Equal(native.Light.Tint, desktop.Light.Tint);
+        Assert.Equal(native.Dark.Sidebar, desktop.Dark.Sidebar);
+        Assert.Equal(native.Dark.Tint, desktop.Dark.Tint);
+    }
+
+    [Fact]
+    public void AllSkinsPassLegibilityAndStandaloneCardElevation()
     {
         foreach (var skin in SkinCatalog.All)
         foreach (var (desktop, contrast) in new[] { (false, false), (true, false), (true, true) })

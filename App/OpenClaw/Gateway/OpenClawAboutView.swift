@@ -13,7 +13,7 @@ enum OpenClawAboutScreen {
         // The Updates tab runs on the Devices & Status model, opened on its Updates view.
         let control = OpenClawGatewayControlModel(client: client, account: account, initialTab: .updates)
         let page = MorePageController(
-            title: "About & Updates",
+            title: OpenClawPageTitle.about,
             identifier: "openclaw.about.page",
             OpenClawAboutView(model: model, control: control)
         )
@@ -119,21 +119,19 @@ struct OpenClawAboutView: View {
             if tab == .updates {
                 OpenClawGatewayBanners(notice: control.noticeMessage, error: control.errorMessage)
             }
-            OpenClawGatewayHead(
-                title: tab == .about ? "About" : "Updates",
-                subtitle: tab == .about ? nil : "Manage the connected Gateway's release channel and update policy.",
-                learnMore: nil
-            ) {
+            HStack(spacing: dp(12)) {
+                OCTabs(Tab.allCases, selection: $tab, identifier: "openclaw.about.tabs") { $0.rawValue }
                 if DeviceWord.isMac {
                     OpenClawGatewayRefreshButton(busy: tab == .updates && control.loading) {
                         Task { await reload() }
                     }
                 }
             }
-            OCTabs(Tab.allCases, selection: $tab, identifier: "openclaw.about.tabs") { $0.rawValue }
             switch tab {
             case .about: aboutTab
-            case .updates: OpenClawUpdatesView(model: control)
+            case .updates:
+                OCPageHead(subtitle: "Manage the connected gateway’s release channel and update policy.") { EmptyView() }
+                OpenClawUpdatesView(model: control)
             }
         }
         .refreshable { await reload() }
@@ -176,7 +174,7 @@ struct OpenClawAboutView: View {
 
     private var hero: some View {
         VStack(spacing: dp(10)) {
-            OpenClawAboutMark()
+            OpenClawMark()
                 .frame(width: dp(DeviceWord.isMac ? 64 : 56), height: dp(DeviceWord.isMac ? 64 : 56))
             Text("OpenClaw")
                 .font(Font.hq(.title2, weight: .bold))
@@ -275,44 +273,6 @@ struct OpenClawAboutView: View {
                 }
             }
         }
-    }
-}
-
-/// A small drawn mark for the head of About (the app carries no OpenClaw artwork): OpenClaw's mascot as the web page
-/// draws it, a round body with a small claw at each side, two short antennae and two eyes, in the look's accent.
-private struct OpenClawAboutMark: View {
-    var body: some View {
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            let ink = OCColor.accent
-            ZStack {
-                // Antennae: two short strokes leaning out from the top of the body.
-                Path { path in
-                    path.move(to: CGPoint(x: side * 0.42, y: side * 0.22))
-                    path.addLine(to: CGPoint(x: side * 0.36, y: side * 0.08))
-                    path.move(to: CGPoint(x: side * 0.58, y: side * 0.22))
-                    path.addLine(to: CGPoint(x: side * 0.64, y: side * 0.08))
-                }
-                .stroke(ink, style: StrokeStyle(lineWidth: side * 0.05, lineCap: .round))
-                // Claws at mid-height, half tucked behind the body.
-                Circle().fill(ink).frame(width: side * 0.2, height: side * 0.2).position(x: side * 0.12, y: side * 0.56)
-                Circle().fill(ink).frame(width: side * 0.2, height: side * 0.2).position(x: side * 0.88, y: side * 0.56)
-                // Body
-                Circle().fill(ink).frame(width: side * 0.7, height: side * 0.7).position(x: side * 0.5, y: side * 0.56)
-                // Eyes in the upper half: the page's colour with a small glint.
-                ForEach([0.4, 0.6], id: \.self) { x in
-                    Circle().fill(OCColor.page).frame(width: side * 0.13, height: side * 0.13)
-                        .overlay(alignment: .topTrailing) {
-                            Circle().fill(Color.hqLabel).frame(width: side * 0.045, height: side * 0.045)
-                                .offset(x: -side * 0.015, y: side * 0.015)
-                        }
-                        .position(x: side * x, y: side * 0.46)
-                }
-            }
-            .frame(width: side, height: side)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .accessibilityHidden(true)
     }
 }
 

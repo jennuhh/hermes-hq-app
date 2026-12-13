@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 @testable import HermesHQNative
@@ -27,6 +28,64 @@ import UIKit
             #expect(ScrollBarLane.height == 0)
             scroll.removeFromSuperview()
         }
+    }
+
+    /// `UICollectionView` overrides `didMoveToWindow` without calling `UIScrollView.didMoveToWindow`, so primary
+    /// list pages (Bots, Sessions, Jobs, Tasks, Artifacts, More) and SwiftUI `List`/`ScrollView` must hide
+    /// indicators from init and after window attachment without anyone explicitly touching the setter.
+    @Test func collectionTableTextAndSwiftUIScrollViewsHideBarsWithoutExplicitSetter() throws {
+        ScrollBarHider.install()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let collection = UICollectionView(frame: CGRect(x: 0, y: 0, width: 400, height: 800),
+                                          collectionViewLayout: UICollectionViewFlowLayout())
+        let table = UITableView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), style: .insetGrouped)
+        let text = UITextView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let views: [UIScrollView] = [collection, table, text]
+        for view in views {
+            #expect(!view.showsVerticalScrollIndicator)
+            #expect(!view.showsHorizontalScrollIndicator)
+            root.view.addSubview(view)
+            view.layoutIfNeeded()
+            #expect(!view.showsVerticalScrollIndicator)
+            #expect(!view.showsHorizontalScrollIndicator)
+            view.removeFromSuperview()
+        }
+
+        let host = UIHostingController(rootView: List(0..<30, id: \.self) { Text("Row \($0)") })
+        host.view.frame = window.bounds
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        host.view.layoutIfNeeded()
+        var foundScroll = false
+        func check(_ view: UIView) {
+            if let sv = view as? UIScrollView {
+                foundScroll = true
+                #expect(!sv.showsVerticalScrollIndicator)
+                #expect(!sv.showsHorizontalScrollIndicator)
+            }
+            for child in view.subviews { check(child) }
+        }
+        check(host.view)
+        #expect(foundScroll)
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+    }
+
+    @Test func webPageThemesHideScrollBars() {
+        let traits = UITraitCollection(userInterfaceStyle: .dark)
+        let htmlCSS = HTMLPageSheet.preludeCSS(traits)
+        let pluginCSS = PluginPageTheme.css(traits)
+        #expect(htmlCSS.contains("scrollbar-width:none"))
+        #expect(htmlCSS.contains("::-webkit-scrollbar"))
+        #expect(pluginCSS.contains("scrollbar-width:none"))
+        #expect(pluginCSS.contains("::-webkit-scrollbar"))
     }
 
     /// A code line wider than the card still scrolls sideways and keeps symmetric vertical padding with no empty

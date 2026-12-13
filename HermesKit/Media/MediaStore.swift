@@ -9,6 +9,7 @@
 
 import Foundation
 import CryptoKit
+import Darwin
 import Synchronization
 import UIKit
 
@@ -19,6 +20,25 @@ nonisolated final class MediaStore: @unchecked Sendable {
 
     let root: URL
     private let lock = NSLock()
+    // Serialize final moves and sign-out. Old stores can never recreate a retired root.
+    private let writer = NSLock()
+    private var retired = false
+
+    @concurrent func lookupOriginal(_ key: String) async -> URL? { cachedOriginal(key) }
+    @concurrent func lookupFile(_ key: String, name: String) async -> URL? { cachedFile(key, name: name) }
+
+    func retire() {
+        writer.lock()
+        defer { writer.unlock() }
+        retired = true
+        purge()
+    }
+
+    func writePoster(_ body: () -> Void) {
+        writer.lock()
+        defer { writer.unlock() }
+        if !retired { body() }
+    }
     private var trimScheduled = false
     /// [battery] Paths whose mtime was already bumped this hour, avoiding a metadata write on every cached read.
     private var touchedAt: [String: TimeInterval] = [:]
@@ -69,11 +89,14 @@ nonisolated final class MediaStore: @unchecked Sendable {
     /// Copies (or moves) a local file in as `key`'s original (your sent photo, spec §6.4 step 7).
     @discardableResult
     func seedOriginal(_ key: String, from source: URL, move: Bool = false) -> Bool {
+        writer.lock()
+        defer { writer.unlock() }
+        guard !retired else { return false }
         let target = originalURL(key)
         do {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: target)
-            if move { try FileManager.default.moveItem(at: source, to: target) } else { try FileManager.default.copyItem(at: source, to: target) }
+            try installCopy(from: source, at: target)
+            if move && source != target { try? FileManager.default.removeItem(at: source) }
             scheduleTrim()
             return true
         } catch {
@@ -81,17 +104,56 @@ nonisolated final class MediaStore: @unchecked Sendable {
         }
     }
 
-    /// A temporary path next to the original for a download in flight (renamed into place when complete).
+    // All account stores in this process share the prefix, even if a client is
+    // replaced mid-transfer. Old versions used an unprefixed hash and UUID.
+    private static let partialPrefix = UUID().uuidString + "-"
+    private var partialDirectory: URL { root.appending(path: "partial", directoryHint: .isDirectory) }
+
     func partialURL(_ key: String) -> URL {
-        root.appending(path: "partial", directoryHint: .isDirectory).appending(path: Self.hash(key) + "-" + UUID().uuidString)
+        partialDirectory.appending(path: Self.partialPrefix + Self.hash(key) + "-" + UUID().uuidString)
+    }
+
+    /// Run once when the account's store opens. Only abandoned files older than a
+    /// day qualify. Active transfers stay protected regardless of their timestamp.
+    func removeStalePartials(now: Date = Date()) {
+        writer.lock()
+        defer { writer.unlock() }
+        guard !retired else { return }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: partialDirectory,
+                                                                      includingPropertiesForKeys: Array(keys)) else { return }
+        for url in files where !url.lastPathComponent.hasPrefix(Self.partialPrefix) {
+            guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
+                  info.isSymbolicLink != true, let date = info.contentModificationDate,
+                  now.timeIntervalSince(date) >= 86_400 else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Both paths are inside the cache volume. rename replaces the directory
+    /// entry atomically and leaves a readable kept copy if installation fails.
+    private static func replace(_ partial: URL, at target: URL) throws {
+        guard Darwin.rename(partial.path, target.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private func installCopy(from source: URL, at target: URL) throws {
+        let partial = partialURL(target.lastPathComponent)
+        try FileManager.default.createDirectory(at: partialDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try FileManager.default.copyItem(at: source, to: partial)
+        try Self.replace(partial, at: target)
     }
 
     func adoptDownloaded(_ partial: URL, as key: String) -> URL? {
+        writer.lock()
+        defer { writer.unlock() }
+        guard !retired else { return nil }
         let target = originalURL(key)
         do {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.moveItem(at: partial, to: target)
+            try Self.replace(partial, at: target)
             scheduleTrim()
             return target
         } catch {
@@ -116,11 +178,13 @@ nonisolated final class MediaStore: @unchecked Sendable {
 
     @discardableResult
     func seedFile(_ key: String, name: String, from source: URL) -> URL? {
+        writer.lock()
+        defer { writer.unlock() }
+        guard !retired else { return nil }
         let target = fileURL(key, name: name)
         do {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.copyItem(at: source, to: target)
+            try installCopy(from: source, at: target)
             scheduleTrim()
             return target
         } catch {
@@ -129,11 +193,13 @@ nonisolated final class MediaStore: @unchecked Sendable {
     }
 
     func adoptDownloadedFile(_ partial: URL, as key: String, name: String) -> URL? {
+        writer.lock()
+        defer { writer.unlock() }
+        guard !retired else { return nil }
         let target = fileURL(key, name: name)
         do {
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.moveItem(at: partial, to: target)
+            try Self.replace(partial, at: target)
             scheduleTrim()
             return target
         } catch {
@@ -167,7 +233,9 @@ nonisolated final class MediaStore: @unchecked Sendable {
         if touchedAt.count > 2048 { touchedAt.removeAll(keepingCapacity: true) }
         touchedAt[path] = now
         lock.unlock()
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
+        }
     }
 
     /// Something was written under the root by another writer (the inline store): trim soon.
@@ -200,6 +268,10 @@ nonisolated final class MediaStore: @unchecked Sendable {
         var entries: [(url: URL, size: Int64, date: Date, bigPreview: Bool)] = []
         var total: Int64 = 0
         for case let url as URL in walker {
+            if url.deletingLastPathComponent() == root && url.lastPathComponent == "partial" {
+                walker.skipDescendants()
+                continue
+            }
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
             let size = Int64(values.fileSize ?? 0)
             let date = values.contentModificationDate ?? .distantPast
@@ -309,7 +381,15 @@ nonisolated final class InlineMediaStore: @unchecked Sendable {
 /// Decoded images for display, by key and pixel bucket (spec §8.1: 64 MB of cost, emptied on memory warnings).
 @MainActor final class MediaMemoryCache {
     static let shared = MediaMemoryCache()
-    private let cache = NSCache<NSString, UIImage>()
+    private final class Bitmap {
+        let image: UIImage
+        let dimensions: (Int, Int)?
+        init(_ image: UIImage, dimensions: (Int, Int)?) {
+            self.image = image
+            self.dimensions = dimensions
+        }
+    }
+    private let cache = NSCache<NSString, Bitmap>()
     private var observer: NSObjectProtocol?
 
     init() {
@@ -329,20 +409,29 @@ nonisolated final class InlineMediaStore: @unchecked Sendable {
     /// The best cached image for `key` at `bucket` or larger (a smaller one is better than a placeholder: `fallback`).
     func image(_ key: String, bucket: Int, fallback: Bool = true) -> UIImage? {
         for b in Self.buckets where b >= bucket {
-            if let hit = cache.object(forKey: Self.cacheKey(key, b)) { return hit }
+            if let hit = cache.object(forKey: Self.cacheKey(key, b)) { return hit.image }
         }
         guard fallback else { return nil }
         for b in Self.buckets.reversed() where b < bucket {
-            if let hit = cache.object(forKey: Self.cacheKey(key, b)) { return hit }
+            if let hit = cache.object(forKey: Self.cacheKey(key, b)) { return hit.image }
         }
         return nil
     }
 
-    func exact(_ key: String, bucket: Int) -> UIImage? { cache.object(forKey: Self.cacheKey(key, bucket)) }
+    func exact(_ key: String, bucket: Int) -> UIImage? { cache.object(forKey: Self.cacheKey(key, bucket))?.image }
 
-    func set(_ image: UIImage, key: String, bucket: Int) {
+    func loaded(_ key: String, bucket: Int) -> MediaLoader.Loaded? {
+        for size in Self.buckets where size >= bucket {
+            if let hit = cache.object(forKey: Self.cacheKey(key, size)), let (w, h) = hit.dimensions {
+                return MediaLoader.Loaded(image: hit.image, pixelWidth: w, pixelHeight: h)
+            }
+        }
+        return nil
+    }
+
+    func set(_ image: UIImage, key: String, bucket: Int, dimensions: (Int, Int)? = nil) {
         let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
-        cache.setObject(image, forKey: Self.cacheKey(key, bucket), cost: cost)
+        cache.setObject(Bitmap(image, dimensions: dimensions), forKey: Self.cacheKey(key, bucket), cost: cost)
     }
 
     func removeAll() { cache.removeAllObjects() }

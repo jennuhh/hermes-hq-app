@@ -29,17 +29,18 @@ extension PluginCatalogEntry {
         addsPage: true, setupNote: "It stays off until you turn it on in Settings › Proactivity (Beta).")
 
     nonisolated static let gbrainPluginName = "hermes-hq-gbrain"
-    nonisolated static let gbrainDisclosure = "Reads your local GBrain knowledge graph when you browse or when a bot queries it; bot writes and automatic 1:1 recall are off until you turn them on. Nothing is sent anywhere except to the model your bot already uses."
+    // Keep the original dashboard row ID so saved Quick Actions follow the permanent destination.
+    nonisolated static let gbrainRowID = "plugin-page." + gbrainPluginName
+    nonisolated static let gbrainDisclosure = "The bot can search and read GBrain. Results may be sent to its model. GBrain may use its configured providers for hybrid search and sync. Bot writes and automatic recall are off by default."
 
     static let gbrain = hq(
         name: gbrainPluginName, title: "GBrain", category: .memory, beta: true, requiresHermes: ">=0.22",
         description: """
-        Browse, search and recall from your local GBrain knowledge graph right inside Hermes HQ, and give your bots \
-        read-only (or opt-in read/write) access to your brain pages, timeline, backlinks and saved facts. Also works \
-        as an optional read-only background source during check-ins.
+        Search your knowledge base, follow links between pages and recall saved facts. \
+        This plugin connects HQ to GBrain on the computer running Hermes.
         """ + " Disclosure — " + gbrainDisclosure,
         tools: ["gbrain_query", "gbrain_get_page", "gbrain_recall", "gbrain_remember", "gbrain_put_page"],
-        addsPage: true, setupNote: "Open it from More › Plugin Pages › GBrain. Bot writes and auto-recall stay off until you turn them on.")
+        addsPage: true, setupNote: "GBrain must also be installed and initialized on the computer running Hermes. Open GBrain in HQ for setup instructions.")
 
     private static func hq(name: String, title: String, category: PluginCatalogCategory, beta: Bool, requiresHermes: String,
                            description: String, tools: [String], addsPage: Bool, setupNote: String?) -> PluginCatalogEntry {

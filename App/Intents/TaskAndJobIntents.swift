@@ -73,6 +73,7 @@ struct AddTaskIntent: AppIntent {
         "Add a task to your Tasks list without opening HQ. Pick a bot to have it help, or leave Bot empty for a task of your own.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Title") var taskTitle: String
     @Parameter(title: "Bot") var bot: VoiceNoteBot?
@@ -150,6 +151,7 @@ struct GetTasksIntent: AppIntent {
         "Get your open tasks from HQ, optionally filtered by view or search text.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "View", default: .today) var view: ShortcutTasksFilter
     @Parameter(title: "Search") var query: String?
@@ -179,6 +181,7 @@ struct CompleteTaskIntent: AppIntent {
         "Mark an open task done in HQ by its title or ID.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Task") var taskName: String
 
@@ -300,6 +303,7 @@ struct RunJobIntent: AppIntent {
         "Run one of your jobs now, without opening HQ. Its schedule doesn’t change. Turn on Wait for Result to get what the run wrote for the next action.",
         categoryName: "Jobs")
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Job") var job: ShortcutJob
     @Parameter(title: "Wait for Result", default: true) var waitForResult: Bool

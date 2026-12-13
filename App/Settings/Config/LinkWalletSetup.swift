@@ -23,12 +23,52 @@ import UIKit
     @ObservationIgnored var pause: Duration = .milliseconds(1500)
     @ObservationIgnored private var job: String?
     @ObservationIgnored private var run: Task<Void, Never>?
+    @ObservationIgnored private let boundAccountId: String? = LinkWalletModel.activeAccountId
+    @ObservationIgnored private let boundEpoch: Int = LinkWalletModel.accountEpoch
 
-    static var known = LinkWalletWire.Status()
+    private static var activeAccountId: String?
+    private static var knownByAccount: [String: LinkWalletWire.Status] = [:]
+    private static var anonymousKnown = LinkWalletWire.Status()
+    private static var accountEpoch = 0
+
+    static var known: LinkWalletWire.Status {
+        get {
+            if let activeAccountId { return knownByAccount[activeAccountId] ?? LinkWalletWire.Status() }
+            return anonymousKnown
+        }
+        set {
+            if let activeAccountId { knownByAccount[activeAccountId] = newValue }
+            else { anonymousKnown = newValue }
+        }
+    }
+
+    static func setActiveAccount(_ accountId: String?) {
+        guard activeAccountId != accountId else { return }
+        activeAccountId = accountId
+        anonymousKnown = LinkWalletWire.Status()
+        accountEpoch += 1
+    }
+
+    /// Clears cached Link wallet state on sign-out, account switch, or gateway removal.
+    static func reset(accountId: String? = nil) {
+        if let accountId {
+            knownByAccount[accountId] = nil
+            if activeAccountId == accountId { accountEpoch += 1 }
+        } else {
+            activeAccountId = nil
+            anonymousKnown = LinkWalletWire.Status()
+            accountEpoch += 1
+        }
+    }
 
     static func status(call: PushRegistrar.Call? = PushRegistrar.shared.call) async -> LinkWalletWire.Status {
         guard let call else { return LinkWalletWire.Status() }
+        let expectedAccount = activeAccountId
+        let expectedEpoch = accountEpoch
         let answer = await call(LinkWalletWire.route, "GET", nil)
+        guard activeAccountId == expectedAccount, accountEpoch == expectedEpoch else {
+            return LinkWalletWire.Status()
+        }
         guard answer.status == 200 else {
             if answer.status == 404 { known = LinkWalletWire.Status() }
             return answer.status == 404 ? LinkWalletWire.Status() : known
@@ -39,7 +79,12 @@ import UIKit
 
     static func addCardURL(call: PushRegistrar.Call? = PushRegistrar.shared.call) async -> URL {
         guard let call else { return known.manageURL ?? LinkWalletWire.defaultManageURL }
+        let expectedAccount = activeAccountId
+        let expectedEpoch = accountEpoch
         let answer = await call(LinkWalletWire.route + "/add-card", "POST", [:])
+        guard activeAccountId == expectedAccount, accountEpoch == expectedEpoch else {
+            return LinkWalletWire.defaultManageURL
+        }
         if answer.status == 200, let url = LinkWalletWire.safeLinkURL(answer.body?["url"] as? String) {
             return url
         }
@@ -48,8 +93,10 @@ import UIKit
 
     static func disconnect(call: PushRegistrar.Call? = PushRegistrar.shared.call) async -> Bool {
         guard let call else { return false }
+        let expectedAccount = activeAccountId
+        let expectedEpoch = accountEpoch
         let answer = await call(LinkWalletWire.route, "DELETE", nil)
-        if answer.status == 200 {
+        if answer.status == 200, activeAccountId == expectedAccount, accountEpoch == expectedEpoch {
             known.authenticated = false
             known.cards = []
         }
@@ -138,10 +185,12 @@ import UIKit
         case .authorize(let url, let phrase):
             phase = .authorize(url: url, phrase: phrase)
         case .done(let cards, let manageURL):
-            Self.known.authenticated = true
-            Self.known.cliInstalled = true
-            Self.known.cards = cards
-            if let manageURL { Self.known.manageURL = manageURL }
+            if Self.activeAccountId == boundAccountId, Self.accountEpoch == boundEpoch {
+                Self.known.authenticated = true
+                Self.known.cliInstalled = true
+                Self.known.cards = cards
+                if let manageURL { Self.known.manageURL = manageURL }
+            }
             AppLog.note("vault", "Stripe Link connected (\(cards.count) card(s))")
             phase = .done(cards: cards, manageURL: manageURL ?? LinkWalletWire.defaultManageURL)
         case .failed(let why, let code):

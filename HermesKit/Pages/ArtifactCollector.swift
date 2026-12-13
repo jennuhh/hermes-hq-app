@@ -94,7 +94,11 @@ nonisolated enum ArtifactCollector {
         return String(href.dropFirst("#media:".count)).removingPercentEncoding
     }
 
-    private static func decodeMediaHref(_ value: String) -> String { mediaPathFromHref(value) ?? value }
+    private static func decodeMediaHref(_ value: String) -> String {
+        let destination = mediaPathFromHref(value) ?? value
+        if SandboxFileLink.matches(destination) { return SandboxFileLink.path(destination) ?? "" }
+        return destination
+    }
 
     private static func unquoteMediaValue(_ value: String) -> String {
         let trimmed = value.pgTrim

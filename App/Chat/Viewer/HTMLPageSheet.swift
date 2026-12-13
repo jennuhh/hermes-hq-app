@@ -82,6 +82,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     private var commentItem: UIBarButtonItem?
     private var moreItem: UIBarButtonItem?
     private var modeControl: UISegmentedControl?
+    /// [artifact-ask] Inline bottom Ask bar to question or edit the open page with its bot.
+    private var askBar: ArtifactAskBar?
     /// The ink that reads on the page's own colour (`inkBar`): the Source view takes it too.
     private var pageInk: UIUserInterfaceStyle = .unspecified
     private let status = UILabel()
@@ -94,6 +96,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     private(set) var pendingUpdateURL: URL?
     private var checkingUpdate = false
     private var lastIntent = Date.distantPast
+    private var confirmingPrompt = false
     private var waitingForReply = false
     /// The theme key the page was handed (`themeKey`), so a change of look or mode hands it the new one.
     private var handedThemeKey: String?
@@ -324,8 +327,10 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let content = config.userContentController
+        content.addUserScript(WebSandboxPolicy.cspMetaUserScript())
         content.addUserScript(WKUserScript(source: prelude(traits, talks: handler != nil), injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
+        WebSandboxPolicy.harden(content, addCSPScript: false)
         if let handler { content.add(WeakHandler(handler), name: "hermes") }
         let web = WKWebView(frame: .zero, configuration: config)
         if traits.userInterfaceStyle != .unspecified { web.overrideUserInterfaceStyle = traits.userInterfaceStyle }
@@ -391,8 +396,10 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         if traits.userInterfaceStyle != .unspecified { web.overrideUserInterfaceStyle = traits.userInterfaceStyle }
         let content = web.configuration.userContentController
         content.removeAllUserScripts()
+        content.addUserScript(WebSandboxPolicy.cspMetaUserScript())
         content.addUserScript(WKUserScript(source: prelude(traits, talks: handler != nil), injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
+        WebSandboxPolicy.harden(content, addCSPScript: false)
         if let handler { content.add(WeakHandler(handler), name: "hermes") }
         // [battery] Don't automatically spawn another idle spare WebContent process on open — Tiles prewarms on demand.
         return web
@@ -423,16 +430,41 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         skeleton.compact = false
         skeleton.over = tile?.backdrop
         view.addSubview(skeleton)
+        let safe = view.safeAreaLayoutGuide
+        if canAsk {
+            let bar = ArtifactAskBar(botName: tile?.botName ?? source?.botName)
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.onSend = { [weak self] question in self?.ask(question) }
+            view.addSubview(bar)
+            askBar = bar
+            let barFill = bar.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -dp(24))
+            barFill.priority = UILayoutPriority(999)
+            #if targetEnvironment(macCatalyst)
+            let barBottom = bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -dp(8))
+            #else
+            let barBottom = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8))
+            #endif
+            NSLayoutConstraint.activate([
+                bar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                barFill,
+                bar.widthAnchor.constraint(lessThanOrEqualToConstant: dp(760)),
+                bar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(12)),
+                bar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(12)),
+                barBottom,
+            ])
+        }
+        let webBottom = askBar.map { webBox.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(8)) }
+            ?? webBox.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         NSLayoutConstraint.activate([
             skeleton.topAnchor.constraint(equalTo: webBox.topAnchor),
             skeleton.bottomAnchor.constraint(equalTo: webBox.bottomAnchor),
-            skeleton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            { let c = skeleton.widthAnchor.constraint(equalTo: view.widthAnchor); c.priority = .defaultHigh; return c }(),
+            skeleton.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            { let c = skeleton.widthAnchor.constraint(equalTo: safe.widthAnchor); c.priority = .defaultHigh; return c }(),
             skeleton.widthAnchor.constraint(lessThanOrEqualToConstant: dp(860)),
-            webBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            webBox.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            webBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webBox.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webBox.topAnchor.constraint(equalTo: safe.topAnchor),
+            webBottom,
+            webBox.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            webBox.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
         ])
         webView = web
         // Not loaded yet: the sheet takes the app's own look (Appearance, a skin) only once it is on screen, and a
@@ -483,17 +515,19 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         updatePill.contentView.addSubview(updateButton)
         view.addSubview(updatePill)
 
+        let statusBottom = askBar.map { statusBar.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(8)) }
+            ?? statusBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -dp(12))
         NSLayoutConstraint.activate([
-            statusBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
-            statusBar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
+            statusBar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            statusBottom,
+            statusBar.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -dp(32)),
             status.leadingAnchor.constraint(equalTo: statusBar.contentView.leadingAnchor, constant: dp(14)),
             status.trailingAnchor.constraint(equalTo: statusBar.contentView.trailingAnchor, constant: -dp(14)),
             status.topAnchor.constraint(equalTo: statusBar.contentView.topAnchor, constant: dp(8)),
             status.bottomAnchor.constraint(equalTo: statusBar.contentView.bottomAnchor, constant: -dp(8)),
-            updatePill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            updatePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(10)),
-            updatePill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
+            updatePill.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            updatePill.topAnchor.constraint(equalTo: safe.topAnchor, constant: dp(10)),
+            updatePill.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -dp(32)),
             updateButton.leadingAnchor.constraint(equalTo: updatePill.contentView.leadingAnchor),
             updateButton.trailingAnchor.constraint(equalTo: updatePill.contentView.trailingAnchor),
             updateButton.topAnchor.constraint(equalTo: updatePill.contentView.topAnchor),
@@ -634,6 +668,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         let content = webView.configuration.userContentController
         content.removeAllUserScripts()
+        content.addUserScript(WebSandboxPolicy.cspMetaUserScript())
         content.addUserScript(WKUserScript(source: Self.prelude(traitCollection, talks: talks), injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         guard painted else { load(); return }
@@ -651,18 +686,25 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
     }
 
+    private var pageLoad: Task<Void, Never>?
+
     private func load() {
         // The first load waits for the theme (`handTheme`); a tile still being read loads when it lands (`readTile`).
         guard handedThemeKey != nil, let file, let webView else { return }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "HQDebugPageSkeleton") { return }   // the wait, held for a picture
         #endif
-        guard painted else { webView.loadPageFile(file); return }
-        // [tiles] Drawn again in place: where it was scrolled is put back once it has drawn (`didFinish`).
-        webView.evaluateJavaScript("[scrollX, scrollY]") { [weak self, weak webView] value, _ in
-            guard let self, let webView, let file = self.file else { return }
-            if let at = value as? [Double], at.contains(where: { $0 > 0 }) { self.keptScroll = at }
-            webView.loadPageFile(file)
+        pageLoad?.cancel()
+        let restoreScroll = painted
+        pageLoad = Task { [weak self, weak webView] in
+            let bytes = await PageEncoding.prepare(file)
+            guard !Task.isCancelled, let self, let webView, self.webView === webView, self.file == file else { return }
+            if restoreScroll {
+                let position = try? await webView.evaluateJavaScript("[scrollX, scrollY]")
+                guard !Task.isCancelled, self.webView === webView, self.file == file else { return }
+                if let at = position as? [Double], at.contains(where: { $0 > 0 }) { self.keptScroll = at }
+            }
+            webView.loadPageFile(file, utf8: bytes)
         }
     }
 
@@ -940,9 +982,9 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         view.insertSubview(text, aboveSubview: webBox)
         NSLayoutConstraint.activate([
             text.topAnchor.constraint(equalTo: webBox.topAnchor),
-            text.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            text.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            text.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            text.bottomAnchor.constraint(equalTo: webBox.bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
         ])
         sourceView = text
         return text
@@ -1019,15 +1061,44 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
     }
 
-    // MARK: Comment
+    // MARK: Ask & Comment
 
+    /// The page has a bot to answer questions or edit it (an earlier version of a tile is read-only).
+    private var canAsk: Bool { tile?.version == nil && (source?.comment != nil || tile?.send != nil || source?.send != nil) }
     /// The page has someone to hear a comment: the chat it was opened from, or its tile's bot.
     private var canComment: Bool { tile?.version == nil && (source?.comment != nil || tile?.send != nil) }
     /// [tile-chats] Comment is under ⋯, not on the bar: the tile's chat button took its place.
     private var commentsUnderMore: Bool { tile?.version == nil && tile?.openChat != nil }
 
+    private func ask(_ question: String) {
+        let name = file?.lastPathComponent ?? tile?.fileName ?? "the page"
+        let message = ArtifactAskBar.message(question, file: name, path: source?.path, isPage: true)
+        var sent = true
+        if let send = tile?.send {
+            sent = send(message.text, self) { [weak self] in
+                guard let self, self.waitingForReply else { return }
+                self.waitingForReply = false
+                self.readAgain(note: "Updated")
+            }
+        } else if let comment = source?.comment {
+            comment(message.text, message.display)
+        } else if let send = source?.send {
+            send(message.text)
+        } else {
+            sent = false
+        }
+        guard sent else {
+            show("Couldn’t send your message", for: 3)
+            return
+        }
+        AppLog.trace("chatui", "html page ask sent (\(question.count) chars)")
+        waitingForReply = true
+        show("Sent to \(tile?.botName ?? source?.botName ?? "the bot") · the page updates when it answers")
+    }
+
     private func setCommenting(_ on: Bool) {
         guard on != commenting, !on || (painted && !showsSource) else { return }
+        if on { askBar?.dismissKeyboard() }
         commenting = on
         Haptics.play(.selection)
         commentItem?.isSelected = on
@@ -1140,9 +1211,28 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
 
     /// True when a `window.hermes.send(...)` prompt attempts to spoof internal card-approval or system wire markers.
     nonisolated static func isForbiddenPrompt(_ prompt: String) -> Bool {
-        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.hasPrefix("[hermes hq ") || lower.hasPrefix("[system:") || lower.hasPrefix("[system]")
-            || lower.hasPrefix("[system note:") || lower.hasPrefix("[runtime note:")
+        // Strip leading whitespace, ASCII control chars, and Unicode invisible/bidi formatting characters before checking.
+        let cleanedScalars = prompt.unicodeScalars.drop { scalar in
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { return true }
+            if scalar.value < 0x20 || scalar.value == 0x7F { return true }
+            switch scalar.value {
+            case 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2069, 0xFEFF: return true
+            default: return false
+            }
+        }
+        let lower = String(String.UnicodeScalarView(cleanedScalars)).lowercased()
+        let forbiddenPrefixes = [
+            "[hermes hq ",
+            "[system:",
+            "[system]",
+            "[system note:",
+            "[runtime note:",
+            "[tool:",
+            "[tool result:",
+            "[developer:",
+            "[assistant:",
+        ]
+        return forbiddenPrefixes.contains { lower.hasPrefix($0) }
     }
 
     // MARK: Talk-back
@@ -1166,23 +1256,50 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         // Rejected, never cut: a sliced payload reaches the bot as garbage while the page thinks it sent.
         guard prompt.count <= Self.maxIntentLength else { ack(false, "too_long"); return }
+        guard !confirmingPrompt else { ack(false, "busy"); return }
         guard Date().timeIntervalSince(lastIntent) >= Self.intentGap else { ack(false, "throttled"); return }
-        lastIntent = Date()
-        if let send = tile?.send {
-            // [live-tiles] As the tile: its bot rewrites the file, read again when it's done.
-            let sent = send(prompt, self) { [weak self] in
-                guard let self, self.waitingForReply else { return }
-                self.waitingForReply = false
-                self.readAgain(note: "Updated")
+
+        // SECURITY: Always require explicit user confirmation showing the exact prompt text and page/bot context
+        // before dispatching `window.hermes.send(...)` from an HTML page.
+        confirmingPrompt = true
+        let botName = tile?.botName ?? source?.botName ?? "the bot"
+        let pageLabel = tile?.name ?? title ?? file?.lastPathComponent ?? "This page"
+        let alert = UIAlertController(
+            title: "Send Message to \(botName)?",
+            message: "“\(pageLabel)” wants to send this message:\n\n\(prompt)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            self?.confirmingPrompt = false
+            ack(false, "declined")
+        })
+        alert.addAction(UIAlertAction(title: "Send", style: .default) { [weak self] _ in
+            guard let self else { ack(false, "undelivered"); return }
+            self.confirmingPrompt = false
+            self.lastIntent = Date()
+            if let send = self.tile?.send {
+                // [live-tiles] As the tile: its bot rewrites the file, read again when it's done.
+                let sent = send(prompt, self) { [weak self] in
+                    guard let self, self.waitingForReply else { return }
+                    self.waitingForReply = false
+                    self.readAgain(note: "Updated")
+                }
+                guard sent else { ack(false, "undelivered"); return }
+            } else {
+                self.source?.send?(prompt)
             }
-            guard sent else { ack(false, "undelivered"); return }
+            AppLog.trace("chatui", "html page sent a confirmed prompt (\(prompt.count) chars)")
+            self.waitingForReply = true
+            self.show("Sent to \(botName) · the page updates when it answers")
+            ack(true)
+        })
+        let presenter = presentedViewController == nil ? self : FailureAlert.topmost(self)
+        if let presenter, presenter.presentedViewController == nil {
+            presenter.present(alert, animated: true)
         } else {
-            source?.send?(prompt)
+            confirmingPrompt = false
+            ack(false, "undelivered")
         }
-        AppLog.trace("chatui", "html page sent a hidden prompt (\(prompt.count) chars)")
-        waitingForReply = true
-        show("Sent to \(tile?.botName ?? source?.botName ?? "the bot") · the page updates when it answers")
-        ack(true)
     }
 
     // MARK: Navigation
@@ -1191,12 +1308,13 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         // The page itself (and its own #anchors) loads here; any other address opens outside it.
-        if url.isFileURL, let target = file, url.standardizedFileURL.path == target.standardizedFileURL.path {
+        if url.isFileURL, let target = file,
+           url.resolvingSymlinksInPath().standardizedFileURL.path == target.resolvingSymlinksInPath().standardizedFileURL.path {
             decisionHandler(.allow)
             return
         }
         if action.navigationType == .linkActivated { LinkOpener.open(url, from: self) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
+        decisionHandler(.cancel)
     }
 
     /// The bands above and below the page's window take the page's own background (a grey tile page in a white sheet).
@@ -1338,7 +1456,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         :where(input,select,textarea,button){font:inherit;color:inherit}\
         :where(label:has(>input[type=checkbox],>input[type=radio])){display:inline-flex;align-items:baseline;gap:.4em}\
         :where(a){color:var(--accent)}:where(pre){white-space:pre-wrap}\
-        :where(hr){border:0;border-top:1px solid var(--border)}:where(iframe){max-width:100%;border:0}
+        :where(hr){border:0;border-top:1px solid var(--border)}:where(iframe){max-width:100%;border:0}\
+        *{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
         """
     }
 
@@ -1436,12 +1555,21 @@ final class PageLinkGuard: NSObject, WKNavigationDelegate {
         self.host = host
     }
 
+    nonisolated static func allowsFileURL(_ url: URL, matching file: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        return url.resolvingSymlinksInPath().standardizedFileURL.path
+            == file.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if url.isFileURL, url.standardizedFileURL.path == file.standardizedFileURL.path { decisionHandler(.allow); return }
+        if Self.allowsFileURL(url, matching: file) {
+            decisionHandler(.allow)
+            return
+        }
         if action.navigationType == .linkActivated, let host { LinkOpener.open(url, from: host) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
+        decisionHandler(.cancel)
     }
 }
 

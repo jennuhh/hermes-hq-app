@@ -7,6 +7,7 @@ using Hermes.Core.Sessions;
 using Hermes.Core.Transcripts;
 using HermesHQ.Controls;
 using HermesHQ.Features.Coding;
+using HermesHQ.Features.Workspace;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -23,8 +24,8 @@ namespace HermesHQ.Features.Transcript;
 /// Helpers lists the turn's subagents; Files shows the chat's folder; Chats lists every chat of the bot (`BotChatsPanel`).
 public sealed class ChatInspector : IDisposable
 {
-    public enum Tab { Info, Steps, Files, Helpers, Chats }
-    private static readonly string[] Titles = ["Info", "Steps", "Files", "Helpers", "Chats"];
+    public enum Tab { Info, Steps, Files, Helpers, Chats, Browser, Terminal, Review }
+    private static readonly string[] Titles = ["Info", "Steps", "Files", "Helpers", "Chats", "Browser", "Terminal", "Review"];
     private const string TabKey = "HQMacInspectorTab";
     private static readonly ConditionalWeakTable<FrameworkElement, ChatInspector> Owners = new();
 
@@ -33,6 +34,21 @@ public sealed class ChatInspector : IDisposable
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
     private readonly Grid _root = new();
     private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly ScrollViewer _strip = new()
+    {
+        HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+        VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+    };
+    private readonly MenuFlyout _addMenu = new();
+    private readonly Button _hide = W.BarButton("\uE711", "Return to Chat", "inspector.hide");
+    private FrameworkElement? _browser;
+    private TerminalPage? _terminal;
+    private ChangesPage? _review;
+    private Action? _newBrowser;
+    public bool Expanded => _tab is Tab.Browser or Tab.Terminal or Tab.Review;
+    internal event Action? WidthChanged;
+    internal event Action? HideRequested;
+    internal void SetCompact(bool compact) => _hide.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
     private readonly ToggleButton[] _tabButtons = new ToggleButton[Titles.Length];
     private readonly ContentControl _page = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private Tab _tab;
@@ -71,7 +87,7 @@ public sealed class ChatInspector : IDisposable
         _session = session;
         _activity = activity;
         Owners.AddOrUpdate(_root, this);
-        _tab = Enum.TryParse<Tab>(FilePreferences.Shared.Get(TabKey), out var kept) ? kept : Tab.Info;
+        _tab = Enum.TryParse<Tab>(FilePreferences.Shared.Get(TabKey), out var kept) && kept is >= Tab.Info and <= Tab.Chats ? kept : Tab.Info;
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         foreach (var t in Enum.GetValues<Tab>())
@@ -83,13 +99,47 @@ public sealed class ChatInspector : IDisposable
             };
             AutomationProperties.SetAutomationId(button, $"mac.inspector.{t.ToString().ToLowerInvariant()}");
             var tab = t;
+            if (tab > Tab.Chats) button.Visibility = Visibility.Collapsed;
             button.Click += (_, _) => Show(tab);
             _tabButtons[(int)t] = button;
             _tabs.Children.Add(button);
         }
+        var header = new Grid { ColumnSpacing = 2 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _strip.Content = _tabs;
+        header.Children.Add(_strip);
+        var add = W.BarButton("\uE710", "Open in this panel", "inspector.add");
+        add.Flyout = _addMenu;
+        Grid.SetColumn(add, 1);
+        header.Children.Add(add);
+        SetCompact(false);
+        _hide.Click += (_, _) => HideRequested?.Invoke();
+        Grid.SetColumn(_hide, 2);
+        header.Children.Add(_hide);
+        foreach (var tool in new[] { Tab.Browser, Tab.Files, Tab.Terminal, Tab.Review })
+        {
+            var entry = new MenuFlyoutItem { Text = Titles[(int)tool] };
+            entry.Click += (_, _) => { if (tool == Tab.Browser) _newBrowser?.Invoke(); else Show(tool); };
+            _addMenu.Items.Add(entry);
+        }
+        _addMenu.Opening += (_, _) =>
+        {
+            while (_addMenu.Items.Count > 4) _addMenu.Items.RemoveAt(_addMenu.Items.Count - 1);
+            if (_strip.ScrollableWidth <= 0) return;
+            var jump = new MenuFlyoutSubItem { Text = "Switch Panel" };
+            foreach (var tool in Enum.GetValues<Tab>().Where(t => _tabButtons[(int)t].Visibility == Visibility.Visible))
+            {
+                var entry = new MenuFlyoutItem { Text = Titles[(int)tool], IsEnabled = tool != _tab };
+                entry.Click += (_, _) => Show(tool);
+                jump.Items.Add(entry);
+            }
+            _addMenu.Items.Add(jump);
+        };
         var bar = new Border
         {
-            Child = _tabs, Padding = new Thickness(8, 8, 8, 8),
+            Child = header, Padding = new Thickness(6, 6, 6, 6),
             BorderBrush = Res<Brush>("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(0, 0, 0, 1),
         };
         _root.Children.Add(bar);
@@ -100,10 +150,30 @@ public sealed class ChatInspector : IDisposable
         Refresh(force: true);
     }
 
+    internal void ConfigureBrowser(Action add) => _newBrowser = add;
+
+    internal void SetBrowser(FrameworkElement? browser)
+    {
+        if (_browser != null) _root.Children.Remove(_browser);
+        _browser = browser;
+        if (browser == null)
+        {
+            _tabButtons[(int)Tab.Browser].Visibility = Visibility.Collapsed;
+            if (_tab == Tab.Browser) Show(Tab.Info);
+            return;
+        }
+        Grid.SetRow(browser, 1);
+        _root.Children.Add(browser);
+        Show(Tab.Browser);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _newBrowser = null;
+        _terminal?.ClosePanel();
+        _review?.ClosePanel();
         StopCommandsPolling();
         DetachCodingStore();
     }
@@ -168,7 +238,9 @@ public sealed class ChatInspector : IDisposable
     {
         _tab = tab;
         _step = null;
-        FilePreferences.Shared.Set(TabKey, tab.ToString());
+        if (!Expanded) FilePreferences.Shared.Set(TabKey, tab.ToString());
+        else _tabButtons[(int)tab].Visibility = Visibility.Visible;
+        _tabButtons[(int)tab].StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         if (_tab == Tab.Info && _root.IsLoaded)
         {
             AttachCodingStore();
@@ -214,6 +286,26 @@ public sealed class ChatInspector : IDisposable
             StopCommandsPolling();
         }
 
+        if (_tab == Tab.Terminal && _terminal == null)
+        {
+            _terminal = new TerminalPage();
+            Grid.SetRow(_terminal, 1);
+            _root.Children.Add(_terminal);
+            _ = _terminal.OpenPanelAsync();
+        }
+        if (_tab == Tab.Review && _review == null)
+        {
+            _review = new ChangesPage();
+            Grid.SetRow(_review, 1);
+            _root.Children.Add(_review);
+            _ = _review.OpenPanelAsync();
+        }
+        if (_browser != null) _browser.Visibility = _tab == Tab.Browser ? Visibility.Visible : Visibility.Collapsed;
+        if (_terminal != null) _terminal.Visibility = _tab == Tab.Terminal ? Visibility.Visible : Visibility.Collapsed;
+        if (_review != null) _review.Visibility = _tab == Tab.Review ? Visibility.Visible : Visibility.Collapsed;
+        _page.Visibility = Expanded ? Visibility.Collapsed : Visibility.Visible;
+        if (force) WidthChanged?.Invoke();
+        if (Expanded) return;
         var key = ContentFingerprint();
         if (!force && key == _lastKey && _page.Content != null) return;
         _lastKey = key;

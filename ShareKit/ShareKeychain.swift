@@ -18,26 +18,58 @@ nonisolated protocol ShareKeychainStore: Sendable {
 nonisolated struct SystemShareKeychain: ShareKeychainStore {
     var service: String = ShareIdentity.keychainService
     var account: String = ShareIdentity.keychainAccount
+    /// Optional explicit `kSecAttrAccessGroup` (in ShareExtension the entitlement restricts access strictly to `.share`).
+    var accessGroup: String? = nil
 
-    private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private func query(group: String? = nil) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]
+        if let resolved = group ?? accessGroup { q[kSecAttrAccessGroup as String] = resolved }
+        return q
     }
 
     func read() throws -> Data? {
-        var q = query
+        if let explicit = accessGroup {
+            var q = query(group: explicit)
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(q as CFDictionary, &result)
+            if status == errSecItemNotFound { return nil }
+            if status == errSecInteractionNotAllowed { throw ShareFailure.locked }
+            guard status == errSecSuccess, let data = result as? Data else { throw ShareFailure.keychain(Int(status)) }
+            return data
+        }
+        // In ShareExtension only `.share` is entitled; in the main app (Shortcuts), prefer the `.share` group if
+        // both a legacy item and a migrated `.share` item briefly coexist.
+        var q = query()
         q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         if status == errSecInteractionNotAllowed { throw ShareFailure.locked }
-        guard status == errSecSuccess, let data = result as? Data else { throw ShareFailure.keychain(Int(status)) }
-        return data
+        guard status == errSecSuccess, let items = result as? [[String: Any]], !items.isEmpty else {
+            throw ShareFailure.keychain(Int(status))
+        }
+        let chosen = items.first { ($0[kSecAttrAccessGroup as String] as? String)?.hasSuffix(".share") == true } ?? items[0]
+        return chosen[kSecValueData as String] as? Data
     }
 
     func update(_ data: Data) throws {
-        // The item keeps its access group and protection class; only its value changes.
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        // Scope the update to the `.share` group item when identifiable so only the shared session entry changes.
+        var targetGroup = accessGroup
+        if targetGroup == nil {
+            var probe = query()
+            probe[kSecReturnAttributes as String] = true
+            probe[kSecMatchLimit as String] = kSecMatchLimitAll
+            var out: CFTypeRef?
+            if SecItemCopyMatching(probe as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] {
+                targetGroup = items.compactMap { $0[kSecAttrAccessGroup as String] as? String }.first { $0.hasSuffix(".share") }
+            }
+        }
+        let status = SecItemUpdate(query(group: targetGroup) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecInteractionNotAllowed { throw ShareFailure.locked }
         guard status == errSecSuccess else { throw ShareFailure.keychain(Int(status)) }
     }

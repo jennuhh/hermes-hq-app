@@ -24,10 +24,10 @@ import UIKit
         #endif
     }
 
-    func activated(account: GatewayAccount, client: any GatewayClient, bots: BotStore, sessions: SessionStore) {
+    func activated(account: GatewayAccount, client: any GatewayClient, bots: BotStore, sessions: SessionStore, preloaded: [String: JSONValue]? = nil) {
         tearDown()
         let readOnly: () -> Bool = { [weak bots] in bots?.readOnlyGateway ?? true }
-        let sync = GatewaySync(client: client, accountId: account.id, deviceName: Self.deviceName,
+        let sync = GatewaySync(client: client, accountId: account.id, deviceName: Self.deviceName, preloaded: preloaded,
                                defaultRow: { [weak bots] in
                                    guard let bots, bots.phase == .full else { return nil }   // a cached or slim row may lack ui_meta
                                    return bots.profiles.first { $0.name == "default" } ?? bots.profiles.first(where: \.isDefault)
@@ -41,8 +41,8 @@ import UIKit
         providers.syncChanged = { [weak sync] in sync?.changed("providers") }
         pins.syncChanged = { [weak sync] in sync?.changed("pins") }
         hidden.syncChanged = { [weak sync] in sync?.changed("hidden") }
-        bots.syncChanged = { [weak sync] in sync?.changed("bots") }
-        sessions.syncChanged = { [weak sync] in sync?.changed("sessions") }
+        bots.syncChanged = { [weak sync] in sync?.changedSoon("bots") }
+        sessions.syncChanged = { [weak sync] in sync?.changedSoon("sessions") }
         let favorites = FavoritesSync()
         favorites.syncChanged = { [weak sync] in sync?.changed("favorites") }
         QuickTileStore.onLocalSave = { [weak favorites] in favorites?.localChanged() }

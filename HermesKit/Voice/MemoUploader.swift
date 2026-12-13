@@ -43,7 +43,14 @@ nonisolated final class MemoUploader: Sendable {
     private static let sttFlights = Mutex<[String: Task<Bool, Never>]>([:])
     /// One paid transcription per recording: the words, by the memo's local path. Missing or failed ones aren't kept.
     private static let transcripts = Mutex<[String: MemoText.Said]>([:])
-    private static let staged = Mutex<[(key: String, value: StagedMemo)]>([])
+    private struct Kept: Sendable {
+        let key: String
+        let account: String
+        let profile: String?
+        let durable: Bool
+        let value: StagedMemo
+    }
+    private static let staged = Mutex<[Kept]>([])
 
     static func resetCaches() {
         roots.withLock { $0 = [:] }
@@ -54,17 +61,24 @@ nonisolated final class MemoUploader: Sendable {
 
     static func stagedKey(memoPath: String, storedId: String?) -> String { "\(memoPath)|\(storedId ?? "")" }
 
-    static func keptStage(memoPath: String, storedId: String?) -> StagedMemo? {
-        let key = stagedKey(memoPath: memoPath, storedId: storedId)
-        return staged.withLock { list in list.last { $0.key == key }?.value }
+    func keptStage(memoPath: String, storedId: String?, profile: String?) -> StagedMemo? {
+        guard let storedId, !storedId.isEmpty else { return nil }
+        let key = Self.stagedKey(memoPath: memoPath, storedId: storedId)
+        let account = accountId
+        return Self.staged.withLock { list in
+            guard let kept = list.last(where: { $0.key == key && $0.account == account && $0.profile == profile }),
+                  kept.durable || !MemoText.transcriptMissing(kept.value.reference) else { return nil }
+            return kept.value
+        }
     }
 
-    static func keepStage(_ value: StagedMemo, memoPath: String, storedId: String?) {
-        let key = stagedKey(memoPath: memoPath, storedId: storedId)
-        staged.withLock { list in
+    private func keepStage(_ value: StagedMemo, memoPath: String, storedId: String?, profile: String?, durable: Bool) {
+        let key = Self.stagedKey(memoPath: memoPath, storedId: storedId)
+        let item = Kept(key: key, account: accountId, profile: profile, durable: durable, value: value)
+        Self.staged.withLock { list in
             list.removeAll { $0.key == key }
-            list.append((key, value))
-            if list.count > maxKept { list.removeFirst(list.count - maxKept) }
+            list.append(item)
+            if list.count > Self.maxKept { list.removeFirst(list.count - Self.maxKept) }
         }
     }
 
@@ -83,13 +97,14 @@ nonisolated final class MemoUploader: Sendable {
     // MARK: Pipeline
 
     /// Steps (e), (a)–(d), (f). Throws `MemoSendError` when the memo can't reach the gateway (nothing was submitted; the
-    /// memo returns as a draft). A retry into the same chat reuses what an earlier attempt staged, unless that attempt
-    /// went without its transcript. A cancelled task (Stop) throws `CancellationError` between steps and never pays for
+    /// memo returns as a draft). A retry can transcribe again without uploading a confirmed durable attachment twice.
+    /// A cancelled task (Stop) throws `CancellationError` between steps and never pays for
     /// a transcription.
     func stage(_ memo: MemoFile, profile: String?, storedId: String?,
                attach: @escaping @Sendable (_ params: [String: JSONValue]) async throws -> JSONValue) async throws -> StagedMemo {
         try Task.checkCancellation()
-        if let kept = Self.keptStage(memoPath: memo.path, storedId: storedId), !MemoText.transcriptMissing(kept.reference) {
+        let kept = keptStage(memoPath: memo.path, storedId: storedId, profile: profile)
+        if let kept, !MemoText.transcriptMissing(kept.reference) {
             return kept
         }
         let file = URL(fileURLWithPath: memo.path)
@@ -99,7 +114,12 @@ nonisolated final class MemoUploader: Sendable {
         // [live words] Words this phone heard while recording go as the transcript: no speech-to-text check, no paid call.
         let phoneWords = memo.words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         // (e) in parallel with (a).
-        let stt = Task { phoneWords != nil ? true : await self.sttEnabled(profile: profile) }
+        let knownWords = Self.transcripts.withLock { $0[memo.path] }
+        let stt = Task { phoneWords != nil || knownWords != nil ? true : await self.sttEnabled(profile: profile) }
+        if let path = kept?.gatewayPath {
+            return try await finish(memo, profile: profile, storedId: storedId, gatewayPath: path, durable: true,
+                                    phoneWords: phoneWords, knownWords: knownWords, stt: stt)
+        }
         let staging: (path: String, folder: String)
         do {
             let root = try await filesRoot(profile: profile)
@@ -136,7 +156,8 @@ nonisolated final class MemoUploader: Sendable {
         }
         let stored = result["path"]?.string
         // (d) The staged copy goes once the gateway stored its own copy elsewhere (fire-and-forget).
-        if Self.stagedCopyReleased(uploaded: result["uploaded"]?.bool, storedPath: stored, folder: staging.folder) {
+        let durable = Self.stagedCopyReleased(uploaded: result["uploaded"]?.bool, storedPath: stored, folder: staging.folder)
+        if durable {
             let folder = staging.folder
             Task.detached { [self] in await self.cleanup(folder: folder, profile: profile) }
         }
@@ -145,9 +166,15 @@ nonisolated final class MemoUploader: Sendable {
             stt.cancel()
             let ref = result["ref_text"]?.string ?? stored.map { "@file:\($0)" } ?? ""
             let value = StagedMemo(reference: ref, gatewayPath: nil, transcriptFailure: nil)
-            Self.keepStage(value, memoPath: memo.path, storedId: storedId)
+            keepStage(value, memoPath: memo.path, storedId: storedId, profile: profile, durable: durable)
             return value
         }
+        return try await finish(memo, profile: profile, storedId: storedId, gatewayPath: gatewayPath, durable: durable,
+                                phoneWords: phoneWords, knownWords: knownWords, stt: stt)
+    }
+
+    private func finish(_ memo: MemoFile, profile: String?, storedId: String?, gatewayPath: String, durable: Bool,
+                        phoneWords: String?, knownWords: MemoText.Said?, stt: Task<Bool, Never>) async throws -> StagedMemo {
         // (f) Never paid for once Stop cancelled the send.
         if Task.isCancelled {
             stt.cancel()
@@ -157,14 +184,14 @@ nonisolated final class MemoUploader: Sendable {
         var failure: String?
         if let phoneWords {
             said = .text(phoneWords)
-        } else if let known = Self.transcripts.withLock({ $0[memo.path] }) {
+        } else if let known = knownWords ?? Self.transcripts.withLock({ $0[memo.path] }) {
             said = known
         } else if await stt.value == false {
             said = .off
         } else if Task.isCancelled {
             throw CancellationError()
         } else {
-            let answer = await transcribe(file, mime: memo.mime, profile: profile)
+            let answer = await transcribe(URL(fileURLWithPath: memo.path), mime: memo.mime, profile: profile)
             if Task.isCancelled { throw CancellationError() }
             said = answer.said
             failure = answer.failure
@@ -172,7 +199,7 @@ nonisolated final class MemoUploader: Sendable {
         }
         let value = StagedMemo(reference: MemoText.reference(path: gatewayPath, said: said), gatewayPath: gatewayPath,
                                transcriptFailure: failure)
-        Self.keepStage(value, memoPath: memo.path, storedId: storedId)
+        keepStage(value, memoPath: memo.path, storedId: storedId, profile: profile, durable: durable)
         return value
     }
 
@@ -240,9 +267,10 @@ nonisolated final class MemoUploader: Sendable {
     /// thread; a memo is at most a few MB, the attachment limit 32 MB).
     @concurrent
     static func multipartBody(file: URL, destination: String, filename: String, boundary: String) async throws -> Data {
-        let bytes = try Data(contentsOf: file)
+        try Task.checkCancellation()
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
         guard bytes.count <= MemoPolicy.defaultLimitBytes else { throw MemoSendError(reason: "The voice memo is too large to upload.") }
-        var body = Data()
+        var body = Data(capacity: bytes.count + destination.utf8.count + filename.utf8.count + 512)
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"path\"\r\n\r\n\(destination)\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\nfalse\r\n".utf8))
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
@@ -303,9 +331,11 @@ nonisolated final class MemoUploader: Sendable {
     /// `{"data_url":"data:<mime>;base64,…","mime_type":"<mime>"}`, encoded off the main thread.
     @concurrent
     static func transcribeBody(file: URL, mime: String) async throws -> (Data, Int) {
-        let bytes = try Data(contentsOf: file)
+        try Task.checkCancellation()
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
         let dataURL = "data:\(mime);base64," + bytes.base64EncodedString()
-        let body = try JSONSerialization.data(withJSONObject: ["data_url": dataURL, "mime_type": mime])
+        try Task.checkCancellation()
+        let body = try JSONSerialization.data(withJSONObject: ["data_url": dataURL, "mime_type": mime], options: .withoutEscapingSlashes)
         return (body, dataURL.utf8.count)
     }
 

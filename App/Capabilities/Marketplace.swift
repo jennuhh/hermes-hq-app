@@ -131,6 +131,12 @@ enum MarketplaceItem: Identifiable, Hashable {
     var browsing: Bool { kind == .all && trimmed.isEmpty && !filtered && sort == .stars }
     var filtered: Bool { !tiers.isEmpty || !categories.isEmpty || !tags.isEmpty || source != nil }
 
+    /// HQ plugins have categories but no Nous review tier. Keep their separate attribution.
+    var hqEntries: [PluginCatalogEntry] {
+        guard kind == .all || kind == .plugins, tiers.isEmpty, tags.isEmpty, source == nil else { return [] }
+        return PluginCatalogEntry.hermesHQ(matching: trimmed).filter { categories.isEmpty || categories.contains($0.category.rawValue) }
+    }
+
     func clear() {
         tiers = []; categories = []; tags = []; source = nil; resetPaging()
     }
@@ -1070,11 +1076,11 @@ struct MarketplaceView: View {
             if state.kind == .all, !foundPlugins.isEmpty, !foundSkills.isEmpty {
                 gridGroup(foundPlugins, kind: .plugins)
                 gridGroup(foundSkills, kind: .skills)
-            } else if found.isEmpty {
+            } else if found.isEmpty && state.hqEntries.isEmpty {
                 Text(state.trimmed.isEmpty ? "Nothing here matches these filters." : "Nothing in the Marketplace matches “\(state.trimmed)”.")
                     .font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
                     .accessibilityIdentifier("marketplace.none")
-            } else {
+            } else if !found.isEmpty {
                 let note: String? = state.kind == .skills || state.source != nil ? Self.skillsFooter : (state.kind == .plugins ? Self.pluginsFooter : nil)
                 gridSection("\(min(state.limit, found.count)) of \(found.count.formatted()) \(resultWord(found.count, kind: state.kind))", note: note) {
                     cards { ForEach(found.prefix(state.limit)) { itemCard($0) } }
@@ -1163,16 +1169,8 @@ struct MarketplaceView: View {
 
     // MARK: From Hermes HQ
 
-    /// [hq-plugins] Hermes HQ's own plugins (`PluginCatalogEntry.fromHermesHQ`): on the store front, over plugins with
-    /// no chip chosen, and in a search that finds one. Not on Skills, and not under a chip (Official, a kind): those
-    /// narrow Nous's catalog, which these are not part of.
-    private var hqEntries: [PluginCatalogEntry] {
-        guard state.kind == .all || state.kind == .plugins, !state.filtered else { return [] }
-        return PluginCatalogEntry.hermesHQ(matching: state.trimmed)
-    }
-
     @ViewBuilder private var fromHQ: some View {
-        let ours = hqEntries
+        let ours = state.hqEntries
         if !ours.isEmpty {
             Section {
                 ForEach(ours) { entry in
@@ -1185,7 +1183,7 @@ struct MarketplaceView: View {
     }
 
     @ViewBuilder private var gridFromHQ: some View {
-        let ours = hqEntries
+        let ours = state.hqEntries
         if !ours.isEmpty {
             gridSection("From HQ", about: PluginCatalogEntry.hermesHQFooter) { cards { ForEach(ours) { pluginCard($0) } } }
         }
@@ -1366,7 +1364,7 @@ struct MarketplaceView: View {
                 // [marketplace] A search over both kinds reads as two sections, Plugins then Skills, as on the site.
                 group(foundPlugins, kind: .plugins)
                 group(foundSkills, kind: .skills)
-            } else {
+            } else if !found.isEmpty || state.hqEntries.isEmpty {
                 Section {
                     if found.isEmpty {
                         Text(state.trimmed.isEmpty ? "Nothing here matches these filters." : "Nothing in the Marketplace matches “\(state.trimmed)”.")

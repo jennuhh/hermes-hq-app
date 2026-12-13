@@ -52,6 +52,37 @@ internal static class ArtifactsHub
         _account = null;
     }
 
+    /// Sign Out / Remove Gateway: cancel and await any in-flight index writes, then delete persisted artifact metadata and cache.
+    public static async Task PurgeAsync(string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId)) return;
+        ArtifactsStore? active = null;
+        if (_store != null && string.Equals(_account, accountId, StringComparison.Ordinal))
+        {
+            active = _store;
+            _store = null;
+            _previews = null;
+            _account = null;
+        }
+        if (active != null) await active.PurgeAsync().ConfigureAwait(false);
+        var indexPath = Path.Combine(PagesRoot, Hash(accountId), "artifacts-index.json");
+        try
+        {
+            if (File.Exists(indexPath)) File.Delete(indexPath);
+            var tmp = indexPath + ".tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        var cacheDir = CacheRoot(accountId);
+        try
+        {
+            if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, recursive: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     // ---- the page's choices (the Mac's `pages.scope.<account>` and `pages.artifactsFilter.<account>`)
 
     public sealed record PagePrefs(string Scope, ArtifactKind? Filter);

@@ -51,7 +51,8 @@ extension LiveChatSession {
     /// Off screen: once the queue is out (or parked by a refusal), the last reply ended and no /btw or /bg is still out,
     /// the chat stops listening and the app model lets it go. A parked remainder waits in the stash for the next open.
     func endAwayDrainIfDone() {
-        guard drainingAway, !observing, queuedMessages.isEmpty || isQueueParked, !turn.busy, !voiceHold,   // [talk] voiceHold
+        guard drainingAway, !observing, typedSteerCount == 0, submittingQueueId == nil,
+              queuedMessages.isEmpty || isQueueParked, !turn.busy, !voiceHold,   // [talk] voiceHold
               !threadHold, !sideTasksOut() else { return }   // [threads] threadHold
         AppLog.trace("chat", "off-screen drain done \(logIds): queued=\(queuedMessages.count) parked=\(isQueueParked); stops listening")
         drainingAway = false

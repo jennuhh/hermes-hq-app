@@ -11,8 +11,8 @@
 //
 // Windows' titled requests: the Bot Screen setup request (ChatComposer.SendScreenSetup). The Mac's fixed pairs (the
 // browser plugin's request and its update, the notification add-on offer) have no Windows counterpart yet, so
-// FixedPairs is empty. Not ported: the Mac's title(forStored:) extras for a goal's Plan With ask and phone-call
-// messages (GoalBots.planBubble, PhoneChatNote, PhoneResultMessage), which Windows does not send.
+// FixedPairs is empty. MessageView handles phone capability notes and result cards directly, so they don't
+// become prompt shortcuts. The Mac's GoalBots.planBubble for a Plan With request has no Windows counterpart.
 //
 // The Mac keeps one static (`LiveChatSession.sentTitles`); Windows keeps one per app (Shared, which AppState hands
 // every HermesClient), and a client made without it keeps its own (tests). Locked: chats read it from their own threads.

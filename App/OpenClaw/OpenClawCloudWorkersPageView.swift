@@ -19,19 +19,20 @@ struct OCCloudWorkersPage: View {
     var body: some View {
         let wide = sizeClass == .regular
         OCPage {
-            OCSystemsPageLead(title: "Cloud workers",
-                              subtitle: "Run agent sessions on ephemeral cloud machines instead of this gateway.",
-                              learnMore: Self.docs, titled: !model.standalone)
             OCSystemsFamilyHeader(model: model)
+            OCPageHead(subtitle: "Run agent sessions on ephemeral cloud machines instead of this gateway.",
+                       learnMore: Self.docs) { EmptyView() }
             // The page's own three views: the full width, as the web's pill (OCSeg hugs its labels for a choice
             // inside a card).
             OCSeg("View", options: views, selection: $model.workersView, fills: true)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("openclaw.cloud-workers.view")
-            switch model.workersView {
-            case .profiles: OCCloudProfilesView(model: model, wide: wide)
-            case .pool: OCCloudPoolView(model: model, wide: wide)
-            case .snapshots: OCCloudSnapshotsView(model: model, wide: wide)
+            if !model.firstLoad {
+                switch model.workersView {
+                case .profiles: OCCloudProfilesView(model: model, wide: wide)
+                case .pool: OCCloudPoolView(model: model, wide: wide)
+                case .snapshots: OCCloudSnapshotsView(model: model, wide: wide)
+                }
             }
         }
         .refreshable { await model.loadAll() }
@@ -135,7 +136,7 @@ private struct OCCloudProfilesView: View {
                     .accessibilityIdentifier("openclaw.cloud-workers.addProfile")
             }
             OCRows {
-                if rows.isEmpty {
+                if rows.isEmpty && model.errorMessage == nil {
                     OCHint("No cloud worker profiles yet.").ocSystemsRowRoom()
                 }
                 ForEach(rows) { row in
@@ -159,16 +160,20 @@ private struct OCCloudProfilesView: View {
                 .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
                 .disabled(!model.isAdmin || !row.advertised || model.busy)
                 .accessibilityLabel("Launch a worker from \(row.id)")
-            Button("Edit") {
-                if let config = row.config { model.profileEditor = model.draft(for: config) }
+            if row.config != nil && model.canManageCloud {
+                if editable {
+                    Button("Edit") {
+                        if let config = row.config { model.profileEditor = model.draft(for: config) }
+                    }
+                    .ocButton()
+                    .disabled(model.busy)
+                    .accessibilityLabel("Edit \(row.id)")
+                }
+                Button("Delete") { model.confirmDeleteProfile = row }
+                    .ocButton(.danger)
+                    .disabled(model.busy)
+                    .accessibilityLabel("Delete \(row.id)")
             }
-            .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-            .disabled(!model.canManageCloud || !editable || model.busy)
-            .accessibilityLabel("Edit \(row.id)")
-            Button("Delete") { model.confirmDeleteProfile = row }
-                .ocButton(.danger)
-                .disabled(!model.canManageCloud || row.config == nil || model.busy)
-                .accessibilityLabel("Delete \(row.id)")
         })
     }
 
@@ -184,9 +189,8 @@ private struct OCCloudProfilesView: View {
             parts.append("Desktop: \(config.desktop ? "on" : "off")")
         }
         if let ready = row.readyWorkers { parts.append("Ready workers: \(ready)") }
-        if row.config == nil {
-            // Why Edit and Delete are off: the profile is advertised but has no entry in the gateway's config.
-            parts.append("Not in this gateway's config, so it can be launched but not edited here")
+        if row.config == nil && model.canManageCloud {
+            parts.append("Managed outside this gateway")
         }
         return parts.joined(separator: " · ")
     }
@@ -210,7 +214,7 @@ private struct OCCloudProfilesView: View {
     private var poolWords: some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Prepared pool").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
-            OCHint("Maximum unassigned workers across projects and profiles. Leave empty for the default of 4; zero drains unused reserves and stops refill. Reserves incur running-machine charges.")
+            OCHint("The pool keeps workers running and incurs charges. Leave blank for 4 workers or enter 0 to release unused workers and stop refills.")
         }
     }
 
@@ -220,7 +224,8 @@ private struct OCCloudProfilesView: View {
                 .keyboardType(.numberPad)
                 .ocField(mono: true)
                 .frame(width: dp(110))
-                .accessibilityLabel("Prepared pool")
+                .accessibilityLabel("Maximum prepared workers")
+                .disabled(!model.canManageCloud || model.busy)
             Button("Save pool") { Task { await model.savePoolLimit() } }
                 .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
                 .disabled(!model.canManageCloud || model.busy)

@@ -3,16 +3,22 @@
 # Modes:
 #   1. Disposable CI runner proof (throwaway self-signed test cert, created and removed in finally):
 #        pwsh windows/scripts/test-msix-install.ps1 -Publish windows/build/app -Arch x64 -DisposableTestCert
-#   2. Release signing with a real code-signing PFX certificate:
+#   2. Release signing with a real code-signing PFX certificate (password via SecureString or HQW_CERT_PASSWORD env var;
+#      temporarily imported into Cert:\CurrentUser\My, signed via /sha1 thumbprint, and removed in finally):
+#        $pwd = Read-Host -AsSecureString 'PFX password'
 #        pwsh windows/scripts/test-msix-install.ps1 -Publish windows/build/app -Arch x64 -CertPath path/to/cert.pfx -CertPassword $pwd -SignOnly
+#   3. Release signing with a certificate already installed in Cert:\CurrentUser\My:
+#        pwsh windows/scripts/test-msix-install.ps1 -Publish windows/build/app -Arch x64 -CertThumbprint <40-hex-sha1> -SignOnly
 #
-# Never commits, exports, or leaves a test certificate installed on the machine.
+# Never passes certificate passwords on signtool.exe's command line, and never commits, exports, or leaves a temporary
+# certificate installed on the machine.
 param(
     [Parameter(Mandatory)] [string] $Publish,
     [ValidateSet('x64', 'arm64')] [string] $Arch = 'x64',
     [switch] $DisposableTestCert,
     [string] $CertPath = '',
-    [string] $CertPassword = '',
+    [SecureString] $CertPassword = $null,
+    [string] $CertThumbprint = '',
     [switch] $SignOnly,
     [string] $SignTool = ''
 )
@@ -20,8 +26,23 @@ $ErrorActionPreference = 'Stop'
 $windows = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Publish = (Resolve-Path $Publish).Path
 
-if (-not $DisposableTestCert -and -not $CertPath) {
-    throw 'Pass either -DisposableTestCert (for a disposable runner proof) or -CertPath (for a real signing certificate).'
+$modeCount = @($DisposableTestCert.IsPresent, [bool]$CertPath, [bool]$CertThumbprint) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
+if ($modeCount -eq 0) {
+    throw 'Pass one of -DisposableTestCert (disposable runner proof), -CertThumbprint (existing cert in Cert:\CurrentUser\My), or -CertPath (PFX file imported via SecureString).'
+}
+if ($modeCount -gt 1) {
+    throw 'Pass only one of -DisposableTestCert, -CertThumbprint, or -CertPath.'
+}
+
+$signThumbprint = ''
+if ($CertThumbprint) {
+    $signThumbprint = ($CertThumbprint -replace '\s+', '').ToUpperInvariant()
+    if ($signThumbprint -notmatch '^[0-9A-F]{40}$') {
+        throw 'CertThumbprint must be a 40-character hexadecimal SHA-1 thumbprint.'
+    }
+}
+if ($CertPath) {
+    $CertPath = (Resolve-Path -LiteralPath $CertPath).Path
 }
 
 function Find-Tool([string] $name) {
@@ -48,6 +69,9 @@ Copy-Item $unsignedV1 $signedV1 -Force
 
 $tempCert = $null
 $trustedCertPath = $null
+$cerFile = $null
+$importedCerts = @()
+$ownedSecurePassword = $null
 $installedPkgName = $null
 
 try {
@@ -56,22 +80,51 @@ try {
         $tempCert = New-SelfSignedCertificate -Type Custom -Subject $subject -KeyUsage DigitalSignature `
             -FriendlyName 'HermesHQ Disposable CI Proof Cert' -CertStoreLocation 'Cert:\CurrentUser\My' `
             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-        $thumb = $tempCert.Thumbprint
-        Write-Host "Created throwaway test cert: $thumb"
+        $signThumbprint = $tempCert.Thumbprint
+        Write-Host "Created throwaway test cert: $signThumbprint"
         $cerFile = Join-Path $outDir 'throwaway-ci.cer'
         Export-Certificate -Cert $tempCert -FilePath $cerFile | Out-Null
         Import-Certificate -FilePath $cerFile -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
-        $trustedCertPath = "Cert:\LocalMachine\TrustedPeople\$thumb"
+        $trustedCertPath = "Cert:\LocalMachine\TrustedPeople\$signThumbprint"
         Remove-Item $cerFile -Force -ErrorAction SilentlyContinue
-        & $SignTool sign /fd SHA256 /sha1 $thumb $signedV1
-        if ($LASTEXITCODE) { throw "signtool failed (exit $LASTEXITCODE)" }
-    } else {
-        $args = @('sign', '/fd', 'SHA256', '/f', $CertPath)
-        if ($CertPassword) { $args += @('/p', $CertPassword) }
-        $args += $signedV1
-        & $SignTool @args
-        if ($LASTEXITCODE) { throw "signtool failed (exit $LASTEXITCODE)" }
+        $cerFile = $null
+    } elseif ($CertPath) {
+        $pfxPassword = $CertPassword
+        if ($null -eq $pfxPassword -and -not [string]::IsNullOrEmpty($env:HQW_CERT_PASSWORD)) {
+            $ownedSecurePassword = ConvertTo-SecureString -String $env:HQW_CERT_PASSWORD -AsPlainText -Force
+            $pfxPassword = $ownedSecurePassword
+        }
+        $existingThumbs = @{}
+        foreach ($existing in @(Get-ChildItem 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue)) {
+            if ($null -ne $existing -and $existing.Thumbprint) {
+                $existingThumbs[$existing.Thumbprint] = $true
+            }
+        }
+        $importParams = @{
+            FilePath          = $CertPath
+            CertStoreLocation = 'Cert:\CurrentUser\My'
+        }
+        if ($null -ne $pfxPassword -and $pfxPassword.Length -gt 0) {
+            $importParams['Password'] = $pfxPassword
+        }
+        $imported = @(Import-PfxCertificate @importParams)
+        foreach ($cert in $imported) {
+            if ($null -ne $cert -and $cert.Thumbprint -and -not $existingThumbs.ContainsKey($cert.Thumbprint)) {
+                $importedCerts += [pscustomobject]@{
+                    Thumbprint    = $cert.Thumbprint
+                    HasPrivateKey = [bool]$cert.HasPrivateKey
+                }
+            }
+        }
+        $signingCert = $imported | Where-Object { $null -ne $_ -and $_.HasPrivateKey } | Select-Object -First 1
+        if (-not $signingCert) {
+            throw "Imported PFX '$CertPath' does not contain a certificate with a private key."
+        }
+        $signThumbprint = $signingCert.Thumbprint
     }
+
+    & $SignTool sign /fd SHA256 /sha1 $signThumbprint $signedV1
+    if ($LASTEXITCODE) { throw "signtool failed (exit $LASTEXITCODE)" }
 
     if ($SignOnly) {
         Write-Host "Signed package ready: $signedV1"
@@ -102,14 +155,7 @@ try {
     if (Test-Path $signedV2) { Remove-Item $signedV2 -Force }
     & $makeAppx pack /d $workV2 /p $signedV2 /o
     if ($LASTEXITCODE) { throw "makeappx v2 failed (exit $LASTEXITCODE)" }
-    if ($DisposableTestCert) {
-        & $SignTool sign /fd SHA256 /sha1 $tempCert.Thumbprint $signedV2
-    } else {
-        $args2 = @('sign', '/fd', 'SHA256', '/f', $CertPath)
-        if ($CertPassword) { $args2 += @('/p', $CertPassword) }
-        $args2 += $signedV2
-        & $SignTool @args2
-    }
+    & $SignTool sign /fd SHA256 /sha1 $signThumbprint $signedV2
     if ($LASTEXITCODE) { throw "signtool v2 failed (exit $LASTEXITCODE)" }
 
     # Step 4: Upgrade v1 -> v2 in place
@@ -122,6 +168,9 @@ try {
     Write-Host "Upgraded MSIX to v2: $($pkgV2.PackageFullName) ($($pkgV2.Version))"
 }
 finally {
+    if ($cerFile -and (Test-Path $cerFile)) {
+        Remove-Item $cerFile -Force -ErrorAction SilentlyContinue
+    }
     if ($installedPkgName) {
         Remove-AppxPackage -Package $installedPkgName -ErrorAction SilentlyContinue
         Write-Host "Uninstalled test MSIX: $installedPkgName"
@@ -130,7 +179,26 @@ finally {
         Remove-Item $trustedCertPath -Force -ErrorAction SilentlyContinue
     }
     if ($tempCert) {
-        Remove-Item "Cert:\CurrentUser\My\$($tempCert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+        $tempCertItem = "Cert:\CurrentUser\My\$($tempCert.Thumbprint)"
+        Remove-Item $tempCertItem -DeleteKey -Force -ErrorAction SilentlyContinue
+        if (Test-Path $tempCertItem) {
+            Remove-Item $tempCertItem -Force -ErrorAction SilentlyContinue
+        }
         Write-Host 'Removed throwaway test cert.'
+    }
+    foreach ($entry in $importedCerts) {
+        $certItem = "Cert:\CurrentUser\My\$($entry.Thumbprint)"
+        if ($entry.HasPrivateKey) {
+            Remove-Item $certItem -DeleteKey -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $certItem) {
+            Remove-Item $certItem -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($importedCerts.Count -gt 0) {
+        Write-Host 'Removed temporarily imported signing cert(s).'
+    }
+    if ($null -ne $ownedSecurePassword) {
+        $ownedSecurePassword.Dispose()
     }
 }

@@ -138,7 +138,7 @@ struct OneLineRowsTests {
         }
     }
 
-    /// a tester 2026-11-14 (build 980, "Basal — approver zgód"): a long turn's progress notes, each written before the bot
+    /// A tester (2026-11-14, build 980): a long turn's progress notes, each written before the bot
     /// went back to work, drew as one long bubble under the steps line. Each note is its own message, as on Telegram,
     /// stacked tight under the line: one gap, the name once, the tail and time on the last.
     @Test func progressNotesBetweenStepsAreTheirOwnBubbles() {
@@ -162,7 +162,7 @@ struct OneLineRowsTests {
             #expect(bubbles(settled) == [notes[2]], "\(style)")
             #expect(line(settled)?.1.thought == "First the key.\n\nThe secrets check says the key is there.", "\(style)")
         }
-        // While it is still writing, each note is its own message, stacked tight under the line (a tester 2026-11-14).
+        // While it is still writing, each note is its own message, stacked tight under the line (a tester, 2026-11-14).
         #expect(bubbles(ChatRowBuilder.build(input(reply(parts, streaming: true), running: true) { $0.style = .line })) == notes)
         let rows = ChatRowBuilder.build(input(reply(parts, streaming: true), running: true) { $0.style = .line })
         let drawn = rows.compactMap { row -> (ChatRow, BubbleRow)? in

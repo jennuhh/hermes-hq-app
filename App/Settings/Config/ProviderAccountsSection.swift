@@ -183,9 +183,10 @@ struct ProviderAccountsSection: View {
                 .hqRowPadding(4)
                 .accessibilityIdentifier("provider-accounts.disconnect-hint")
         }
-        if let urlStr = account.connectionsURL, let url = URL(string: urlStr) {
+        if let url = OAuthURLPolicy.validatedURL(account.connectionsURL) {
             Button {
-                UIApplication.shared.open(url)
+                guard let safe = OAuthURLPolicy.validatedURL(url.absoluteString) else { return }
+                UIApplication.shared.open(safe)
             } label: {
                 Label(account.connectionsLabel ?? "Manage Connections", systemImage: "arrow.up.right.square")
             }
@@ -193,9 +194,10 @@ struct ProviderAccountsSection: View {
             .accessibilityIdentifier("provider-accounts.connections-url")
         }
         ForEach(account.links) { link in
-            if let url = URL(string: link.url) {
+            if let url = OAuthURLPolicy.validatedURL(link.url) {
                 Button {
-                    UIApplication.shared.open(url)
+                    guard let safe = OAuthURLPolicy.validatedURL(url.absoluteString) else { return }
+                    UIApplication.shared.open(safe)
                 } label: {
                     Label(link.label, systemImage: "link")
                 }
@@ -743,9 +745,10 @@ private struct OAuthPKCESignInView: View {
                 }
             } else if let session {
                 Section {
-                    if let authURL = session.authURL, let url = URL(string: authURL) {
+                    if let url = OAuthURLPolicy.validatedURL(session.authURL) {
                         Button {
-                            UIApplication.shared.open(url)
+                            guard let safe = OAuthURLPolicy.validatedURL(url.absoluteString) else { return }
+                            UIApplication.shared.open(safe)
                         } label: {
                             Label("Open Sign-In Page in Browser", systemImage: "safari")
                                 .hqWeight(.semibold)
@@ -817,7 +820,7 @@ private struct OAuthPKCESignInView: View {
             let started = try await api.startOAuthLogin(account.id)
             session = started
             starting = false
-            if let authURL = started.authURL, let url = URL(string: authURL) {
+            if let url = OAuthURLPolicy.validatedURL(started.authURL) {
                 _ = await UIApplication.shared.open(url)
             }
             while !Task.isCancelled && !completed {

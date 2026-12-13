@@ -17,7 +17,7 @@ import UIKit
 enum OpenClawExecApprovalsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawExecApprovalsModel(client: client, account: account)
-        let page = MorePageController(title: "Approvals", identifier: "openclaw.approvals.page", OpenClawExecApprovalsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.approvals, identifier: "openclaw.approvals.page", OpenClawExecApprovalsView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -121,6 +121,9 @@ final class OpenClawExecApprovalsModel {
 
     // Pending inbox
     var pendingItems: [PendingItem] = []
+    var pendingError: String?
+    var loadingPending = false
+    @ObservationIgnored private var pendingToken = 0
     var grantExpiryDaysText = ""
     /// The days typed on one request's card (each card that offers Always allow has its own field).
     var grantExpiryDays: [String: String] = [:]
@@ -163,7 +166,15 @@ final class OpenClawExecApprovalsModel {
     var grantsError: String?
 
     // History with kind filter & cursor pagination
-    var historyKindFilter = "all" // all | exec | plugin | system-agent
+    var historyKindFilter = "all" { // all | exec | plugin | system-agent
+        didSet {
+            guard historyKindFilter != oldValue else { return }
+            history = []
+            historyNextCursor = nil
+        }
+    }
+    @ObservationIgnored private var historyToken = 0
+    var loadingHistory = false
     var history: [HistoryRow] = []
     var historyNextCursor: String?
     var historyError: String?
@@ -213,7 +224,7 @@ final class OpenClawExecApprovalsModel {
         // The first load with nothing waiting opens on Approvals (standing grants and the history), not on an
         // empty Pending tab. Once a tab has been picked it stays.
         if !tabPicked {
-            if pendingItems.isEmpty { tab = .approvals } else { tabPicked = true }
+            if pendingItems.isEmpty && pendingError == nil { tab = .approvals } else { tabPicked = true }
         }
         await loadNodesAndAgents()
         await loadPolicy()
@@ -222,6 +233,11 @@ final class OpenClawExecApprovalsModel {
     }
 
     func loadPending() async {
+        pendingToken += 1
+        let token = pendingToken
+        loadingPending = true
+        defer { if token == pendingToken { loadingPending = false } }
+        var failures: [String] = []
         var collected: [PendingItem] = []
         let sources: [(method: String, kind: String)] = [
             ("exec.approval.list", "exec"),
@@ -230,7 +246,13 @@ final class OpenClawExecApprovalsModel {
         ]
         for src in sources {
             if let h = handshake, h.isPopulated, !h.supportsMethod(src.method) { continue }
-            guard let res = try? await client.openClawNativeRequest(src.method, params: .object([:]), timeout: .seconds(12)) else { continue }
+            let res: JSONValue
+            do {
+                res = try await client.openClawNativeRequest(src.method, params: .object([:]), timeout: .seconds(12))
+            } catch {
+                failures.append(src.kind)
+                continue
+            }
             let arr = res.array ?? res["items"]?.array ?? res["approvals"]?.array ?? []
             for raw in arr {
                 if let item = Self.parsePending(raw, defaultKind: src.kind) {
@@ -238,6 +260,8 @@ final class OpenClawExecApprovalsModel {
                 }
             }
         }
+        guard token == pendingToken, !Task.isCancelled else { return }
+        pendingError = failures.isEmpty ? nil : "Couldn’t check pending requests for \(failures.joined(separator: ", "))."
         pendingItems = collected.sorted { ($0.expiresAtMs ?? .greatestFiniteMagnitude) < ($1.expiresAtMs ?? .greatestFiniteMagnitude) }
         let waiting = Set(collected.map(\.id))
         grantExpiryDays = grantExpiryDays.filter { waiting.contains($0.key) }
@@ -358,8 +382,19 @@ final class OpenClawExecApprovalsModel {
     }
 
     func loadHistory(append: Bool) async {
-        if append { loadingMoreHistory = true } else { historyError = nil }
-        defer { loadingMoreHistory = false }
+        if append && (loadingHistory || historyNextCursor == nil) { return }
+        historyToken += 1
+        let token = historyToken
+        let kind = historyKindFilter
+        loadingMoreHistory = append
+        loadingHistory = true
+        historyError = nil
+        defer {
+            if token == historyToken {
+                loadingMoreHistory = false
+                loadingHistory = false
+            }
+        }
 
         var params: [String: JSONValue] = ["limit": .number(40)]
         if historyKindFilter != "all" {
@@ -370,6 +405,7 @@ final class OpenClawExecApprovalsModel {
         }
         do {
             let h = try await client.openClawNativeRequest("approval.history", params: .object(params), timeout: .seconds(15))
+            guard token == historyToken, kind == historyKindFilter else { return }
             let rows: [HistoryRow] = (h["items"]?.array ?? []).compactMap { row in
                 guard let id = row["id"]?.string, !id.isEmpty else { return nil }
                 let pres = row["presentation"]
@@ -404,6 +440,7 @@ final class OpenClawExecApprovalsModel {
             historyNextCursor = RosterText.trimmed(h["nextCursor"])
             historyError = nil
         } catch {
+            guard token == historyToken, kind == historyKindFilter else { return }
             historyError = OpenClawErrors.message(for: error)
         }
     }
@@ -729,7 +766,7 @@ struct OpenClawExecApprovalsView: View {
     }
 }
 
-/// The page's head: the web page's title and line, with its "Learn more" link, and Refresh in a wide pane.
+/// Help and the refresh button in a wide pane.
 private struct ApprovalsHead: View {
     var wide: Bool
     var loading: Bool
@@ -737,27 +774,9 @@ private struct ApprovalsHead: View {
 
     private static let docs = URL(string: "https://docs.openclaw.ai/tools/exec-approvals")
 
-    private var line: AttributedString {
-        var text = AttributedString("Terminal exec, plugin, and system-agent approvals recorded by this gateway, newest first. ")
-        text.foregroundColor = Color.hqLabel2
-        var link = AttributedString("Learn more")
-        link.link = Self.docs
-        link.foregroundColor = OCColor.accentText
-        return text + link
-    }
-
     var body: some View {
-        HStack(alignment: .top, spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text("Approvals")
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .accessibilityAddTraits(.isHeader)
-                Text(line)
-                    .font(Font.hq(.footnote))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+        OCPageHead(subtitle: "Review terminal, plugin, and system agent requests, newest first.",
+                   learnMore: Self.docs) {
             if wide {
                 Button(action: refresh) {
                     Image(systemName: "arrow.clockwise")
@@ -844,9 +863,16 @@ private struct ApprovalsPendingTab: View {
                      tone: .warn, systemImage: "lock")
                 .accessibilityIdentifier("openclaw.approvals.readonly")
         }
+        if let error = model.pendingError {
+            OCNotice(error, tone: .bad) {
+                Button("Try Again") { Task { await model.loadPending() } }.ocButton().disabled(model.loadingPending)
+            }
+        }
         if model.pendingItems.isEmpty {
-            ApprovalsEmptyLine(text: model.loading ? "Loading…" : "No pending exec, plugin, or system-agent approvals.")
-                .ocCardBack()
+            if model.pendingError == nil {
+                ApprovalsEmptyLine(text: model.loadingPending ? "Loading…" : "No pending requests.")
+                    .ocCardBack()
+            }
         } else if wide {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(12), alignment: .top), GridItem(.flexible(), alignment: .top)],
                       alignment: .leading, spacing: dp(12)) {
@@ -1307,8 +1333,7 @@ private struct ApprovalsLedgerTab: View {
     var body: some View {
         ApprovalsSectionHead(
             title: "Standing grants",
-            hint: "Allow-always on an automation approval mints a standing grant for that exact command."
-                + (wide ? " Revoking one makes the next occurrence ask again." : "")
+            hint: "Choosing Always allow lets an automation repeat that exact command without asking again."
         ) { EmptyView() }
         if let failure = model.grantsError { OCNotice(failure, tone: .bad) }
         // A failed load shows its error alone, not an "empty" sentence that would be untrue.
@@ -1319,7 +1344,11 @@ private struct ApprovalsLedgerTab: View {
         }
         .padding(.top, dp(4))
         if !wide { kindPicker.padding(.horizontal, dp(OCLook.on ? 0 : 16)) }
-        if let failure = model.historyError { OCNotice(failure, tone: .bad) }
+        if let failure = model.historyError {
+            OCNotice(failure, tone: .bad) {
+                Button("Try Again") { Task { await model.loadHistory(append: false) } }.ocButton()
+            }
+        }
         if model.historyError == nil || !model.history.isEmpty { ApprovalsHistoryCard(model: model) }
     }
 }
@@ -1340,7 +1369,7 @@ private struct ApprovalsGrantsCard: View {
 
     private var emptyLine: some View {
         ApprovalsEmptyLine(text: model.loading && model.grants.isEmpty
-            ? "Loading…" : "No standing grants. Answer an automation approval with Always allow to mint one.")
+            ? "Loading…" : "No standing grants.")
     }
 
     private func state(_ grant: Grant, nowMs: Double) -> (text: String, tone: OCTone) {
@@ -1461,8 +1490,8 @@ private struct ApprovalsHistoryCard: View {
     }
 
     private var emptyLine: some View {
-        ApprovalsEmptyLine(text: model.loading && model.history.isEmpty
-            ? "Loading approval history…" : "No resolved approvals in the rolling 30-day window.")
+        ApprovalsEmptyLine(text: model.loading || model.loadingHistory
+            ? "Loading approval history…" : (model.historyKindFilter == "all" ? "No resolved approvals in the last 30 days." : "No approvals match this filter."))
     }
 
     /// The decision when there was one ("Allow once"), else how it ended ("Expired", "Cancelled").
@@ -1510,7 +1539,7 @@ private struct ApprovalsHistoryCard: View {
                     Task { await model.loadHistory(append: true) }
                 }
                 .ocButton()
-                .disabled(model.loadingMoreHistory)
+                .disabled(model.loadingHistory)
                 .accessibilityIdentifier("openclaw.approvals.history.more")
             }
         }

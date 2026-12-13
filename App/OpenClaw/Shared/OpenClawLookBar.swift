@@ -9,7 +9,8 @@ import ObjectiveC
 import UIKit
 
 @MainActor enum OCLookBar {
-    private static let markKey = malloc(1)!
+    private enum Role { case page, tab }
+    private static let roleKey = malloc(1)!
     private static let appliedKey = malloc(1)!
     /// The disc's tag (a view this file put inside a bar button).
     private static let discTag = 0x0C_BA_12
@@ -22,10 +23,11 @@ import UIKit
 
     /// An OpenClaw page's item: its bar takes the look's page-coloured bar and round buttons.
     static func mark(_ item: UINavigationItem) {
-        objc_setAssociatedObject(item, markKey, true, .OBJC_ASSOCIATION_RETAIN)
+        guard !isTab(item) else { return }
+        objc_setAssociatedObject(item, roleKey, Role.page, .OBJC_ASSOCIATION_RETAIN)
     }
 
-    static func isMarked(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, markKey) != nil }
+    static func isMarked(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, roleKey) as? Role == .page }
 
     private static let roundKey = malloc(1)!
 
@@ -51,7 +53,7 @@ import UIKit
         var responder = view.next
         while let current = responder {
             if let page = current as? UIViewController, let stack = page.parent as? UINavigationController {
-                guard stack.presentingViewController == nil, !isMarked(page.navigationItem) else { return }
+                guard stack.presentingViewController == nil, objc_getAssociatedObject(page.navigationItem, roleKey) == nil else { return }
                 mark(page.navigationItem)
                 stack.navigationBar.setNeedsLayout()
                 return
@@ -85,36 +87,49 @@ import UIKit
     /// Whether the round, page-coloured bar is drawn now: the OpenClaw Look, off the Mac.
     static var active: Bool { Theme.touch(); return Theme.isDesktop && !DeviceWord.isMac }
 
-    // MARK: The Chats tab's bar
+    // MARK: Tab roots
 
-    private static let tabKey = malloc(1)!
     /// The tag of the capsule this file put behind a tab's bar buttons.
     private static let capsuleTag = 0x0C_CA_95
 
-    /// [openclaw-look] The Chats tab on an OpenClaw gateway (chats.png): in the look its bar is the mockup's, a large
-    /// "Chats" in the bar's ink on the page colour (no band), and Filter, Search and New Chat together in one capsule
-    /// of the round buttons' surface (`OCBarDisc`'s). Marked once by the page; the look off, or the Mac, draw it as before.
+    /// Promoting a More page to a tab replaces its pushed-page role. A later OCBarMarker must leave
+    /// the tab's shared capsule intact when SwiftUI attaches the page to a window.
     static func markTab(_ item: UINavigationItem) {
-        objc_setAssociatedObject(item, tabKey, true, .OBJC_ASSOCIATION_RETAIN)
+        objc_setAssociatedObject(item, roleKey, Role.tab, .OBJC_ASSOCIATION_RETAIN)
     }
 
-    static func isTab(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, tabKey) != nil }
+    static func isTab(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, roleKey) as? Role == .tab }
+
+    /// Called once per new pinned stack, after the page can resolve its navigation controller.
+    static func stylePinnedPage(_ page: UIViewController) {
+        let item = page.navigationItem
+        guard !DeviceWord.isMac, !isTab(item), item.titleView == nil, item.leftBarButtonItems?.isEmpty != false,
+              let title = item.title ?? page.title, !title.isEmpty else { return }
+        markTab(item)
+        item.largeTitleDisplayMode = .inline
+        ListBarAppearance.pinTitle(in: page, grouped: true)
+    }
 
     /// The tab's mockup bar is drawn now.
     static func tabActive(_ item: UINavigationItem) -> Bool { active && isTab(item) }
 
-    /// The tab's appearances in the look (`ListBarAppearance.apply`): clear, as the iOS look's tab bars over the soft
-    /// edge, with the large title and every glyph in the bar's ink.
+    /// Chats, Jobs and More fade rows under a clear bar. A pinned SwiftUI page has no edge host, so
+    /// its bar covers the scrolling rows with the same page colour. Both use the system's inline title.
     static func applyTabBar(to item: UINavigationItem) {
-        let clear = UINavigationBarAppearance()
-        clear.configureWithTransparentBackground()
-        clear.shadowColor = .clear
-        clear.titleTextAttributes[.foregroundColor] = ink
-        clear.largeTitleTextAttributes[.foregroundColor] = ink
-        item.scrollEdgeAppearance = clear
-        item.standardAppearance = clear
-        item.compactAppearance = clear
-        item.compactScrollEdgeAppearance = clear
+        let appearance = UINavigationBarAppearance()
+        if ListBarAppearance.owns(item) && ListBarAppearance.hasBand(item) {
+            appearance.configureWithOpaqueBackground()
+            appearance.backgroundColor = HQPalette.page
+        } else {
+            appearance.configureWithTransparentBackground()
+        }
+        appearance.shadowColor = .clear
+        appearance.titleTextAttributes[.foregroundColor] = ink
+        appearance.largeTitleTextAttributes[.foregroundColor] = ink
+        item.scrollEdgeAppearance = appearance
+        item.standardAppearance = appearance
+        item.compactAppearance = appearance
+        item.compactScrollEdgeAppearance = appearance
     }
 
     // MARK: Appearances
@@ -200,7 +215,7 @@ import UIKit
         }
     }
 
-    /// The Chats tab's one capsule behind its trailing buttons (`markTab`), in the bar's own platter under them; gone
+    /// One capsule behind its trailing buttons (`markTab`), in the bar's own platter under them; gone
     /// with the look, off the tab, or while the search field stands in the buttons' place.
     private static func placeCapsule(in bar: UINavigationBar) {
         var wrappers: [UIView] = []

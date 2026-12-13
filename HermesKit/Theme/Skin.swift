@@ -1,5 +1,5 @@
-// desktoplook: the bundled theme skins (spec 3x-desktoplook §4.2). Labels, descriptions and order are the desktop's
-// (`themes/presets.ts:66-415`), plus Rosé Pine, the app's own; the palettes live in SkinSeeds.generated.swift.
+// desktoplook: the bundled desktop and app-only theme skins (spec 3x-desktoplook §4.2).
+// The palettes live in SkinSeeds.generated.swift.
 
 import Foundation
 
@@ -53,7 +53,7 @@ nonisolated struct Skin: Sendable, Hashable, Identifiable {
     /// Whether this skin uses the system monospace typeface (`SF Mono`) for UI text in both looks.
     var usesMonospacedUI: Bool { sansFamily == Self.monospacedFamily }
 
-    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk, Lobster): Light and Dark draw the same.
+    /// A single palette draws the same in Light and Dark.
     var hasOneLook: Bool { dark == nil }
     /// The theme card's tag for a one-palette skin: "Dark Only" / "Light Only" (stress test 2026-10-28 #88), nil otherwise.
     var onlyModeTag: String? { hasOneLook ? (light.rendersDark ? "Dark Only" : "Light Only") : nil }
@@ -114,6 +114,7 @@ nonisolated enum SkinCatalog {
         ("slate", "Slate", "Cool slate blue — focused developer theme", nil),
         ("cyberpunk", "Cyberpunk", "Neon green on black — matrix terminal", Skin.monospacedFamily),
         ("lobster", "Lobster", "Deep slate navy with crisp zinc text and coral red", nil),
+        ("factory-dark", "Haze", "Soft white and charcoal with lavender accents", nil),
         // [mac] Stress test 2026-10-28 #27: on a Mac the same colours are the Mac's own system colours too.
         ("ios", DeviceWord.isMac ? "Apple System" : "iOS System",
          DeviceWord.isMac ? "Apple’s system colors, true black in dark, system blue" : "iOS colors, true black in dark, system blue", nil),

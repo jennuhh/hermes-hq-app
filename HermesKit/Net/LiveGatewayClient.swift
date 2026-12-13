@@ -11,6 +11,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     private let auth: GatewayAuth
     private let connection: GatewayConnection
     private let transport: HTTPTransport
+    private let sshRoute: SSHTunnelRoute?
     private let eventHub = Broadcast<GatewayEvent>()
     private let stateHub = StateHub(.connecting)
     private let ready = Locked<JSONValue?>(nil)
@@ -40,7 +41,10 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         self.account = stored.gatewayAccount ?? GatewayAccount(id: stored.url + "|" + stored.username, baseURL: base,
                                                                kind: stored.isNous ? .nous : .password, username: nil, label: stored.url)
         self.transport = transport
-        let auth = GatewayAuth(stored: stored, base: base, transport: transport, vault: vault, verified: verified)
+        let sshRoute = transport.sshRoute ?? stored.ssh.map { SSHTunnelRoute(tunnels: .shared, savedLocalPort: $0.localPort) }
+        self.sshRoute = sshRoute
+        let auth = GatewayAuth(stored: stored, base: base, transport: transport, vault: vault, verified: verified,
+                               tunnels: sshRoute?.tunnels ?? .shared)
         self.auth = auth
         let background = BackgroundTaskHolder()
         self.background = background
@@ -120,8 +124,9 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         let read = method == "GET" || method == "HEAD"
         // [load-cache] A write may change the config: what SharedConfigReads kept goes before it is sent and once it
         // is answered (a read that started meanwhile isn't kept either).
-        if !read { configReads.invalidate() }
-        defer { if !read { configReads.invalidate() } }
+        let mayChangeConfig = !read && !(method == "POST" && path == LogUploader.route)
+        if mayChangeConfig { configReads.invalidate() }
+        defer { if mayChangeConfig { configReads.invalidate() } }
         if read, !outage.admit() {
             AppLog.trace("net", "read \(AppLog.path(url)) held: gateway known down (\(outage.heldFailure.code))")
             throw outage.heldFailure
@@ -259,6 +264,12 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
 
     // MARK: Extras for the app
 
+    private func socketRequest(_ url: URL) throws(GatewayFailure) -> URLRequest {
+        let request = URLRequest(url: url, timeoutInterval: 15)
+        guard let sshRoute else { return request }
+        return try sshRoute.tunnels.authorizeRequest(request, forSavedPort: sshRoute.savedLocalPort)
+    }
+
     // [browser] A gateway plugin's websocket (hermes-hq-browser's activity list and watch stream): a fresh single-use
     // ticket per socket, as the web app's native shell minted one for every sibling socket. Not the /api/ws lane.
     func pluginSocket(path: String, query: [URLQueryItem]) async throws -> URLSessionWebSocketTask {
@@ -269,7 +280,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         guard let url = BrowserWire.socketURL(base: account.baseURL, path: path, query: query, ticket: ticket) else {
             throw GatewayFailure.invalidURL
         }
-        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        let task = try transport.webSocketTask(with: try socketRequest(url))
         task.maximumMessageSize = BrowserWire.maxMessage + 4096
         SocketStats.shared.track(task)           // [diagnostics]
         AppLog.trace("browser", "plugin socket opened: \(path)")
@@ -286,7 +297,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         guard let url = VoiceWire.socketURL(base: account.baseURL, path: path, query: query, ticket: ticket) else {
             throw GatewayFailure.invalidURL
         }
-        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        let task = try transport.webSocketTask(with: try socketRequest(url))
         task.maximumMessageSize = VoiceWire.maxMessage
         SocketStats.shared.track(task)           // [diagnostics]
         AppLog.trace("voice", "voice socket opened: \(path)")
@@ -302,7 +313,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         guard let url = ScreenWire.displaySocketURL(base: account.baseURL, path: path, ticket: ticket) else {
             throw GatewayFailure.invalidURL
         }
-        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        let task = try transport.webSocketTask(with: try socketRequest(url))
         SocketStats.shared.track(task)           // [diagnostics]
         return ScreenSocket(task)
     }
@@ -317,7 +328,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         guard let url = TerminalWire.socketURL(base: account.baseURL, query: query, ticket: ticket) else {
             throw GatewayFailure.invalidURL
         }
-        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        let task = try transport.webSocketTask(with: try socketRequest(url))
         SocketStats.shared.track(task)           // [diagnostics]
         AppLog.trace("terminal", "terminal socket opened")
         return TerminalSocket(task)
@@ -333,7 +344,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         guard let url = KanbanEventsWire.socketURL(base: account.baseURL, query: query, ticket: ticket) else {
             throw GatewayFailure.invalidURL
         }
-        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        let task = try transport.webSocketTask(with: try socketRequest(url))
         SocketStats.shared.track(task)           // [diagnostics]
         AppLog.trace("pages", "kanban events socket opened")
         return KanbanEventsSocket(task)
@@ -395,10 +406,12 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
 
     var declinesNotShown: Bool { connection.declinesNotShown.value }
 
-    // MARK: Client activity [v0.23.4]
+    // MARK: Client activity [v0.23.4] & capabilities [v1.0.2]
 
     var supportsClientActivity: Bool { connection.supportsClientActivity.value }
+    var supportsClientActivityConnection: Bool { connection.supportsClientActivityConnection.value }
     var supportsProjectSessionsPaging: Bool { connection.supportsProjectSessionsPaging.value }
+    var profileSkins: ProfileSkinRegistry { connection.profileSkins.value }
 
     func setVisibleActivitySession(_ sessionId: String?, token: UUID) {
         guard !closed.value else { return }
@@ -412,6 +425,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
 
     func reportClientActivity(_ report: ClientActivityReport) async {
         guard !closed.value, supportsClientActivity else { return }
+        if report.requiresConnectionPresence, !supportsClientActivityConnection { return }
         _ = try? await call("client.activity", report.json, timeout: .seconds(5))
     }
 

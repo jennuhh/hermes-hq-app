@@ -227,6 +227,19 @@ final class PageNoticeHost {
 // MARK: - States
 
 enum PageStates {
+    /// Jobs and Tasks can both receive a search before their first read finishes. A miss requires a real list.
+    enum ListState: Equatable { case pending, failed(String), content, searchMiss(String), empty }
+
+    static func listState(hasList: Bool, loading: Bool, error: String?, query: String, matches: Bool) -> ListState {
+        guard hasList else {
+            if !loading, let error { return .failed(error) }
+            return .pending
+        }
+        if matches { return .content }
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? .empty : .searchMiss(words)
+    }
+
     /// Load failed with nothing cached: the reason in words, Try Again and Copy Details (`HQEmptyState.error`).
     static func error(title: String, reason: String, retry: @escaping () -> Void) -> UIContentUnavailableConfiguration {
         HQEmptyState.error(title: title, reason: reason, retry: retry)

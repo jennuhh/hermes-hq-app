@@ -7,8 +7,8 @@ public class PhoneControllerAndSetupTests
     private const string FakeSecret = "KEY019999_FAKE_TEST_SECRET_TOKEN";
 
     [Theory]
-    [InlineData("https://api.samplehost.com/v2", false, true)]
-    [InlineData("http://api.samplehost.com/v2", false, false)]
+    [InlineData("https://api.samplehost.invalid/v2", false, true)]
+    [InlineData("http://api.samplehost.invalid/v2", false, false)]
     [InlineData("https://evil.example.com/v2", false, false)]
     [InlineData("https://127.0.0.1:8443/v2", false, false)]
     [InlineData("https://127.0.0.1:8443/v2", true, true)]
@@ -122,7 +122,7 @@ public class PhoneControllerAndSetupTests
         await ctrl.AnswerQuestionAsync("tc-err", "Yes");
         Assert.Equal("tc-err", ctrl.ActiveCall.PendingQuestion?.ToolCallId);
         Assert.Empty(ctrl.ActiveCall.QAs);
-        Assert.Equal("deliver failed", ctrl.ActiveCall.Error);
+        Assert.Equal("Message didn’t send. deliver failed", ctrl.ActiveCall.Error);
 
         // Next poll must still show the unanswered question (failed answer did not stay in _localAnswers).
         now = now.AddSeconds(3);
@@ -133,7 +133,7 @@ public class PhoneControllerAndSetupTests
         var lineCountBefore = ctrl.ActiveCall.Lines.Count;
         await ctrl.TellAssistantAsync("Ask about parking.");
         Assert.Equal(lineCountBefore, ctrl.ActiveCall.Lines.Count);
-        Assert.Equal("whisper failed", ctrl.ActiveCall.Error);
+        Assert.Equal("Message didn’t send. whisper failed", ctrl.ActiveCall.Error);
 
         await ctrl.ToggleMuteAsync();
         Assert.False(ctrl.ActiveCall.IsMuted);

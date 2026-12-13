@@ -109,7 +109,12 @@ enum ListsDemo {
             #endif
             return chat
         }
+        #if targetEnvironment(macCatalyst)
+        // Register the same tools before PagesTabs builds the sidebar as in a signed-in window.
+        if UserDefaults.standard.bool(forKey: "HQDemoPages") { MorePages.install() }
+        #endif
         let root = MainTabController(services: services, makeChat: makeChat)
+        DesignCatalogDebugHook.presentIfAsked(over: root)
         // Screenshot controls (the simulator can't be tapped from scripts): -HQDemoTab 1, -HQDemoShowHidden YES,
         // -HQDemoSearch <text>, -HQDemoOpen <bot id>, -HQDemoAccount YES, -HQDemoScrollEnd YES,
         // -HQDemoScrollBy <points> (both lists), -HQDemoOfflineAfter <s> / -HQDemoReconnectingAfter <s> (the link drops).
@@ -186,6 +191,16 @@ enum ListsDemo {
                         list.scrollToItem(at: last, at: .bottom, animated: false)
                     }
                 }
+            }
+        }
+        // Exercise the real Undo clock and batching against inert writes on the demo list.
+        if defaults.bool(forKey: "HQDemoUndoCopy") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak root] in
+                guard let root else { return }
+                for _ in 0..<2 {
+                    DeferredDelete.run(in: root, hide: {}, restore: {}, commit: {}, failed: { _ in })
+                }
+                HQToast.copied(in: root)
             }
         }
         // [toast] `-HQDemoToast Copied` (a plain toast) or `-HQDemoToast "Chat Deleted"` with `-HQDemoToastUndo YES`: the

@@ -94,7 +94,7 @@ nonisolated enum NousGatewayProtocol {
     }
 
     /// [own-login] The gateway's own browser login when it has no Nous one (a self-hosted OIDC provider: Authentik,
-    /// Keycloak, Authelia…; tester 2026-11-12), from `GET /api/auth/providers`: the first provider that signs in
+    /// Keycloak, Authelia…; a tester, 2026-11-12), from `GET /api/auth/providers`: the first provider that signs in
     /// in a browser rather than with a typed password. The gateway's native sign-in brokers any such provider.
     static func ownLogin(providers body: JSONValue) -> BrowserLogin? {
         for entry in body["providers"]?.array ?? [] {

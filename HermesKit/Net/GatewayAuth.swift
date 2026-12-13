@@ -14,6 +14,7 @@ actor GatewayAuth {
     nonisolated let transport: HTTPTransport
     private let vault: AccountVault
     private let renewals: NousRenewals
+    private let tunnels: SSHTunnels
     /// False for a throw-away check (a Nous sign-in verifying a fresh pair before it is saved): such an auth never
     /// writes to, adopts from or forgets the saved account, so a refused check cannot wipe a still-valid saved session.
     nonisolated let persisted: Bool
@@ -65,7 +66,7 @@ actor GatewayAuth {
     func useUnchangedRest(_ seconds: TimeInterval?) { unchangedRestOverride = seconds }
 
     init(stored: StoredAccount, base: URL, transport: HTTPTransport, vault: AccountVault, verified: Bool,
-         persisted: Bool = true, renewals: NousRenewals = .shared, logContext: String? = nil) {
+         persisted: Bool = true, renewals: NousRenewals = .shared, tunnels: SSHTunnels = .shared, logContext: String? = nil) {
         self.stored = stored
         self.persisted = persisted
         self.logContext = logContext
@@ -77,6 +78,7 @@ actor GatewayAuth {
         self.vault = vault
         self.verified = verified
         self.renewals = renewals
+        self.tunnels = transport.sshRoute?.tunnels ?? tunnels
         if !stored.isNous, let cookies = stored.cookies, !cookies.isEmpty, !verified { transport.installCookies(cookies) }
     }
 
@@ -139,7 +141,8 @@ actor GatewayAuth {
         let route = route(of: request.url)
         if retryOn401 { try await renewIfDue() }
         let sentAccess = stored.nous?.accessToken
-        let (data, response) = try await transport.data(for: decorate(request),
+        let decorated = try decorate(request)
+        let (data, response) = try await transport.data(for: decorated,
                                                         pool: pool ?? (GatewayAddress.isControlPath(route) ? .control : .bulk),
                                                         ceiling: GatewayAddress.responseLimit(path: route))
         if closed { throw GatewayFailure.connectionChanged }
@@ -224,16 +227,23 @@ actor GatewayAuth {
     private func ensureUsable() throws {
         if let rejection { throw rejection }
         if closed { throw GatewayFailure.connectionChanged }
+        if let ssh = stored.ssh {
+            guard tunnels.isOwned(savedLocalPort: ssh.localPort) else { throw GatewayFailure.ssh(.portBusy) }
+        }
         guard GatewayAddress.reachable(base) else { throw GatewayFailure.tailscaleOff }
     }
 
     /// Nous: the bearer and no cookies, applied at send time so a retry carries the renewed token.
-    private func decorate(_ request: URLRequest) -> URLRequest {
+    /// SSH: verified listener ownership, rewritten onto the live ephemeral port, and stamped with `X-Hermes-Tunnel-Auth`.
+    private func decorate(_ request: URLRequest) throws -> URLRequest {
         var request = request
         if request.value(forHTTPHeaderField: "Content-Type") == nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if kind == .nous {
             if let tokens = stored.nous { request.setValue("Bearer " + tokens.accessToken, forHTTPHeaderField: "Authorization") }
             request.httpShouldHandleCookies = false
+        }
+        if let ssh = stored.ssh {
+            request = try tunnels.authorizeRequest(request, forSavedPort: ssh.localPort)
         }
         return request
     }
@@ -244,7 +254,7 @@ actor GatewayAuth {
     func prepareTransfer(_ request: URLRequest) async throws -> (URLRequest, String?) {
         try ensureUsable()
         try await renewIfDue()
-        return (decorate(request), stored.nous?.accessToken)
+        return (try decorate(request), stored.nous?.accessToken)
     }
 
     /// A transfer's answer: its cookies are noted; true when the caller should send it again (a first 401 on an
@@ -529,7 +539,8 @@ actor GatewayAuth {
     /// run. A page without one means its sign-in gate is on now: this session is over. The same token as the one
     /// refused is no answer either way; the session is kept and the caller's ladder asks again.
     private func rereadLoopback(_ tokens: NousTokens) async throws -> String {
-        guard let token = try await LoopbackSession.read(base: base, transport: transport, timeout: Self.refreshTimeout) else {
+        let sshRoute = stored.ssh.map { transport.sshRoute ?? SSHTunnelRoute(tunnels: tunnels, savedLocalPort: $0.localPort) }
+        guard let token = try await LoopbackSession.read(base: base, transport: transport, sshRoute: sshRoute, timeout: Self.refreshTimeout) else {
             throw GatewayFailure.sessionEnded
         }
         if closed { throw GatewayFailure.connectionChanged }

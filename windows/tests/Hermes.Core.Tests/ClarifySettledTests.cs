@@ -286,7 +286,7 @@ public class ClarifySettledTests
         Assert.Contains("if (card.Answerable", note);
         // Your bubble reads as the answers alone.
         var bubble = Source("Controls", "MessageView.cs");
-        Assert.Contains("ClarifyLate.BubbleWords(item.Text) ?? item.Text", bubble);
+        Assert.Contains("ClarifyLate.BubbleWords(item.Text) ?? Hermes.Core.PhoneCalls.PhoneChatNote.Strip(item.Text)", bubble);
     }
 
     [Fact]

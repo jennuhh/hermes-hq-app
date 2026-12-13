@@ -2,13 +2,13 @@ import Foundation
 
 /// The four decision-first buckets on a coding project page, replacing stacked chat + GitHub status counters.
 nonisolated enum CodingPipelineBucket: String, CaseIterable, Hashable, Sendable {
-    /// Open pull requests ready to review and merge (not working, checks not failing or running).
+    /// Open pull requests with confirmed passing checks and no active work.
     case ready
     /// Chats needing the owner's attention: waiting for input, failing CI checks, or unread replies.
     case needsYou
     /// Active work in progress: running bots, drafts, branches without PRs, checks running, or plain project chats.
     case inFlight
-    /// Completed work: merged/closed PRs (quiet) and archived/auto-done chats. Collapsed by default.
+    /// Keep the original identifier for saved section choices. Closed PRs need not have merged.
     case shipped
 
     var label: String {
@@ -16,17 +16,12 @@ nonisolated enum CodingPipelineBucket: String, CaseIterable, Hashable, Sendable 
         case .ready: "Ready"
         case .needsYou: "Needs You"
         case .inFlight: "Active"
-        case .shipped: "Shipped"
+        case .shipped: "Done"
         }
     }
 
     var sectionTitle: String {
-        switch self {
-        case .ready: "Ready to Ship"
-        case .needsYou: "Needs You"
-        case .inFlight: "Active"
-        case .shipped: "Shipped"
-        }
+        self == .ready ? "Ready for Review" : label
     }
 
     var sectionId: String {
@@ -47,10 +42,11 @@ nonisolated enum CodingPipeline {
         let pr = session.pullRequest
 
         if needsInput { return .needsYou }
-        if isDone || (session.archived && !working) { return .shipped }
-        if let pr, (pr.state == .open || pr.state == .draft), pr.checks?.state == .failed { return .needsYou }
-        if let pr, pr.state == .open, !working, pr.checks?.state != .running { return .ready }
         if session.unread && !working { return .needsYou }
+        if !working && (isDone || session.archived) { return .shipped }
+        if hasFailingChecks(session) { return .needsYou }
+        if let pr, pr.state == .open, !working, let checks = pr.checks, checks.state == .passed,
+           checks.passed > 0, checks.failed == 0, checks.running == 0 { return .ready }
         if let pr, (pr.state == .merged || pr.state == .closed), !working { return .shipped }
         return .inFlight
     }
@@ -69,7 +65,7 @@ nonisolated enum CodingPipeline {
 
     static func hasFailingChecks(_ session: SessionSummary) -> Bool {
         guard let pr = session.pullRequest, !session.archived else { return false }
-        return (pr.state == .open || pr.state == .draft) && pr.checks?.state == .failed
+        return (pr.state == .open || pr.state == .draft) && (pr.checks?.state == .failed || (pr.checks?.failed ?? 0) > 0)
     }
 
     /// Sort priority within a bucket: pinned first, then most urgent sub-state, then recency.

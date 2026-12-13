@@ -98,7 +98,8 @@ import Testing
         #expect(offlinePush.count > 3, "does not silently truncate at 3")
 
         let offlineProactive = AddOnChanges.merge(live: [], plugin: "hermes-hq-proactive", after: "0.3.0-beta.3")
-        #expect(offlineProactive.map(\.version) == ["0.4.0-beta.2", "0.4.0-beta.1"])
+        #expect(offlineProactive.map(\.version) == ["0.8.0-beta.4", "0.8.0-beta.3", "0.4.0-beta.2", "0.4.0-beta.1"])
+        #expect(AddOnChanges.newerRelease(live: [], plugin: PluginCatalogEntry.gbrainPluginName, installed: "0.1.0-beta.1") == "0.1.0-beta.2")
 
         // Future release from live GitHub appears first, above built-in notes.
         let future = [AddOnChanges.Change(version: "0.9.95", line: "Adds brand new notification grouping")]
@@ -118,8 +119,8 @@ import Testing
     @Test func bestTargetVersionReplacesCommitSHAAndFallsBackCleanly() {
         #expect(AddOnChanges.isCommitSHA("0e31cd2"))
         #expect(!AddOnChanges.isCommitSHA("0.4.0-beta.2"))
-        #expect(AddOnChanges.bestTargetVersion(liveNewest: "0.4.0-beta.2", fallbackTo: "0e31cd2", plugin: "hermes-hq-proactive") == "0.4.0-beta.2")
-        #expect(AddOnChanges.bestTargetVersion(liveNewest: nil, fallbackTo: "0e31cd2", plugin: "hermes-hq-proactive") == "0.4.0-beta.2")
+        #expect(AddOnChanges.bestTargetVersion(liveNewest: "0.4.0-beta.2", fallbackTo: "0e31cd2", plugin: "hermes-hq-proactive") == "0.8.0-beta.4")
+        #expect(AddOnChanges.bestTargetVersion(liveNewest: nil, fallbackTo: "0e31cd2", plugin: "hermes-hq-proactive") == "0.8.0-beta.4")
         #expect(AddOnChanges.bestTargetVersion(liveNewest: nil, fallbackTo: nil, plugin: "hermes-hq-push") == PushPolicy.wantedVersion)
         #expect(AddOnChanges.bestTargetVersion(liveNewest: nil, fallbackTo: nil, plugin: "hermes-hq-browser") == BrowserAddOn.wantedVersion)
     }

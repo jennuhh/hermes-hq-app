@@ -23,11 +23,12 @@ enum AppearanceRows {
     static let workingRing = "row:working-ring"
     static let topEdge = "row:top-edge"
     static let thinkingBar = "row:thinking-drive"
+    static let chatBackground = "row:chat-background"
 
     /// Whether Appearance draws `row` on this device (Thinking Bar lives in Appearance › Chats on both iOS and Mac).
     static func contains(_ row: String) -> Bool {
         switch row {
-        case lightOrDark, desktopLook, highContrast, desktopRadius, uiScale, density, workingRing, topEdge, thinkingBar: true
+        case lightOrDark, desktopLook, highContrast, desktopRadius, uiScale, density, workingRing, topEdge, thinkingBar, chatBackground: true
         case windowTransparency: DeviceWord.isMac
         default: false
         }
@@ -95,6 +96,8 @@ struct AppearanceSections: View {
     let router: SettingsRouter
     /// The row a search result marks.
     var revealed: String?
+    // A gateway pull or a change in another window can update the mode while Settings is open.
+    @AppStorage(AppearanceSetting.key) private var appearance: AppearanceSetting = .system
     @AppStorage(WorkingRing.key) private var workingRing = false   // [ring-off-default]
     #if targetEnvironment(macCatalyst)
     @AppStorage(MacGlassShell.transparencyKey) private var windowTransparency = true
@@ -162,7 +165,7 @@ struct AppearanceSections: View {
     @ViewBuilder private func look(_ state: ThemeState) -> some View {
         Section {
             if ThemeFeature.desktopLook {
-                LookModePicker(desktop: state.desktopLook, side: state.side) { on in
+                LookModePicker(state: state) { on in
                     guard on != state.desktopLook else { return }
                     Haptics.play(.selection)
                     Theme.shared.setDesktopLook(on)
@@ -224,6 +227,14 @@ struct AppearanceSections: View {
         .revealRow(AppearanceRows.highContrast, revealed)
     }
 
+    private var appearanceSelection: Binding<AppearanceSetting> {
+        Binding(get: { appearance }, set: { mode in
+            guard mode != appearance else { return }
+            if !DeviceWord.isMac { Haptics.play(.selection) }
+            AppearanceSetting.current = mode
+        })
+    }
+
     /// Light or Dark: a value alone while a one-look skin is picked, the form's pop-up on the Mac, a menu on the iPhone.
     @ViewBuilder private var lightOrDark: some View {
         if let forced = AppearanceSetting.forcedBySkin {
@@ -241,33 +252,26 @@ struct AppearanceSections: View {
             HStack(spacing: dp(12)) {
                 SettingsRowLabel(title: "Light or Dark", macSymbol: "circle.lefthalf.filled")
                 Spacer(minLength: 16)
-                MacPopUp(label: "Light or Dark", selection: $model.appearance, options: AppearanceSetting.allCases) { $0.title }
+                MacPopUp(label: "Light or Dark", selection: appearanceSelection, options: AppearanceSetting.allCases) { $0.title }
                     .accessibilityIdentifier("settings.appearance")
                     .hqMacSettingsControl()
-            }
-            .onChange(of: model.appearance) { _, value in
-                AppearanceSetting.current = value
             }
             .revealRow(AppearanceRows.lightOrDark, revealed)
         } else {
             // UX study 2026-10-21 #60: a menu Picker drops its Label's icon, so the title is the row's label and the
             // picker only its value, with the Menu over the row (#107).
-            SettingsMenuRowFace(label: SettingsRowLabel(title: "Light or Dark", systemImage: "circle.lefthalf.filled"), value: model.appearance.title)
+            SettingsMenuRowFace(title: "Light or Dark", systemImage: "circle.lefthalf.filled", value: appearance.title)
                 .overlay {
                     Menu {
-                        Picker("Light or Dark", selection: $model.appearance) {
+                        Picker("Light or Dark", selection: appearanceSelection) {
                             ForEach(AppearanceSetting.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
-                        Color.clear.contentShape(Rectangle())
+                        Color.clear.frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Light or Dark")
-                    .accessibilityValue(model.appearance.title)
+                    .accessibilityValue(appearance.title)
                     .accessibilityIdentifier("settings.appearance")
-                }
-                .onChange(of: model.appearance) { _, value in
-                    Haptics.play(.selection)
-                    AppearanceSetting.current = value
                 }
                 .revealRow(AppearanceRows.lightOrDark, revealed)
         }
@@ -288,8 +292,18 @@ struct AppearanceSections: View {
         Section {
             chatBubblesRow(state)
             if !state.desktopLook { backgroundsRow(state) }
+            if BackdropLines.offered {
+                OpenClawChatBackgroundRow()
+                    .revealRow(AppearanceRows.chatBackground, revealed)
+            }
             thinkingBarRow
         } header: { header(.chats) }
+        .hqFormGroup([
+            ("Chat Bubbles", state.desktopLook ? "\(state.appliedDesktopCorners) pt" : BubbleStyles.shown(state.bubbleStyle).title),
+            ("Backgrounds", state.desktopLook ? nil : (BackdropWords.summary ?? "None")),
+            (BackdropWords.title(.chats), BackdropLines.offered ? BackdropLines.name(Backdrop.chats.lookLines) : nil),
+            ("Thinking Bar", model.thinkingDrive.title)
+        ])
     }
 
     /// In the Desktop Look the page holds that look's own Corners and Text Box.
@@ -329,14 +343,14 @@ struct AppearanceSections: View {
                 .revealRow(AppearanceRows.thinkingBar, revealed)
             }
         } else {
-            SettingsMenuRowFace(label: SettingsRowLabel(title: "Thinking Bar", systemImage: "gauge.with.dots.needle.67percent"), value: model.thinkingDrive.title)
+            SettingsMenuRowFace(title: "Thinking Bar", systemImage: "gauge.with.dots.needle.67percent", value: model.thinkingDrive.title)
                 .overlay {
                     Menu {
                         Picker("Thinking Bar", selection: drive) {
                             ForEach(ThinkingDrive.allCases) { Text($0.title).tag($0) }
                         }
                     } label: {
-                        Color.clear.contentShape(Rectangle())
+                        Color.clear.frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Thinking Bar")
                     .accessibilityValue(model.thinkingDrive.title)
@@ -423,7 +437,6 @@ struct AppearanceSections: View {
                 Button("Reset Appearance", role: .destructive) {
                     Haptics.play(.selection)
                     Theme.shared.resetAppearance()
-                    model.appearance = .system
                     workingRing = false
                     #if targetEnvironment(macCatalyst)
                     windowTransparency = true
@@ -432,11 +445,11 @@ struct AppearanceSections: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Restores the default theme, look, text size, chat bubbles, and backgrounds on this \(DeviceWord.name).")
+                Text("Resets both Hermes and OpenClaw themes, the look, Light or Dark, text size, chat bubbles, and backgrounds.")
             }
         } footer: {
             HQSectionFooter {
-                Text("Appearance settings stay on this \(DeviceWord.name).")
+                Text("UI Scale and backgrounds stay on this \(DeviceWord.name).")
             }
         }
     }
@@ -446,9 +459,12 @@ struct AppearanceSections: View {
 /// Visual two-card Look switcher (`Native` | `Hermes`) at the top of Settings › Appearance. [openclaw-themes]
 /// `Native` | `OpenClaw` on OpenClaw's side.
 private struct LookModePicker: View {
-    var desktop: Bool
-    var side: ThemeSide
+    var state: ThemeState
     var pick: (Bool) -> Void
+    // Explicitly choosing Nous can clear the return to iOS System without changing the active palette.
+    @AppStorage(ThemeStore.Key.skinBeforeLook) private var skinBeforeLook: String?
+    @Environment(\.fontResolutionContext) private var context
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The card behind each look's picture. [mac-ui-audit 2026-12-04] On the Mac's see-through card the grouped page
     /// drew two solid near-black slabs over the glass: there it is a faint lit sheet, as the rows' cards are.
@@ -462,59 +478,29 @@ private struct LookModePicker: View {
     }
 
     var body: some View {
-        HStack(spacing: dp(10)) {
-            card(title: "Native", isDesktop: false, selected: !desktop)
-            card(title: side.lookShortName, isDesktop: true, selected: desktop)
+        let font = Font.hq(.subheadline, weight: .semibold).resolve(in: context).ctFont as UIFont
+        let width = (state.side.lookShortName as NSString).size(withAttributes: [.font: font]).width
+        let minimum = max(dp(112), ceil(width + font.pointSize * 1.2) + dp(20))
+        ThemeCardLayout(minimumWidth: minimum, maxColumns: typeSize.isAccessibilitySize ? 1 : 2, spacing: dp(10)) {
+            card(title: "Native", isDesktop: false)
+            card(title: state.side.lookShortName, isDesktop: true)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .hqRowPadding(4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme.desktopLook")
     }
 
-    private func card(title: String, isDesktop: Bool, selected: Bool) -> some View {
-        let cardPad: CGFloat = dp(7)
-        let corner: CGFloat = desktop ? HQShape.radius(dp(12), .card) : dp(12)
-        // Concentric inner preview radius (`outer - inset`) so nested borders run parallel inside each Look card.
-        let miniCorner: CGFloat = isDesktop ? max(dp(3), min(dp(6), HQShape.desktopRadius(.card))) : max(dp(4), corner - cardPad + dp(1))
-        let miniBubble: CGFloat = min(dp(5.5), HQShape.desktopRadius(.control))
+    private func card(title: String, isDesktop: Bool) -> some View {
+        let selected = state.desktopLook == isDesktop
+        let preview = ThemeStore.previewLook(isDesktop, from: state, skinBeforeLook: skinBeforeLook)
+        let cardPad = dp(7)
+        let corner = HQShape.radius(dp(12), .card)
+        let miniCorner = max(dp(3), HQShape.concentric(outer: corner, inset: cardPad))
         return Button { pick(isDesktop) } label: {
             VStack(alignment: .leading, spacing: dp(8)) {
-                VStack(alignment: .leading, spacing: dp(6)) {
-                    if isDesktop {
-                        // Plain borderless text lines matching Hermes Look's actual flat bot replies (not a pill bubble).
-                        VStack(alignment: .leading, spacing: dp(4)) {
-                            RoundedRectangle(cornerRadius: dp(2), style: .continuous)
-                                .fill(Color.hqLabel2.opacity(0.56))
-                                .frame(width: dp(68), height: dp(3.5))
-                            RoundedRectangle(cornerRadius: dp(2), style: .continuous)
-                                .fill(Color.hqLabel2.opacity(0.4))
-                                .frame(width: dp(46), height: dp(3))
-                        }
-                        HStack {
-                            Spacer(minLength: 0)
-                            RoundedRectangle(cornerRadius: miniBubble, style: .continuous)
-                                .fill(Color.hqTint.opacity(0.18))
-                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTint.opacity(0.56), lineWidth: HQShape.hairline))
-                                .frame(width: dp(48), height: dp(11))
-                        }
-                    } else {
-                        Capsule()
-                            .fill(Color.hqBotBubble)
-                            .frame(width: dp(62), height: dp(10))
-                        HStack {
-                            Spacer(minLength: 0)
-                            Capsule()
-                                .fill(Color.hqTint)
-                                .frame(width: dp(44), height: dp(10))
-                        }
-                    }
-                }
-                .padding(dp(8))
-                .frame(maxWidth: .infinity, minHeight: dp(46), alignment: .leading)
-                .background(Color.hqPage, in: RoundedRectangle(cornerRadius: miniCorner, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: miniCorner, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-                .accessibilityHidden(true)
-
+                ThemeCardPreview(state: preview, split: false, radius: miniCorner)
+                    .frame(height: dp(54))
                 HStack(spacing: dp(4)) {
                     Text(title)
                         .font(Font.hq(.subheadline, weight: .semibold))
@@ -523,8 +509,7 @@ private struct LookModePicker: View {
                     if selected {
                         Image(systemName: "checkmark")
                             .font(Font.hq(.caption, weight: .bold))
-                            // A bare glyph: the readable accent, not the ring's fill (2.1:1 on Portal's dark card).
-                            .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
+                            .foregroundStyle(Color.hqTintText)
                             .accessibilityHidden(true)
                     }
                 }
@@ -533,11 +518,13 @@ private struct LookModePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? (desktop ? Color.hqSelectionRing : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
+                .strokeBorder(selected ? Color.hqSelectionRing : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) Look")
+        .accessibilityValue(preview.skin.label)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(isDesktop ? "theme.desktopLook.desktop" : "theme.desktopLook.ios")
     }

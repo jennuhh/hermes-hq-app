@@ -102,7 +102,7 @@ internal static class DiagnosticsPane
                 Directory.Delete(staging, true);
             });
             AppLog.Note("screen", "share logs");
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zip}\"");
+            System.Diagnostics.Process.Start(Hermes.Core.Shell.ExplorerLaunch.SelectFile(zip));
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {

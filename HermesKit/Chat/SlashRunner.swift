@@ -94,6 +94,7 @@ nonisolated enum SlashResults {
         let r = result.object ?? [:]
         let status = r["status"]?.string
         if status == "pending" { return compressPending }
+        if status == "preview" { return (r["lines"]?.array ?? []).compactMap(\.string).joined(separator: "\n") }
         if r["lock_held"]?.bool == true { return r["message"]?.nonEmptyString ?? "Another compression is already running for this chat." }
         let summary = r["summary"]?.object
         let headline = summary?["headline"]?.nonEmptyString
@@ -111,8 +112,12 @@ nonisolated enum SlashResults {
     /// A failed `session.compress` (−32601 goes to the exec path before this).
     static func compressError(_ error: any Error) -> String {
         if let rpc = error as? RPCError {
-            if rpc.code == 4009 { return compressWait }
+            if rpc.code == 4009 || SessionWrite.isBusy(rpc) { return compressWait }
             if rpc.isTimeout { return compressTimedOut }
+            if ModelMutation.isFenceRefusal(rpc) { return "This chat changed while compressing. Try again." }
+            if (rpc.data?["reason"]?.string ?? rpc.message) == "unsupported_compress_options" {
+                return "Couldn’t compress: these options aren’t supported by your gateway. Use /compress here [N] instead."
+            }
         }
         let message = MenusError.text(error)
         return "Couldn’t compress: \(message.count > 160 ? String(message.prefix(159)) + "…" : message)"
@@ -143,11 +148,39 @@ extension LiveChatSession: ChatSlashRunning {
             return
         }
         let shown: String? = recordInput ? "/\(name)" : nil
-        let catalog = latestCommandsCatalog
+        // Keep HQ's navigation and side-chat actions. Other OpenClaw text commands are
+        // real chat sends, including skills and /status, /think, /reasoning and /usage.
+        // A same-named Hermes action could otherwise change an unrelated setting.
+        if client.account.isOpenClaw {
+            switch name {
+            case "btw", "side", "new", "clear", "reset", "stop", "help", "commands", "title": break
+            case "model" where arg.isEmpty, "compact" where arg.isEmpty, "compress" where arg.isEmpty: break
+            default:
+                send(command)
+                return
+            }
+        }
+        var catalog = latestCommandsCatalog
+        if !account.isOpenClaw, ModelMutation.isAuthority(client) {
+            // Local controls (especially Stop) must not wait for command discovery.
+            if catalog == nil, SlashCatalog.resolve(command, catalog: nil) == nil,
+               name != "steer", name != "s", !AuthorityConvenienceSlash.commands.contains("/" + name) {
+                catalog = try? await loadCommandsCatalog()
+            }
+            if catalog == nil { catalog = CommandsCatalog() }
+            catalog?.sessionAuthority = true
+        }
         // [v0.23.6] Retired commands answer the backend's redirect notice and run nothing.
         if let retiredNotice = SlashCatalog.retiredNotice("/\(name)", catalog: catalog) {
             appendSlashRow(command: shown, output: retiredNotice)
             return
+        }
+        if catalog?.sessionAuthority == true {
+            let canonical = SlashCatalog.canonical(command, catalog: catalog)
+            // A catalog alias must obey the same read-only verbs as its canonical command.
+            let route = AuthorityConvenienceSlash.commands.contains("/" + name) ? "/" + name : canonical
+            if AuthorityConvenienceSlash.commands.contains(route),
+               await performAuthorityConvenience(route + (arg.isEmpty ? "" : " " + arg), shown: shown) { return }
         }
         if SlashCatalog.nativeUnsupported.contains(name) {
             appendSlashRow(command: shown, output: "/\(name) isn't available in \(AppIdentity.current.displayName) yet.")
@@ -155,8 +188,16 @@ extension LiveChatSession: ChatSlashRunning {
         }
         // A bot's own chat keeps its "Bot Chat" title: renaming it would start the bot over in a new, empty chat (the
         // reason ⋯ offers no Rename there, spec 1x §4.1).
-        if name == "title", !arg.isEmpty, isBotChat {
+        if SlashCatalog.canonical(command, catalog: catalog) == "/title", !arg.isEmpty, isBotChat {
             appendSlashRow(command: shown, output: SlashResults.botChatTitle)
+            return
+        }
+        if let refusal = SlashCatalog.authorityRefusal(command, catalog: catalog) {
+            appendSlashRow(command: shown, output: refusal)
+            return
+        }
+        if catalog?.sessionAuthority == true, name == "steer" || name == "s" || SlashCatalog.canonical(command, catalog: catalog) == "/steer" {
+            await slashAuthoritySteer(arg, shown: shown)
             return
         }
         let spec = SlashCatalog.resolve("/\(name)", catalog: catalog)
@@ -172,11 +213,14 @@ extension LiveChatSession: ChatSlashRunning {
         case .action("help")?:
             menus.hooks.openCommands?()
             return
+        case .action("queue")?:
+            slashQueue(arg, shown: shown)
+            return
         case .action("btw")? where client.account.isOpenClaw:
             let targetKey = readSessionId ?? storedSessionId ?? runtimeSessionId ?? ""
             NotificationCenter.default.post(
                 name: Notification.Name("hq.openClaw.openSideChat"),
-                object: nil,
+                object: client,
                 userInfo: [
                     "sessionKey": targetKey,
                     "title": title,
@@ -226,6 +270,7 @@ extension LiveChatSession: ChatSlashRunning {
             }
         }
         switch spec?.surface {
+        case .action("save")?: await slashSave(arg, out)
         case .action("stop")?: await slashStop(out)
         case .action("title")? where !arg.isEmpty: await slashTitle(arg, out)
         case .action("reasoning")?: await slashReasoning(name: name, arg: arg, command: command, out)
@@ -238,9 +283,45 @@ extension LiveChatSession: ChatSlashRunning {
         }
     }
 
+    /// /queue belongs to the composer. A gateway can list it without accepting it through slash.exec.
+    private func slashQueue(_ arg: String, shown: String?) {
+        // Keep CLI controls out of the bot's input. Ordinary requests like "list the files" stay intact.
+        let words = arg.split(maxSplits: 3, whereSeparator: \.isWhitespace)
+        let verb = words.first?.lowercased()
+        let parameters = words.dropFirst()
+        func isIndex(_ word: Substring) -> Bool { word.allSatisfy(\.isNumber) }
+        let manage = switch verb {
+        case "clear": parameters.isEmpty
+        case "rm": parameters.count <= 1 && parameters.allSatisfy(isIndex)
+        case "move": parameters.count <= 2 && parameters.allSatisfy(isIndex)
+        case "edit": parameters.first.map(isIndex) ?? true
+        default: false
+        }
+        let status = words.isEmpty || (verb == "list" && parameters.isEmpty)
+        guard status || manage else {
+            send(arg, mode: .queue)
+            return
+        }
+
+        let count = serverQueuedMessages.count + queueCardMessages.count
+        let summary = count == 0 ? "The queue is empty." : QueueWords.spokenHeader(count: count, paused: showsPausedQueue, running: isRunning) + "."
+        if status {
+            appendSlashRow(command: shown, output: summary + " Type /queue followed by a message.")
+        } else {
+            appendSlashRow(command: shown, output: count == 0 ? summary : "Manage queued messages above the message field.")
+        }
+    }
+
     // MARK: exec (`runExec`)
 
-    private func runExec(name: String, arg: String, command: String, _ out: SlashOutput) async {
+    func runExec(name: String, arg: String, command: String, _ out: SlashOutput) async {
+        // Dedicated commands can reach this fallback after a missing RPC. The gateway's
+        // executor permission still applies, including to the bare /title command.
+        if let catalog = latestCommandsCatalog, catalog.sessionAuthority,
+           SlashCatalog.catalogMeta(command, catalog: catalog)?.slashExec == false {
+            out.finish("/\(name) isn’t available through the command executor on this gateway.")
+            return
+        }
         var execError: (any Error)?
         do {
             let line = String(command.drop(while: { $0 == "/" }))
@@ -345,8 +426,54 @@ extension LiveChatSession: ChatSlashRunning {
 
     // MARK: Actions
 
+    private func slashSave(_ arg: String, _ out: SlashOutput) async {
+        guard let request = TranscriptExportRequest(arg) else {
+            out.finish(TranscriptExportRequest.usage)
+            return
+        }
+        let result: JSONValue
+        do {
+            result = try await sessionCall("session.export", timeout: .seconds(60), runtime: .resumeFirst) { _ in request.params }
+        } catch {
+            guard SlashResults.isMissingMethod(error) else {
+                out.finish("Couldn’t export: \(MenusError.text(error))")
+                return
+            }
+            // Never send a requested redaction/format/name to the unredacted host-only writer.
+            guard request.allowsLegacySave else {
+                out.finish(TranscriptExportRequest.legacyRefused)
+                return
+            }
+            do {
+                let saved = try await sessionCall("session.save", timeout: .seconds(30), runtime: .resumeFirst) { _ in [:] }
+                let message = SlashResults.render(saved)
+                out.finish(message.isEmpty ? "The gateway returned no saved file." : message)
+            } catch {
+                out.finish("Couldn’t save: \(MenusError.text(error))")
+            }
+            return
+        }
+        do {
+            let file = try request.stage(result, sessionId: runtimeSessionId ?? storedSessionId ?? "session")
+            guard menus.hooks.shareExport?(file) == true else {
+                TranscriptExportRequest.removeStagedFile(file)
+                out.finish("Couldn’t open the share sheet. Reopen this chat and try /save again.")
+                return
+            }
+            // Opening a sheet is not proof the user saved a copy.
+            out.finish("Transcript ready to share: \(file.lastPathComponent)")
+        } catch {
+            out.finish("Couldn’t export: \(MenusError.text(error))")
+        }
+    }
+
     /// The Stop button's own path for the turn, then `process.stop` (spec 1x §8.2).
     private func slashStop(_ out: SlashOutput) async {
+        if client.account.isOpenClaw {
+            if isRunning { stop(); out.finish("Stop requested.") }
+            else { out.finish("There’s no reply to stop.") }
+            return
+        }
         var lines: [String] = []
         if isRunning {
             stop()
@@ -374,6 +501,11 @@ extension LiveChatSession: ChatSlashRunning {
         do {
             var queued = false
             let final = try await titleWrites.rename(to: arg) { [self] in
+                if ModelMutation.isAuthority(client) {
+                    guard let session = runtimeSessionId else { throw MenusError.loading }
+                    let result = try await TitleMutation.send(client, session: session, profile: profileParam, title: arg)
+                    return result["title"]?.string ?? arg
+                }
                 let result = try await sessionCall("session.title", timeout: .seconds(30), runtime: .resumeFirst) { _ in
                     ["title": .string(arg)]
                 }
@@ -444,33 +576,68 @@ extension LiveChatSession: ChatSlashRunning {
         }
     }
 
-    /// `/compress [topic]` (`/compact`, docs/spec/3x-composer.md §8.3): the gateway's own `session.compress`, never
-    /// `slash.exec` (a big chat's compression outlives the slash worker's pipe; the desktop's #44456). The running row
-    /// reads "Compressing context…" until the result replaces it. The transcript on screen stays: the stored rows
-    /// before the summary are still the chat's (read with `include_compacted`), as the desktop keeps them (#105256).
+    /// `/compress` and `/compact`: canonical mutation on the authority, legacy session.compress otherwise.
+    /// Keep the visible transcript (include_compacted), and refresh the meter from the owner's post-commit snapshot.
     private func slashCompress(name: String, arg: String, command: String, _ out: SlashOutput) async {
         let topic = arg.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let result = try await sessionCall("session.compress", timeout: SlashResults.compressTimeout, runtime: .resumeFirst) { _ in
-                topic.isEmpty ? [:] : ["focus_topic": .string(topic)]
+            let result: JSONValue
+            if ModelMutation.isAuthority(client) {
+                result = try await authorityCompress(topic)
+            } else {
+                do {
+                    result = try await sessionCall("session.compress", timeout: SlashResults.compressTimeout, runtime: .resumeFirst) { _ in
+                        topic.isEmpty ? [:] : ["focus_topic": .string(topic)]
+                    }
+                } catch where SlashResults.isMissingMethod(error) && ModelMutation.isAuthority(client) {
+                    // gateway.ready may have arrived while the legacy call was in flight.
+                    result = try await authorityCompress(topic)
+                }
             }
             AppLog.trace("chat", "compress \(logIds): status \(result["status"]?.string ?? "-"), removed \(result["removed"]?.int.map(String.init) ?? "-"), before \(result["before_messages"]?.int.map(String.init) ?? "-") → after \(result["after_messages"]?.int.map(String.init) ?? "-") messages")
-            // The context meter follows the shrunk chat: the session's own usage, else the answer's.
-            if result["info"]?.object != nil {
-                applyModelInfo(result["info"])
-            } else if let usage = SessionUsage.decode(result["usage"]) {
-                menus.usage = usage
+            // A preview is a read-only report: don't clear the current estimate or change lineage.
+            if result["status"]?.string != "preview" {
+                if result["info"]?.object != nil {
+                    applyModelInfo(result["info"])
+                } else if let usage = SessionUsage.decode(result["usage"]) {
+                    menus.usage = usage
+                }
+                menus.contextEstimate = nil
+                changes.markState()
             }
-            menus.contextEstimate = nil
-            changes.markState()
             out.finish(SlashResults.compressText(result))
         } catch {
-            if SlashResults.isMissingMethod(error) {
+            if SlashResults.isMissingMethod(error), !ModelMutation.isAuthority(client) {
                 await runExec(name: name, arg: arg, command: command, out)
                 return
             }
             out.finish(SlashResults.compressError(error))
         }
+    }
+
+    private func authorityCompress(_ argument: String) async throws -> JSONValue {
+        guard let id = runtimeSessionId ?? readSessionId else { throw MenusError("This chat is still loading.") }
+        let receipt = try await CompressMutation.send(client, sessionId: id, profile: profileParam, argument: argument)
+        guard receipt["status"]?.string != "preview" else { return receipt }
+        // session_id is the logical owner, NOT target_session_id (the physical compression segment).
+        // Keep runtime routing on the owner and move history reads to the new tip, as bindRuntime does on resume.
+        bindRuntime(receipt)
+        if let target = receipt["target_session_id"]?.nonEmptyString { resolvedStoredId = target }
+        var scope: [String: JSONValue] = ["session_id": receipt["session_id"] ?? .string(id), "omit_messages": true]
+        if let profileParam { scope["profile"] = .string(profileParam) }
+        var result = receipt.object ?? [:]
+        do {
+            let snapshot = try await client.call("session.resume", .object(scope), timeout: .seconds(20))
+            bindRuntime(snapshot)
+            if let info = snapshot["info"], info.object != nil { result["info"] = info }
+            if let usage = snapshot["usage"] { result["usage"] = usage }
+            // Canonical snapshots name the stored tip separately from the owner's runtime id.
+            if let target = snapshot["stored_session_id"]?.nonEmptyString { resolvedStoredId = target }
+        } catch {
+            // Compression already committed. A failed meter refresh must not report it as failed or re-run it.
+            AppLog.note("chat", "compressed context; snapshot refresh failed (\(LiveChatSession.logError(error)))")
+        }
+        return .object(result)
     }
 
     /// `/yolo`: the session's approval bypass, toggled (V:lib/yolo-session.ts:11-27).

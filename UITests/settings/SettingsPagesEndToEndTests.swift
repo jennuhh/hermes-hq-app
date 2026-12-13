@@ -693,5 +693,98 @@ extension SettingsEndToEndTests {
         shot(app, "profile-auxiliary")
     }
 
+    // MARK: - G12 Subagents: Default model chooser, defaults & validation, Model routes editor, Profile routes
+
+    @MainActor func testG12_SubagentsDefaultModelVariablesRoutesAndValidation() throws {
+        let app = launchSignedIn()
+        openPage(app, "advanced", "delegation")
+
+        let defaultRow = app.buttons["subagents.default-model"]
+        XCTAssertTrue(appears(defaultRow, app, "subagents-default-mode", timeout: 10), "Subagents page loaded in Default mode")
+        shot(app, "subagents-1-default")
+
+        // Scroll down to verify Subagent Defaults header, units, and descriptions.
+        let turnsRow = app.buttons["config-field.delegation.max_iterations"]
+        scrollTo(turnsRow, app)
+        XCTAssertTrue(appears(turnsRow, app, "subagents-defaults-section", timeout: 5))
+        XCTAssertTrue(turnsRow.label.contains("turns"), "turn limit shows unit: \(turnsRow.label)")
+        shot(app, "subagents-2-defaults")
+
+        // Numeric validation on Subagent Turn Limit: reject 0, accept 75.
+        turnsRow.tap()
+        let field = app.textFields["config-editor.field"]
+        XCTAssertTrue(appears(field, app, "subagents-turns-editor", timeout: 5))
+        field.tap()
+        field.press(forDuration: 0.8)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.typeText("0")
+        let validationMsg = app.staticTexts["Type a whole number from 1 to 1,000."]
+        XCTAssertTrue(validationMsg.waitForExistence(timeout: 3), "inline numeric validation rejects 0")
+        shot(app, "subagents-3-validation")
+        field.press(forDuration: 0.8)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.typeText("75")
+        if app.buttons["numberpad.done"].exists { app.buttons["numberpad.done"].tap() }
+        back(app)
+        XCTAssertTrue(waitUntil(timeout: 8) { self.same(self.fixtureConfig("delegation.max_iterations"), 75) }, "turn limit saved")
+
+        // Open Subagent Model chooser: pre-populated with provider + models AND inline "Main Model (Inherited)".
+        for _ in 0..<4 where !(defaultRow.exists && defaultRow.isHittable) { app.swipeDown(velocity: .slow) }
+        defaultRow.tap()
+        let clearOpt = app.buttons["model-chooser.clear"]
+        XCTAssertTrue(appears(clearOpt, app, "subagents-model-chooser", timeout: 8), "Main Model (Inherited) shown inside chooser")
+        let haiku = app.buttons["model-option.claude-haiku-5"]
+        XCTAssertTrue(appears(haiku, app, "subagents-chooser-models", timeout: 6), "models shown immediately without blank screen")
+        shot(app, "subagents-4-model-chooser")
+        haiku.tap()
+        XCTAssertTrue(waitUntil(timeout: 8) { self.same(self.fixtureConfig("delegation.model"), "claude-haiku-5") }, "subagent model saved")
+
+        // Switch to Model routes & test live validation on Route Editor.
+        let modelMapBtn = app.buttons["subagents.backend.model_map"]
+        XCTAssertTrue(appears(modelMapBtn, app, "subagents-backend-model-map", timeout: 5))
+        modelMapBtn.tap()
+        let addRoute = app.buttons["subagents.model-routes.add"]
+        scrollTo(addRoute, app)
+        XCTAssertTrue(appears(addRoute, app, "subagents-model-routes-empty", timeout: 8))
+        addRoute.tap()
+
+        // Tapping Add on an empty form shows validation errors instead of being dead/disabled!
+        let saveBtn = app.buttons["subagents.route-editor.save"]
+        XCTAssertTrue(appears(saveBtn, app, "subagents-route-editor-open", timeout: 5))
+        XCTAssertTrue(saveBtn.isEnabled, "Add button stays tappable so validation errors surface")
+        saveBtn.tap()
+        XCTAssertTrue(app.staticTexts["Enter a route name."].waitForExistence(timeout: 3), "validation error surfaced")
+        shot(app, "subagents-5-route-validation")
+
+        // Fill a valid route and save it.
+        let nameContainer = app.descendants(matching: .any)["subagents.route-editor.name"]
+        let nameField = nameContainer.textFields.firstMatch.exists ? nameContainer.textFields.firstMatch : app.textFields["e.g. fast, deep, local"]
+        nameField.tap()
+        nameField.typeText("fast")
+        let descField = app.textFields["What tasks should use this route"]
+        descField.tap()
+        descField.typeText("Quick lookups and file searches")
+        app.buttons["subagents.route-editor.model-chooser"].tap()
+        let haikuRoute = app.buttons["model-option.claude-haiku-5"]
+        XCTAssertTrue(appears(haikuRoute, app, "subagents-route-model-pick", timeout: 6))
+        haikuRoute.tap()
+        XCTAssertTrue(appears(saveBtn, app, "subagents-route-ready", timeout: 5))
+        shot(app, "subagents-6-route-filled")
+        saveBtn.tap()
+
+        let fastRouteRow = app.buttons["subagents.model-route.fast"]
+        XCTAssertTrue(appears(fastRouteRow, app, "subagents-model-routes-populated", timeout: 8))
+        shot(app, "subagents-7-model-routes")
+
+        // Switch to Profile routes and verify host profiles appear.
+        let profileRoutesBtn = app.buttons["subagents.backend.profile_routes"]
+        for _ in 0..<4 where !(profileRoutesBtn.exists && profileRoutesBtn.isHittable) { app.swipeDown(velocity: .slow) }
+        profileRoutesBtn.tap()
+        let ivyProfile = app.descendants(matching: .any)["subagents.profile-route.ivy"]
+        scrollTo(ivyProfile, app)
+        XCTAssertTrue(appears(ivyProfile, app, "subagents-profile-routes", timeout: 8))
+        shot(app, "subagents-8-profile-routes")
+    }
+
     func same(_ a: Any?, _ b: Any?) -> Bool { HermesHQNativeUITests.same(a, b) }
 }

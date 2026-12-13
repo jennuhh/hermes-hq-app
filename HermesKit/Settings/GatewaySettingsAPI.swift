@@ -121,6 +121,15 @@ nonisolated struct GatewaySettingsAPI: Sendable {
         return answer
     }
 
+    private static func checkRefused(_ answer: JSONValue) throws {
+        if answer["ok"]?.bool == false {
+            if let message = RosterText.trimmed(answer["error"]) ?? RosterText.trimmed(answer["detail"]) ?? RosterText.trimmed(answer["message"]) {
+                throw SettingsSaveError.message(message)
+            }
+            throw SettingsSaveError.refused
+        }
+    }
+
     // MARK: Delegation routing (`DelegationRouting.swift`, `?profile=` scoped)
 
     func delegationRouting() async throws -> DelegationRoutingState {
@@ -131,21 +140,21 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func selectDelegationBackend(_ backend: String) async throws -> String {
         let normalized = DelegationMode.normalized(backend)
         let answer = try await json("PUT", "/api/delegation/backend", query: profileQuery, body: ["backend": .string(normalized)])
-        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        try Self.checkRefused(answer)
         return DelegationMode.normalized(answer["backend"]?.string ?? normalized)
     }
 
     @discardableResult
     func saveDelegationModelRoutes(_ map: DelegationModelMap) async throws -> DelegationModelMap {
         let answer = try await json("PUT", "/api/delegation/backends/model_map", query: profileQuery, body: map.wireJSON(includeOriginalName: true))
-        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        try Self.checkRefused(answer)
         return DelegationModelMap(answer[DelegationMode.modelMap])
     }
 
     @discardableResult
     func saveDelegationProfileRoutes(_ routes: DelegationProfileRoutes) async throws -> DelegationProfileRoutes {
         let answer = try await json("PUT", "/api/delegation/backends/profile_routes", query: profileQuery, body: routes.wireJSON)
-        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        try Self.checkRefused(answer)
         return DelegationProfileRoutes(answer[DelegationMode.profileRoutes])
     }
 
@@ -159,6 +168,7 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func saveDelegationPreset(_ name: String, overwrite: Bool = false) async throws -> DelegationPresetsState {
         let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
                                     body: ["action": "save", "name": .string(name), "overwrite": .bool(overwrite)])
+        try Self.checkRefused(answer)
         return DelegationPresetsState(answer)
     }
 
@@ -166,6 +176,7 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func useDelegationPreset(_ name: String) async throws -> DelegationPresetsState {
         let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
                                     body: ["action": "use", "name": .string(name)])
+        try Self.checkRefused(answer)
         return DelegationPresetsState(answer)
     }
 
@@ -173,6 +184,7 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func renameDelegationPreset(from name: String, to newName: String) async throws -> DelegationPresetsState {
         let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
                                     body: ["action": "rename", "name": .string(name), "new_name": .string(newName)])
+        try Self.checkRefused(answer)
         return DelegationPresetsState(answer)
     }
 
@@ -180,6 +192,7 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func deleteDelegationPreset(_ name: String) async throws -> DelegationPresetsState {
         let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
                                     body: ["action": "delete", "name": .string(name)])
+        try Self.checkRefused(answer)
         return DelegationPresetsState(answer)
     }
 
@@ -334,7 +347,13 @@ nonisolated struct GatewaySettingsAPI: Sendable {
 
 nonisolated enum SettingsSaveError: Error, LocalizedError, Equatable {
     case refused
-    var errorDescription: String? { "Your gateway didn’t accept the change." }
+    case message(String)
+    var errorDescription: String? {
+        switch self {
+        case .refused: "Your gateway didn’t accept the change."
+        case .message(let text): text
+        }
+    }
 }
 
 nonisolated enum ModelSetError: Error, LocalizedError, Equatable {
@@ -422,6 +441,27 @@ nonisolated struct AuxiliaryAssignment: Sendable, Hashable, Identifiable {
     static func title(_ task: String) -> String { titles[task] ?? ConfigText.pretty(task) }
 }
 
+/// Validates external OAuth URLs (`auth_url`, `connections_url`, `docs_url`, `account_card.links`).
+/// Requires `https://`, a non-empty host, and no embedded userinfo (`user == nil && password == nil`).
+nonisolated enum OAuthURLPolicy {
+    static func validatedURL(_ raw: String?) -> URL? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
+              let parts = URLComponents(string: trimmed),
+              let url = parts.url,
+              parts.user == nil, parts.password == nil,
+              url.user == nil, url.password == nil,
+              parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    static func validatedString(_ raw: String?) -> String? {
+        validatedURL(raw)?.absoluteString
+    }
+}
+
 /// [v0.23.6] External link declared by a provider profile's `account_card.links`.
 nonisolated struct OAuthAccountLink: Sendable, Hashable, Identifiable {
     var label: String
@@ -434,8 +474,7 @@ nonisolated struct OAuthAccountLink: Sendable, Hashable, Identifiable {
 
     init?(_ value: JSONValue) {
         guard let label = RosterText.trimmed(value["label"]),
-              let url = RosterText.trimmed(value["url"]),
-              url.lowercased().hasPrefix("https://") || url.lowercased().hasPrefix("http://") else { return nil }
+              let url = OAuthURLPolicy.validatedString(RosterText.trimmed(value["url"])) else { return nil }
         self.label = label
         self.url = url
     }
@@ -453,9 +492,15 @@ nonisolated struct OAuthStartSession: Sendable, Hashable {
         guard let sessionId = RosterText.trimmed(value["session_id"]) else { return nil }
         self.sessionId = sessionId
         self.flow = RosterText.trimmed(value["flow"]) ?? "pkce"
-        self.authURL = RosterText.trimmed(value["auth_url"])
+        let rawAuthURL = RosterText.trimmed(value["auth_url"])
             ?? RosterText.trimmed(value["verification_uri_complete"])
             ?? RosterText.trimmed(value["verification_uri"])
+        if let rawAuthURL {
+            guard let safe = OAuthURLPolicy.validatedString(rawAuthURL) else { return nil }
+            self.authURL = safe
+        } else {
+            self.authURL = nil
+        }
         self.userCode = RosterText.trimmed(value["user_code"])
         self.expiresIn = value["expires_in"]?.int
     }
@@ -497,7 +542,7 @@ nonisolated struct OAuthDisconnectResult: Sendable, Hashable {
         mode = RosterText.trimmed(value["mode"]) ?? fallbackMode
         revoked = value["revoked"]?.bool ?? false
         revokeError = RosterText.trimmed(value["revoke_error"])
-        connectionsURL = RosterText.trimmed(value["connections_url"])
+        connectionsURL = OAuthURLPolicy.validatedString(RosterText.trimmed(value["connections_url"]))
         removedSubs = (value["removed_subs"]?.array ?? []).compactMap(\.string)
     }
 }
@@ -567,7 +612,7 @@ nonisolated struct OAuthProviderRow: Sendable, Hashable, Identifiable {
         canSignOut = connected && value["disconnectable"]?.bool == true
         flow = RosterText.trimmed(value["flow"]) ?? "external"
         cliCommand = RosterText.trimmed(value["cli_command"])
-        docsURL = RosterText.trimmed(value["docs_url"])
+        docsURL = OAuthURLPolicy.validatedString(RosterText.trimmed(value["docs_url"]))
         disconnectHint = RosterText.trimmed(value["disconnect_hint"])
         disconnectCommand = RosterText.trimmed(value["disconnect_command"])
         inherited = status?["inherited"]?.bool ?? value["inherited"]?.bool ?? false
@@ -576,9 +621,7 @@ nonisolated struct OAuthProviderRow: Sendable, Hashable, Identifiable {
         subtitle = RosterText.trimmed(value["subtitle"])
         planNotice = RosterText.trimmed(value["plan_notice"])
         connectionsLabel = RosterText.trimmed(value["connections_label"])
-        connectionsURL = RosterText.trimmed(value["connections_url"]).flatMap {
-            $0.lowercased().hasPrefix("https://") || $0.lowercased().hasPrefix("http://") ? $0 : nil
-        }
+        connectionsURL = OAuthURLPolicy.validatedString(RosterText.trimmed(value["connections_url"]))
         links = (value["links"]?.array ?? []).compactMap(OAuthAccountLink.init)
         signInLabel = RosterText.trimmed(value["sign_in_label"])
         signOutLabel = RosterText.trimmed(value["sign_out_label"])

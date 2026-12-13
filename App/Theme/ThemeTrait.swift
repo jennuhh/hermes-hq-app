@@ -138,6 +138,7 @@ nonisolated enum ThemedColor {
         tokens.orange = pick(RGBA(hex: 0xA82A00), RGBA(hex: 0xFFB340))
         tokens.red = pick(RGBA(hex: 0xB00012), RGBA(hex: 0xFF6961))
         tokens.meTime = .white
+        if !dark { tokens.resolveAskSurface(increasedContrast: true) }
         return tokens
     }
 

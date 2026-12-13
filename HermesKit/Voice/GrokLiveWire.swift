@@ -35,6 +35,8 @@ nonisolated struct GrokLiveStatus: Sendable, Equatable {
 
 /// `POST …/voice/grok-live/session`: a short-lived client secret and what the session is set up with.
 nonisolated struct GrokLiveSession: Sendable, Equatable {
+    static let allowedHost = "api.x.ai"
+
     var clientSecret: String
     var url: URL
     var voice: String?
@@ -42,10 +44,25 @@ nonisolated struct GrokLiveSession: Sendable, Equatable {
     var auth: String?
     var expiresAt: Double?
 
+    /// Validates a Grok Live realtime WebSocket URL: requires `wss://`, rejects embedded userinfo,
+    /// and pins the host to `api.x.ai` (with no non-443 port override).
+    static func isAllowedURL(_ url: URL) -> Bool {
+        guard url.user == nil, url.password == nil,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.user == nil, parts.password == nil,
+              let scheme = parts.scheme?.lowercased(),
+              let host = parts.host?.lowercased(), !host.isEmpty
+        else { return false }
+        guard scheme == "wss", host == allowedHost else { return false }
+        if let port = parts.port, port != 443 { return false }
+        return true
+    }
+
     init?(json: JSONValue?) {
         guard let json, json["ok"]?.bool != false,
               let secret = json["client_secret"]?.string ?? json["client_secret"]?["value"]?.string, !secret.isEmpty,
-              let raw = json["url"]?.string, let url = URL(string: raw), ["wss", "ws"].contains(url.scheme?.lowercased() ?? "")
+              let raw = json["url"]?.string, let url = URL(string: raw),
+              Self.isAllowedURL(url)
         else { return nil }
         clientSecret = secret
         self.url = url

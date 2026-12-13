@@ -75,7 +75,10 @@ nonisolated struct SessionSearchScope: Equatable, Sendable {
     func matches(_ session: SessionSummary, projectsByProfile: [String: [SessionProject]]) -> Bool {
         if let bot, bot != session.profile { return false }
         if session.archived && !showsArchived { return false }
-        if let chip, !SessionListPipeline.matches(chip, session, keep: keepNew, onProjectPage: onProjectPage) { return false }
+        if chip == .done && onProjectPage {
+            let pinned = session.projectPinned || projectPins.contains(SessionListPipeline.key(session))
+            if !SessionListPipeline.isDoneOnProject(session, rule: autoDone, pinnedHere: pinned, keepNew: keepNew, now: Date()) { return false }
+        } else if let chip, !SessionListPipeline.matches(chip, session, keep: keepNew, onProjectPage: onProjectPage) { return false }
         if !statuses.isEmpty, !statuses.contains(session.status) { return false }
         if let pullRequest, session.pullRequest?.countedStates.contains(pullRequest) != true { return false }
         if let pipelineBucket {
@@ -195,6 +198,9 @@ nonisolated enum SessionSearch {
     private static let line = "\n"
 
     private static func rx(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+    private static let emptyMark = rx(String(markOpen) + #"\s*"# + String(markClose))
+    private static let leadingMarkSpace = rx(String(markOpen) + #"\s+"#)
+    private static let trailingMarkSpace = rx(#"\s+"# + String(markClose))
     private static let jsonKeyTest = rx(#""[A-Za-z0-9_.$@-]*"\s*:"#)
     private static let escapedBreak = rx(#"\\[nr]"#)
     private static let escapedTab = rx(#"\\t"#)
@@ -272,13 +278,13 @@ nonisolated enum SessionSearch {
     static func matchSnippet(_ snippet: String, query: String = "", max: Int = 140) -> String {
         let open = String(markOpen), close = String(markClose)
         var text = cleanText(snippet.replacingOccurrences(of: ">>>", with: open).replacingOccurrences(of: "<<<", with: close))
-        text = Rx.replace(rx(open + #"\s*"# + close), in: text, with: "")
-        text = Rx.replace(rx(open + #"\s+"#), in: text, with: open)
-        text = Rx.replace(rx(#"\s+"# + close), in: text, with: close)
+        text = Rx.replace(emptyMark, in: text, with: "")
+        text = Rx.replace(leadingMarkSpace, in: text, with: open)
+        text = Rx.replace(trailingMarkSpace, in: text, with: close)
         var chars = Array(text)
         if !chars.contains(markOpen),
            let word = query.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isWhitespace).first(where: { $0.count > 1 }) {
-            let lower = Array(text.lowercased()), needle = Array(String(word).lowercased())
+            let lower = text.lowercased(), needle = String(word).lowercased()
             if lower.count == chars.count, let at = firstIndex(of: needle, in: lower) {
                 chars.insert(markClose, at: at + needle.count)
                 chars.insert(markOpen, at: at)
@@ -329,9 +335,13 @@ nonisolated enum SessionSearch {
     /// The snippet without its marks (VoiceOver, plain rows).
     static func plain(_ text: String) -> String { String(text.filter { $0 != markOpen && $0 != markClose }) }
 
-    private static func firstIndex(of needle: [Character], in haystack: [Character]) -> Int? {
-        guard !needle.isEmpty, needle.count <= haystack.count else { return nil }
-        for start in 0...(haystack.count - needle.count) where Array(haystack[start..<start + needle.count]) == needle { return start }
+    // Swift Character equality (including canonical equivalents), not a Foundation
+    // substring match that could start or end inside an extended grapheme cluster.
+    private static func firstIndex(of needle: String, in haystack: String) -> Int? {
+        guard let first = needle.first else { return nil }
+        for i in haystack.indices where haystack[i] == first {
+            if haystack[i...].starts(with: needle) { return haystack.distance(from: haystack.startIndex, to: i) }
+        }
         return nil
     }
 

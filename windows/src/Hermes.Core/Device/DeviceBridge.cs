@@ -42,7 +42,8 @@ public sealed record DeviceAuthorizePrompt(
     string Tool,
     string Summary,
     string? Detail,
-    string? ToolCallId);
+    string? ToolCallId,
+    string? Profile = null);
 
 /// User decision returned to `DeviceBridge` from an interactive `device.authorize` prompt.
 public sealed record DeviceAuthorizeDecision(
@@ -75,8 +76,21 @@ public interface IDeviceCommandRunner
 /// Real process runner for `device.exec`: pipes stdin, bounds output bytes, enforces timeout, and kills the entire process tree on cancel.
 public sealed class ProcessDeviceCommandRunner : IDeviceCommandRunner
 {
+    /// Rejects UNC paths (`\\host\share`, `//host/share`, mixed-slash forms), Windows device/extended paths (`\\?\...`, `\\.\...`),
+    /// and embedded NULs before any filesystem check (e.g. `Directory.Exists`) can trigger outbound SMB/NTLMv2 traffic.
+    public static bool IsUnsafeWorkingDirectory(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.Contains('\0')) return true;
+        var trimmed = path.TrimStart();
+        return trimmed.Length >= 2 && (trimmed[0] is '\\' or '/') && (trimmed[1] is '\\' or '/');
+    }
+
     public async Task<DeviceExecOutput> RunAsync(DeviceExecCommand command, CancellationToken ct)
     {
+        if (IsUnsafeWorkingDirectory(command.WorkingDirectory))
+            throw new ArgumentException("WorkingDirectory cannot be a UNC or Windows device path.", nameof(command));
+
         var psi = new ProcessStartInfo
         {
             FileName = command.Shell,
@@ -251,20 +265,96 @@ public sealed class DeviceBridge : IDisposable
     public const int DefaultAlwaysGrantTtlSeconds = 3600;
     public const int DefaultAskGrantTtlSeconds = 300;
 
-    private sealed record ActiveGrant(string SessionId, string Scope, DateTimeOffset ExpiresAt);
+    private sealed class ActiveGrant(
+        string sessionId,
+        string scope,
+        DateTimeOffset expiresAt,
+        string? profile,
+        string? approvedTool,
+        string? approvedCommand,
+        string? approvedSummary,
+        string? approvedDetail,
+        string? approvedToolCallId)
+    {
+        private int _consumed;
+
+        public string SessionId { get; } = sessionId;
+        public string Scope { get; } = scope;
+        public DateTimeOffset ExpiresAt { get; } = expiresAt;
+        public string? Profile { get; } = profile;
+        public string? ApprovedTool { get; } = NormalizeToken(approvedTool);
+        public string? ApprovedCommand { get; } = NormalizeCommand(approvedCommand);
+        public string? ApprovedSummary { get; } = NormalizeCommand(approvedSummary);
+        public string? ApprovedDetail { get; } = NormalizeCommand(approvedDetail);
+        public string? ApprovedToolCallId { get; } = NormalizeToken(approvedToolCallId);
+
+        /// Atomically claims a `"once"` grant so two concurrent `device.exec` calls can never both execute.
+        public bool TryConsumeOnce() => Interlocked.CompareExchange(ref _consumed, 1, 0) == 0;
+
+        public bool MatchesOnceApproval(string command, string? tool, string? toolCallId)
+        {
+            var normalizedTool = NormalizeToken(tool);
+            if (!string.IsNullOrEmpty(normalizedTool) && !string.IsNullOrEmpty(ApprovedTool)
+                && !string.Equals(normalizedTool, ApprovedTool, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var normalizedCallId = NormalizeToken(toolCallId);
+            if (!string.IsNullOrEmpty(normalizedCallId) && !string.IsNullOrEmpty(ApprovedToolCallId)
+                && !string.Equals(normalizedCallId, ApprovedToolCallId, StringComparison.Ordinal))
+                return false;
+
+            var normalizedCommand = NormalizeCommand(command);
+            if (string.IsNullOrEmpty(normalizedCommand)) return false;
+            if (!string.IsNullOrEmpty(ApprovedCommand))
+                return string.Equals(normalizedCommand, ApprovedCommand, StringComparison.Ordinal);
+            if (!string.IsNullOrEmpty(ApprovedSummary) && string.Equals(normalizedCommand, ApprovedSummary, StringComparison.Ordinal))
+                return true;
+            if (!string.IsNullOrEmpty(ApprovedDetail) && string.Equals(normalizedCommand, ApprovedDetail, StringComparison.Ordinal))
+                return true;
+            return false;
+        }
+
+        private static string? NormalizeToken(string? value)
+        {
+            var trimmed = value?.Trim();
+            return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        }
+
+        private static string? NormalizeCommand(string? value)
+        {
+            if (value is null) return null;
+            var normalized = value.Replace("\r\n", "\n").Trim();
+            return normalized.Length == 0 ? null : normalized;
+        }
+    }
 
     private readonly object _gate = new();
     private readonly IDeviceCommandRunner _runner;
     private readonly Func<DateTimeOffset> _now;
     private readonly ConcurrentDictionary<string, ActiveGrant> _grants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeviceBridgeMode> _profileModes = new(StringComparer.Ordinal);
     private RpcConnection? _rpc;
     private QuestionCenter? _questions;
     private DeviceBridgeMode _mode = DeviceBridgeMode.Off;
+    private string _connectionId = "local";
 
     public string DeviceId { get; }
     public UserDeviceEnvironment EnvironmentInfo { get; }
     public int MaxOutputBytes { get; set; } = DefaultMaxOutputBytes;
+
+    /// [v1.0.2] Saved gateway connection id reported via `UserDeviceDescriptor.connection_id` when backend advertises
+    /// `device_bridge_connections`. Defaults to `"local"`.
+    public string ConnectionId
+    {
+        get { lock (_gate) return _connectionId; }
+        set
+        {
+            var trimmed = (value ?? "").Trim();
+            if (trimmed.Length > 128) trimmed = trimmed[..128];
+            lock (_gate) _connectionId = trimmed.Length == 0 ? "local" : trimmed;
+        }
+    }
 
     /// Interactive approval callback invoked in `DeviceBridgeMode.Ask`. If null, authorization is denied safely.
     public Func<DeviceAuthorizePrompt, CancellationToken, Task<DeviceAuthorizeDecision>>? AuthorizePromptAsync { get; set; }
@@ -272,7 +362,83 @@ public sealed class DeviceBridge : IDisposable
     public DeviceBridgeMode Mode
     {
         get { lock (_gate) return _mode; }
-        set { lock (_gate) _mode = value; }
+        set
+        {
+            lock (_gate) _mode = value;
+            if (value == DeviceBridgeMode.Off) RevokeAllGrants();
+        }
+    }
+
+    /// [v1.0.2] Sets or clears a per-agent execution mode override. Setting a profile to `Off` revokes its grants.
+    public void SetProfileMode(string profile, DeviceBridgeMode? mode)
+    {
+        var key = (profile ?? "").Trim();
+        if (key.Length == 0) return;
+        if (key.Length > 128) key = key[..128];
+        lock (_gate)
+        {
+            if (mode is { } m) _profileModes[key] = m;
+            else _profileModes.Remove(key);
+        }
+        if (mode == DeviceBridgeMode.Off) RevokeProfileGrants(key);
+    }
+
+    /// [v1.0.2] Sorted list of profiles explicitly switched Off on this connection (`UserDeviceDescriptor.off_profiles`).
+    public IReadOnlyList<string> OffProfiles
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _profileModes.Where(kv => kv.Value == DeviceBridgeMode.Off).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal).Take(512)];
+        }
+    }
+
+    /// [v1.0.2] Effective execution mode for `profile`. When `profile` is null/absent (a backend that cannot attribute
+    /// the session), applies this machine's strictest setting across global `Mode` and all per-agent overrides.
+    public DeviceBridgeMode EffectiveMode(string? profile)
+    {
+        lock (_gate)
+        {
+            if (_mode == DeviceBridgeMode.Off) return DeviceBridgeMode.Off;
+            var key = profile?.Trim();
+            if (!string.IsNullOrEmpty(key))
+                return _profileModes.TryGetValue(key, out var overridden) ? overridden : _mode;
+            var strictest = _mode;
+            foreach (var m in _profileModes.Values)
+            {
+                if (StrictnessRank(m) < StrictnessRank(strictest)) strictest = m;
+            }
+            return strictest;
+        }
+    }
+
+    private static int StrictnessRank(DeviceBridgeMode m) => m switch
+    {
+        DeviceBridgeMode.Off => 0,
+        DeviceBridgeMode.Ask => 1,
+        _ => 2,
+    };
+
+    /// [v1.0.2] Revokes every active grant associated with `profile`.
+    public int RevokeProfileGrants(string profile)
+    {
+        var key = (profile ?? "").Trim();
+        if (key.Length == 0) return 0;
+        var removed = 0;
+        foreach (var (grantKey, active) in _grants)
+        {
+            if (string.Equals(active.Profile, key, StringComparison.Ordinal) && _grants.TryRemove(grantKey, out _))
+                removed++;
+        }
+        return removed;
+    }
+
+    /// [v1.0.2] Revokes every grant held across all agents on this connection (e.g. when a saved connection is removed).
+    public int RevokeAllGrants()
+    {
+        var count = _grants.Count;
+        _grants.Clear();
+        return count;
     }
 
     public DeviceBridge(
@@ -288,7 +454,12 @@ public sealed class DeviceBridge : IDisposable
     }
 
     /// Builds `UserDeviceDescriptor` (when enabled) or `UserDeviceOff` (`{ device_id, mode: "off" }`).
-    public JsonObject BuildDescriptor()
+    /// Gates `off_profiles` on `SupportsDeviceBridgeProfiles` and `connection_id` on `SupportsDeviceBridgeConnections`.
+    public JsonObject BuildDescriptor() =>
+        BuildDescriptor(_rpc?.SupportsDeviceBridgeProfiles == true, _rpc?.SupportsDeviceBridgeConnections == true);
+
+    /// [v1.0.2] Builds `UserDeviceDescriptor` with explicit capability gating for `off_profiles` and `connection_id`.
+    public JsonObject BuildDescriptor(bool includeOffProfiles, bool includeConnectionId)
     {
         var mode = Mode;
         if (mode == DeviceBridgeMode.Off)
@@ -299,7 +470,7 @@ public sealed class DeviceBridge : IDisposable
                 ["mode"] = "off",
             };
         }
-        return new JsonObject
+        var obj = new JsonObject
         {
             ["device_id"] = DeviceId,
             ["mode"] = mode.Wire(),
@@ -316,6 +487,17 @@ public sealed class DeviceBridge : IDisposable
             ["computer_use"] = EnvironmentInfo.ComputerUse,
             ["app_version"] = EnvironmentInfo.AppVersion,
         };
+        if (includeOffProfiles)
+        {
+            var off = new JsonArray();
+            foreach (var p in OffProfiles) off.Add(p);
+            obj["off_profiles"] = off;
+        }
+        if (includeConnectionId)
+        {
+            obj["connection_id"] = ConnectionId;
+        }
+        return obj;
     }
 
     /// Wires this bridge onto `rpc` (advertises `DeviceDescriptorProvider` and listens for `device.*` server requests).
@@ -327,6 +509,7 @@ public sealed class DeviceBridge : IDisposable
         if (questions != null) questions.HandlesDeviceBridge = true;
         rpc.DeviceDescriptorProvider = BuildDescriptor;
         rpc.ServerRequest += OnServerRequest;
+        rpc.CapabilitiesChanged += OnCapabilitiesChanged;
     }
 
     public void Detach()
@@ -334,6 +517,7 @@ public sealed class DeviceBridge : IDisposable
         if (_rpc != null)
         {
             _rpc.ServerRequest -= OnServerRequest;
+            _rpc.CapabilitiesChanged -= OnCapabilitiesChanged;
             if (_rpc.DeviceDescriptorProvider == BuildDescriptor) _rpc.DeviceDescriptorProvider = null;
             _rpc = null;
         }
@@ -342,6 +526,24 @@ public sealed class DeviceBridge : IDisposable
             _questions.HandlesDeviceBridge = false;
             _questions = null;
         }
+    }
+
+    private void OnCapabilitiesChanged(ClientCapabilitiesSummary summary)
+    {
+        var rpc = _rpc;
+        if (rpc == null || Mode == DeviceBridgeMode.Off) return;
+        if (!summary.DeviceBridgeProfiles && !summary.DeviceBridgeConnections) return;
+        if (OffProfiles.Count == 0 && !summary.DeviceBridgeConnections) return;
+        var descriptor = BuildDescriptor(summary.DeviceBridgeProfiles, summary.DeviceBridgeConnections);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await rpc.RequestAsync("client.capabilities", new JsonObject { ["device"] = descriptor }, TimeSpan.FromSeconds(5))
+                    .ConfigureAwait(false);
+            }
+            catch (Exception) { }
+        });
     }
 
     public void Dispose()
@@ -397,14 +599,15 @@ public sealed class DeviceBridge : IDisposable
         var deviceId = p.Text("device_id");
         var tool = p.Text("tool");
         var summary = p.Text("summary");
+        var profile = p.Text("profile");
         if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(deviceId) || string.IsNullOrEmpty(tool) || string.IsNullOrEmpty(summary))
             return (null, 4000, "missing required device.authorize parameters");
         if (!string.Equals(deviceId, DeviceId, StringComparison.Ordinal))
             return (new JsonObject { ["denied"] = true, ["reason"] = "device_id mismatch" }, null, null);
 
-        var mode = Mode;
+        var mode = EffectiveMode(profile);
         if (mode == DeviceBridgeMode.Off)
-            return (new JsonObject { ["denied"] = true, ["reason"] = "device bridge is off" }, null, null);
+            return (new JsonObject { ["denied"] = true, ["reason"] = profile is { Length: > 0 } ? $"device bridge is off for {profile}" : "device bridge is off" }, null, null);
 
         string scope;
         int ttl;
@@ -418,7 +621,7 @@ public sealed class DeviceBridge : IDisposable
             var promptCb = AuthorizePromptAsync;
             if (promptCb == null)
                 return (new JsonObject { ["denied"] = true, ["reason"] = "no interactive approval handler available" }, null, null);
-            var prompt = new DeviceAuthorizePrompt(sessionId, deviceId, tool, summary, p.Text("detail"), p.Text("tool_call_id"));
+            var prompt = new DeviceAuthorizePrompt(sessionId, deviceId, tool, summary, p.Text("detail"), p.Text("tool_call_id"), profile);
             var decision = await promptCb(prompt, ct).ConfigureAwait(false);
             if (!decision.Allowed)
             {
@@ -433,7 +636,16 @@ public sealed class DeviceBridge : IDisposable
         }
 
         var grant = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        _grants[GrantKey(sessionId, grant)] = new ActiveGrant(sessionId, scope, _now().AddSeconds(ttl));
+        _grants[GrantKey(sessionId, grant)] = new ActiveGrant(
+            sessionId,
+            scope,
+            _now().AddSeconds(ttl),
+            profile,
+            tool,
+            p.Str("command"),
+            summary,
+            p.Text("detail"),
+            p.Text("tool_call_id"));
         return (new JsonObject
         {
             ["grant"] = grant,
@@ -449,13 +661,18 @@ public sealed class DeviceBridge : IDisposable
         var execId = p.Text("exec_id");
         var grant = p.Text("grant");
         var command = p.Str("command");
+        var profile = p.Text("profile");
+        var cwd = p.Text("cwd");
         if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(deviceId) || string.IsNullOrEmpty(execId)
             || string.IsNullOrEmpty(grant) || command is null)
             return (null, 4000, "missing required device.exec parameters");
+        if (ProcessDeviceCommandRunner.IsUnsafeWorkingDirectory(cwd)
+            || (cwd is null && ProcessDeviceCommandRunner.IsUnsafeWorkingDirectory(EnvironmentInfo.Cwd)))
+            return (null, 4000, "working directory cannot be a UNC or Windows device path");
         if (!string.Equals(deviceId, DeviceId, StringComparison.Ordinal))
             return (null, 4003, "device_id mismatch");
-        if (Mode == DeviceBridgeMode.Off)
-            return (null, 4003, "device bridge is off");
+        if (EffectiveMode(profile) == DeviceBridgeMode.Off)
+            return (null, 4003, profile is { Length: > 0 } ? $"device bridge is off for {profile}" : "device bridge is off");
         if (!EnvironmentInfo.ShellAvailable || string.IsNullOrWhiteSpace(EnvironmentInfo.Shell))
             return (null, 4004, "no POSIX shell available on this device");
 
@@ -465,6 +682,18 @@ public sealed class DeviceBridge : IDisposable
             _grants.TryRemove(grantKey, out _);
             return (null, 4003, "invalid or expired device grant");
         }
+        if (!string.IsNullOrEmpty(active.Profile))
+        {
+            if (!string.IsNullOrEmpty(profile) && !string.Equals(active.Profile, profile, StringComparison.Ordinal))
+                return (null, 4003, "device grant profile mismatch");
+            if (EffectiveMode(active.Profile) == DeviceBridgeMode.Off)
+            {
+                _grants.TryRemove(grantKey, out _);
+                return (null, 4003, $"device bridge is off for {active.Profile}");
+            }
+        }
+        if (active.Scope == "once" && !active.MatchesOnceApproval(command, p.Text("tool"), p.Text("tool_call_id")))
+            return (null, 4003, "device grant does not match approved command or tool");
 
         var runKey = ExecKey(sessionId, execId);
         using var execCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -473,6 +702,13 @@ public sealed class DeviceBridge : IDisposable
 
         try
         {
+            if (active.Scope == "once")
+            {
+                if (!active.TryConsumeOnce())
+                    return (null, 4003, "invalid or expired device grant");
+                _grants.TryRemove(new KeyValuePair<string, ActiveGrant>(grantKey, active));
+            }
+
             var login = p.Bool("login") ?? false;
             var timeoutS = Math.Clamp((int)(p.Int("timeout_s") ?? 60), 1, 600);
             var req = new DeviceExecCommand(
@@ -483,7 +719,7 @@ public sealed class DeviceBridge : IDisposable
                 login,
                 timeoutS,
                 p.Str("stdin"),
-                p.Text("cwd") ?? EnvironmentInfo.Cwd,
+                cwd ?? EnvironmentInfo.Cwd,
                 MaxOutputBytes);
             var result = await _runner.RunAsync(req, execCts.Token).ConfigureAwait(false);
             return (new JsonObject
@@ -496,7 +732,6 @@ public sealed class DeviceBridge : IDisposable
         finally
         {
             _running.TryRemove(runKey, out _);
-            if (active.Scope == "once") _grants.TryRemove(grantKey, out _);
         }
     }
 

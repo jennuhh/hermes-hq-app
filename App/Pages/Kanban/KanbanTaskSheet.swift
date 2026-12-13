@@ -28,7 +28,10 @@ final class KanbanTaskModel {
     /// [morepages] An attachment upload's progress (0…1) for a file over 1 MB; nil = no bar.
     var uploadProgress: Double?
     var feed: Feed = .comments
-    var comment = ""
+    @ObservationIgnored private var commentRevision = 0
+    var comment = "" {
+        didSet { if comment != oldValue { commentRevision &+= 1 } }
+    }
     /// Bumped when dictated words are inserted so the view focuses and reveals the comment box.
     var commentFocusRequest = 0
     var editing: String?
@@ -64,8 +67,9 @@ final class KanbanTaskModel {
             isOnScreen: { [weak self] in self?.controller?.viewIfLoaded?.window != nil },
             currentTaskKey: { [weak self] in
                 guard let self else { return "" }
-                return "\(self.taskId)|\(self.generation)"
+                return "\(self.store.slug)|\(self.taskId)|\(self.generation)"
             },
+            commentRevision: { [weak self] in self?.commentRevision ?? -1 },
             onDeliver: { [weak self] words in
                 self?.insertDictatedComment(words)
             },
@@ -115,16 +119,17 @@ final class KanbanTaskModel {
         if canDictateComment { LiveWords.prepare(.chatOpened) }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
-                await self.read()
-                let gap = self.store.eventsLive ? self.store.timing.pollWhenLive : .seconds(30)
-                await PowerPolls.wait(gap, floor: .zero)        // [offline] §6.9
+                guard let store = self?.store else { return }
+                await self?.read()
+                await KanbanStore.waitForPoll(timing: store.timing, healthy: { store.eventsHealthy })
             }
         }
         restartLog()
     }
 
     func stop() {
+        logToken &+= 1
+        readToken &+= 1
         dictation.cancel(why: "the task left the screen")
         pollTask?.cancel()
         pollTask = nil
@@ -144,12 +149,14 @@ final class KanbanTaskModel {
             || detail?.parents.contains(where: batch.taskIds.contains) == true
             || detail?.children.contains(where: batch.taskIds.contains) == true
         guard relevant else { return }
+        readToken &+= 1   // A pre-event response cannot consume the pending refresh.
         liveThrottle.mark()
     }
 
     private func readFromLive() async {
+        let current = generation
         await read()
-        if feed == .log { await readLog() }
+        if !Task.isCancelled, current == generation, pollTask != nil, feed == .log { await readLog() }
     }
 
     /// The log is read every 3 s while its tab shows and the task runs, 15 s while it shows otherwise; skipped when
@@ -168,25 +175,34 @@ final class KanbanTaskModel {
         }
     }
 
+    @ObservationIgnored private var readToken = 0
+
     func read() async {
-        let id = taskId
+        guard !Task.isCancelled else { return }
+        readToken &+= 1
+        let token = readToken, id = taskId, board = store.slug
         do {
-            let fresh = try await store.api.task(id, board: store.slug)
-            guard id == taskId else { return }
+            let fresh = try await store.api.task(id, board: board)
+            guard !Task.isCancelled, token == readToken, id == taskId, board == store.slug else { return }
             let wasRunning = running
             if detail != fresh { detail = fresh }
             error = nil
             liveThrottle.noteRan()
             if running != wasRunning { restartLog() }
         } catch {
-            guard id == taskId else { return }
+            guard !Task.isCancelled, token == readToken, id == taskId, board == store.slug else { return }
             if detail == nil { self.error = PagesREST.reason(error) }
         }
     }
 
+    @ObservationIgnored private var logToken = 0
+
     func readLog() async {
-        let id = taskId
-        if let found = try? await store.api.log(id, board: store.slug), id == taskId,
+        guard !Task.isCancelled else { return }
+        logToken &+= 1
+        let token = logToken, id = taskId, board = store.slug
+        if let found = try? await store.api.log(id, board: board), !Task.isCancelled,
+           token == logToken, id == taskId, board == store.slug,
            log.exists != found.exists || log.content != found.content {
             log = found
         }
@@ -196,6 +212,8 @@ final class KanbanTaskModel {
     func open(_ id: String) {
         dictation.cancel(why: "opened another task")
         dictation.dismissNotice()
+        readToken &+= 1
+        logToken &+= 1
         taskId = id
         generation += 1
         detail = nil
@@ -227,13 +245,14 @@ final class KanbanTaskModel {
     private func run(_ key: String, _ write: @escaping (KanbanAPI, String) async throws -> Void, done: (() -> Void)? = nil) {
         guard !busy.contains(key) else { return }
         if store.readOnlyGateway { KanbanFeedback.readOnly(from: controller); return }   // [#134] the Jobs page's lock
-        let board = store.slug, api = store.api, generation = self.generation
+        let board = store.slug, api = store.api, generation = self.generation, writtenID = taskId
         busy.insert(key)
         // [weak self] gates only the UI feedback below, not the write itself: the write (and the board's re-read)
         // must finish even if the sheet that started it is gone, since archive/comment/move are fire-and-forget.
         Task { [weak self, store] in
             do {
                 try await write(api, board)
+                store.acknowledge(task: writtenID, board: board)
                 // Archive and comments stay silent (§2.6: the Undo pill / the posted note is the feedback; Send is quiet).
                 if !["archive", "comment", "requeue", KanbanWriteWords.restart].contains(key) { PagesHaptics.success() }
                 done?()
@@ -250,8 +269,7 @@ final class KanbanTaskModel {
                 }
             }
             if self?.generation == generation { self?.busy.remove(key) }
-            await self?.read()
-            await store.readBoard()
+            if store.slug == board { await store.readBoard() }
         }
     }
 

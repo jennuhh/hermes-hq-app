@@ -93,7 +93,7 @@ extension LiveChatSession {
         }
         // A message Hermes holds for after this reply (sent from another device while it ran).
         if let queued = snapshot["queued"]?["user"]?.nonEmptyString,
-           !queuedMessages.contains(where: { Hydration.userDisplayKey($0.text) == Hydration.userDisplayKey(queued) }),
+           !hasQueuedPreview(queued),
            !messages.suffix(4).contains(where: { $0.role == .user && Hydration.userDisplayKey($0.plainText) == Hydration.userDisplayKey(queued) }) {
             localCounter += 1
             appendMessage(ChatMessage(id: "local-user-queued-\(localCounter)", role: .user, parts: [.text(PhoneChatText.shown(queued))], timestamp: Date(), rowId: nil,

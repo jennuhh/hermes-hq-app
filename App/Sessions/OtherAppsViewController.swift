@@ -17,7 +17,7 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
     private var signatures: [String: Int] = [:]
     private var ringedKeys: Set<String> = []
     private var reloadPending = false
-    private var refreshGeneration = 0
+    private let pull = ListPullCycle()
     private var lookObserver: NSObjectProtocol?
     private var ringObserver: NSObjectProtocol?   // [working-ring]
 
@@ -254,26 +254,12 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
     // MARK: Pull to refresh
 
     private func pulledToRefresh() {
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        let started = Date()
+        let generation = pull.begin(collectionView)
         let store = store
         Task { [weak self] in
             if store.view.showArchived { _ = await store.loadArchived() }
             await store.refresh()
-            let wait = max(0, 0.6 - Date().timeIntervalSince(started))
-            try? await Task.sleep(for: .seconds(wait))
-            guard let self, self.refreshGeneration == generation else { return }
-            self.endRefreshing()
+            self?.pull.finish(generation)
         }
-        // Never spin forever if the gateway doesn't answer.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self, self.refreshGeneration == generation else { return }
-            self.endRefreshing()
-        }
-    }
-
-    private func endRefreshing() {
-        if collectionView.refreshControl?.isRefreshing == true { collectionView.refreshControl?.endRefreshing() }
     }
 }

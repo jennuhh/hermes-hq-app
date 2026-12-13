@@ -12,14 +12,14 @@ public sealed record SessionsHeaderVariant(bool SwitchIcons, bool CountWords, bo
 }
 
 /// Where the row's items go in a row `Width` wide: the switch at 0, the menu and the counts after it.
-public sealed record SessionsHeaderPlacement(double? SwitchX, double? MenuX, double MenuWidth, IReadOnlyList<double> CountXs, double Width);
+public sealed record SessionsHeaderPlacement(double? SwitchX, double? MenuX, double MenuWidth, IReadOnlyList<double> CountXs, double Width,
+                                             bool CountsBelow = false);
 
-/// [WIN-SESSIONS-WORKING-CHIP] The row under Sessions' bar (Chats | Projects, the All Bots / All Projects menu, then the
-/// New and Working counts), from the shipping Mac at 93f984bb1 App/Sessions/SessionsHeaderView.swift `macRow`:
+/// The row under Sessions' bar holds Chats | Projects, the scope menu and Needs You, Working and New counts.
 ///   - `ViewThatFits(in: .horizontal)` over four drawings, the first whose ideal width fits the row wins, else the last:
 ///     (1) the switch's glyphs and the counts' words ("● 1 working"); (2) the counts as a mark and a number ("● 1");
-///     (3) the switch's names without their glyphs; (4) the menu without its picture. Nothing is cut at the pane's edge
-///     (owner 2026-11-19: "1 new" had been cut at the right); only the last drawing's menu name gives way.
+///     (3) the switch's names without their glyphs; (4) the menu without its picture. If the compact counts still
+///     would be cut at the edge, place them together below the switch and scope.
 ///   - `macRowContent`: `HStack(spacing: countWords ? 8 : 6)` of the switch (`fixedSize`), a `Spacer(minLength: 0)`,
 ///     the menu (`layoutPriority(1)`, at least 64 wide: `frame(minWidth: 64)`, its name cut at the tail) and the counts
 ///     (`fixedSize`). The spacer is an item of the stack, so the gap stands either side of it.
@@ -72,9 +72,19 @@ public static class SessionsHeaderRow
         new(SwitchIcons: false, CountWords: false, MenuPicture: false),
     ];
 
-    /// A count's words: "1 working" / "3 new", or the number alone.
-    public static string CountText(SessionStatusChip chip, int count, bool words) =>
-        words ? $"{count} {(chip == SessionStatusChip.New ? "new" : "working")}" : $"{count}";
+    public static string StatusName(SessionStatusChip chip) => chip switch
+    {
+        SessionStatusChip.NeedsYou => "Needs You",
+        SessionStatusChip.Working => "Working",
+        _ => "New",
+    };
+
+    public static string CountText(SessionStatusChip chip, int count, bool words)
+    {
+        if (!words) return $"{count}";
+        var label = chip == SessionStatusChip.NeedsYou && count != 1 ? "need you" : StatusName(chip).ToLowerInvariant();
+        return $"{count} {label}";
+    }
 
     /// Whether the counts stand on the row: not on a project's page (that page's header says them).
     public static bool ShowsCounts(bool onPage) => !onPage;
@@ -116,6 +126,16 @@ public static class SessionsHeaderRow
         double menuWidth = 0;
         if (menuIdeal is { } ideal)
             menuWidth = Math.Max(Math.Min(MenuMinWidth, ideal), Math.Min(ideal, Math.Max(0, width - fixedWidth)));
+        // Three status counts can exhaust even the compact row. Keep the view choices and scope together,
+        // and put the counts on a second line rather than letting their right edge run out of the pane.
+        if (counts.Count > 0 && fixedWidth + menuWidth > width && switchWidth != null)
+        {
+            var first = Place(width, switchWidth, menuIdeal, [], spacing);
+            var next = Math.Max(0, width - counts.Sum() - spacing * (counts.Count - 1));
+            var positions = new List<double>();
+            foreach (var c in counts) { positions.Add(next); next += c + spacing; }
+            return first with { CountXs = positions, CountsBelow = true };
+        }
         var spacer = Math.Max(0, width - fixedWidth - menuWidth);
         double x = 0;
         double? switchX = null, menuX = null;
@@ -130,7 +150,7 @@ public static class SessionsHeaderRow
 
     /// A count's ideal width: its mark, 5, its words, the padding either side.
     public static double CountWidth(SessionStatusChip chip, double wordsWidth, bool words) =>
-        2 * (words ? CountPadWords : CountPadTight) + (chip == SessionStatusChip.New ? NewDot : WorkingMark) + CountMarkGap + wordsWidth;
+        2 * (words ? CountPadWords : CountPadTight) + (chip == SessionStatusChip.Working ? WorkingMark : NewDot) + CountMarkGap + wordsWidth;
 
     /// The switch's ideal width from its two names' widths.
     public static double SwitchWidth(double firstName, double secondName, bool icons)

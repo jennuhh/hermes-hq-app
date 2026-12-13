@@ -62,6 +62,7 @@ struct SessionRowView: View {
     /// Group By Recent is on: a card chat follows its Preview (`previewLine`); the other groupings' cards keep one line.
     var recentLayout = false
     var codingProject = false
+    var onProjectPage = false
     /// [project-branch-rows] Project Settings › Show Branch on Rows (a coding project's page): the chat's branch, which
     /// its coding line starts with. nil: off, or the chat has no branch.
     var branchLead: String? = nil
@@ -210,7 +211,42 @@ struct SessionRowView: View {
     }
 
     @ViewBuilder private var rowBody: some View {
-        if let card { cardBody(card) } else if let fresh { freshBody(fresh) } else if compact && !large { compactBody } else { fullBody }
+        if onProjectPage && session.status == .needsInput && !codingProject {
+            projectQuestion
+        } else if let card { cardBody(card) } else if let fresh { freshBody(fresh) } else if compact && !large { compactBody } else { fullBody }
+    }
+
+    /// A decision stays an ordinary selectable chat. Opening it still goes through the chat's own safeguards.
+    private var projectQuestion: some View {
+        let prompt = session.inputDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPrompt = !prompt.isEmpty && detail.contains(.preview)
+        return HStack(spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                Label("Needs you", systemImage: "questionmark.bubble")
+                    .font(Font.hq(.footnote, weight: .semibold))
+                    .foregroundStyle(Color.hqOrange)
+                Text(hasPrompt ? prompt : displayTitle)
+                    .font(Font.hq(.callout, weight: .semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(large ? nil : 3)
+                if hasPrompt {
+                    Text([ownerName, displayTitle, detail.contains(.time) ? time : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(large ? 3 : 1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, dp(8))
+        .padding(.horizontal, ProjectCard.gutter)
+        .padding(.vertical, dp(6))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+        .opacity(busy ? 0.45 : 1)
     }
 
     /// [card-line-swipe] How far the project's line stops short of a card chat's face (or its dot, Bot Faces off) each
@@ -293,7 +329,7 @@ struct SessionRowView: View {
     private func freshBody(_ fresh: Fresh) -> some View {
         let line: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 22) : Density.ios(24, 20)
         let isNeedsInput = session.status == .needsInput
-        let isWorkingNow = !isNeedsInput && (session.isRunning || session.status == .working)
+        let isWorkingNow = !isNeedsInput && !(onProjectPage && session.unread) && (session.isRunning || session.status == .working)
         let isUnread = !isNeedsInput && session.unread
         // Keep Pinned .working single-line for baseline stability; always show amber prompt on Needs You.
         let status = (fresh == .recent || isNeedsInput) ? cardStatus : nil
@@ -334,6 +370,7 @@ struct SessionRowView: View {
             if showAvatar {
                 HeadImage(raw: ownerHead, profile: session.profile, size: faceSize, working: session.isRunning,
                           moods: session.isRunning)
+                    .saturation(onProjectPage ? 0.35 : 1)
                     .frame(width: faceSize, height: line)
                     .padding(.trailing, dp(10))
             }
@@ -363,6 +400,16 @@ struct SessionRowView: View {
                 .frame(minHeight: line)
                 if codingProject {
                     codingSubtitle(inlineRing: false)
+                } else if onProjectPage && isUnread {
+                    HStack(spacing: dp(6)) {
+                        Text("New").foregroundStyle(Color.hqTintText)
+                        if showBot { Text(ownerName).foregroundStyle(Color.hqLabel2) }
+                        if let previewLine {
+                            Text(previewLine).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                .lineLimit(large ? 3 : 1).layoutPriority(-1)
+                        }
+                    }
+                    .font(Font.hq(.footnote, weight: .medium))
                 } else if let status {
                     Group {
                         if metaOnLine2, let contextMeta {
@@ -438,6 +485,7 @@ struct SessionRowView: View {
                 }
             }
         }
+        .padding(.vertical, DeviceWord.isMac && onProjectPage && !Density.compact ? dp(4) : 0)
         .padding(.top, grokNested ? nestedTopPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(8, 4, mac: 6)) : (desk ? dp(6) : Self.macTight(10, 6, mac: 6)))
         .padding(.bottom, grokNested ? nestedBottomPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(8, 4, mac: 6)) : (desk ? dp(6) : Self.macTight(10, 6, mac: 6)))
         .padding(.leading, grokNested ? ProjectCard.grokNestedAvatarLead : (ProjectCard.soft ? ProjectCard.gutter : dp(4)))
@@ -1102,6 +1150,28 @@ struct SessionProjectSummary {
     var digestState: SessionProjectState = .quiet
     var onQuickNewChat: (() -> Void)? = nil
     var onPickBotNewChat: (() -> Void)? = nil
+    var pathSuffix: String?
+    var inFavoritesSection = false
+    var showPreview = true
+    var verifiedEmpty = false
+
+    var statusWords: String? {
+        switch digestState {
+        case .needsYou: needs > 1 ? "\(needs) need you" : "Needs you"
+        case .ready: "\(max(1, ready)) new"
+        case .working: busy > 1 ? "\(busy) working" : "Working"
+        case .quiet: nil
+        }
+    }
+
+    var preview: String? {
+        if let pathSuffix { return pathSuffix }
+        if home { return "Chats without a project" }
+        if total == 0 { return verifiedEmpty ? "No chats yet" : "No recent chats" }
+        guard showPreview else { return nil }
+        let text = digestSubtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? latestTitle : text
+    }
 
     /// "Otto, Herald, Hermes · 12 chats"; past three bots "5 bots · 23 chats"; under a chip "Otto · 3 of 12 chats".
     var whoWords: String {
@@ -1129,7 +1199,7 @@ struct SessionDateHeaderView: View {
     var onSettings: (() -> Void)? = nil
     /// A project's header: a hold (a right click on the Mac) offers Rename Project…, and VoiceOver the same action.
     var onRename: (() -> Void)? = nil
-    /// A saved project's header: the hold menu's Delete Project… (after a confirmation).
+    /// A saved project's header: the hold menu's Remove Saved Project… (after a confirmation).
     var onDelete: (() -> Void)? = nil
     /// The Other Apps page's platform sections: the platform's mark before its name.
     var source: String? = nil
@@ -1153,6 +1223,7 @@ struct SessionDateHeaderView: View {
     /// Total count of projects in the Projects section (rendered beside "Projects" as a quiet tabular-nums count).
     var captionCount: Int? = nil
     var onEditCaption: (() -> Void)? = nil
+    var onCreateProject: (() -> Void)? = nil
     /// [sessions-collapse] A tap on "Projects" closes every project to one closed "Projects" header.
     var onFoldCaption: (() -> Void)? = nil
     /// The "See All N" action on the projects caption.
@@ -1261,10 +1332,34 @@ struct SessionDateHeaderView: View {
                     if let down = order.onMoveDown { Button("Move Down", action: down) }
                     Button(order.reorderTitle, action: order.onReorder)
                 }
-                if let onDelete { Button("Delete Project…", action: onDelete) }
+                if let onDelete { Button("Remove Saved Project…", action: onDelete) }
             }
             .modifier(ProjectHeaderMenu(onLook: onLook, onSettings: onSettings, onRename: onRename, onNewChat: onNewChat, onDelete: onDelete, order: order))
             .accessibilityIdentifier("sessions.header")        // [sessions-m9] UI tests read the groups in order
+            // The row opens its page. Give the trailing action its own hit area and VoiceOver focus.
+            .overlay(alignment: .trailing) {
+                if fold?.opensPage == true, let summary, let start = summary.onQuickNewChat {
+                    Button(action: start) {
+                        Image(systemName: "plus")
+                            .font(Font.hq(.callout, weight: .medium))
+                            .foregroundStyle(overRow ? Color.hqTintText : Color.hqLabel2)
+                            .frame(width: DeviceWord.isMac ? dp(28) : 44, height: DeviceWord.isMac ? dp(30) : 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(action: start) { Label("New Chat in \(title)", systemImage: "square.and.pencil") }
+                        if let pick = summary.onPickBotNewChat {
+                            Button(action: pick) { Label("New Chat With…", systemImage: "person.2") }
+                        }
+                    }
+                    .help("New Chat in \(title)")
+                    .accessibilityLabel("New Chat in \(title)")
+                    .accessibilityValue(summary.pathSuffix ?? "")
+                    .accessibilityIdentifier("sessions.project.quickNew.\(title)")
+                    .padding(.trailing, ProjectCard.pageTrailing)
+                }
+            }
             // [header-menus] A project's ⋯ where its row kept a place for it, past the time: over the row, not in it, so
             // the row's tap still opens and closes the project and VoiceOver finds the ⋯ on its own.
             .overlayPreferenceValue(HeaderMenuSpot.self) { spot in
@@ -1519,8 +1614,23 @@ struct SessionDateHeaderView: View {
             .accessibilityHint(onFoldCaption == nil ? "" : "Hides the \(things).")
             .accessibilityAddTraits(onFoldCaption == nil ? .isHeader : [.isHeader, .isButton])
             .accessibilityAction { onFoldCaption?() }
-            .accessibilityIdentifier("sessions.\(things).caption")
+            .accessibilityIdentifier(caption == "Other Projects" ? "sessions.projects.other" : "sessions.\(things).caption")
             if let seeAll { seeAllButton(seeAll) }
+            if let onCreateProject {
+                Button(action: onCreateProject) {
+                    Label("New Project", systemImage: "folder.badge.plus")
+                        .labelStyle(.iconOnly)
+                        .font(Font.hq(.body, weight: .medium))
+                        .imageScale(large ? .small : .medium)
+                        .frame(minWidth: dp(44), minHeight: Self.captionHeight)
+                        .contentShape(.interaction, RaisedHitShape(above: Self.hitAbove))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.hqTintText)
+                .help("New Project")
+                .accessibilityIdentifier("sessions.projects.create")
+                .padding(.trailing, large && onEditCaption != nil ? dp(8) : 0)
+            }
             if let onEditCaption {
                 Button("Edit", action: onEditCaption)
                     .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
@@ -1593,6 +1703,13 @@ struct SessionDateHeaderView: View {
         // [project-sections] An open section says its count here (a closed one's is in its name, as every group's).
         if let tally, fold?.collapsed != true { parts.append(tally == 1 ? "1 chat" : "\(tally) chats") }
         if let summary {
+            if fold?.opensPage == true {
+                if order?.favorite == true { parts.append("Favorite") }
+                if let status = summary.statusWords { parts.append(status) }
+                if let preview = summary.preview { parts.append(preview) }
+                if !summary.time.isEmpty { parts.append(summary.time) }
+                return parts.joined(separator: ", ")
+            }
             // [project-cards] Who is in it and how many, then unread, a bot at work, the newest chat.
             parts.append(summary.whoWords)
             if summary.unread > 0 { parts.append("\(summary.unread) new") }
@@ -1702,7 +1819,7 @@ extension SessionDateHeaderView {
 }
 
 /// A project header's hold menu: Rename Project…, New Chat; Add to Favorites, Move Up, Move Down, Reorder Projects…;
-/// then Delete Project… (red). Home's and a bot's (Group By Bot) hold only the order rows. Other headers get no menu
+/// then Remove Saved Project… (red). Home's and a bot's (Group By Bot) hold only the order rows. Other headers get no menu
 /// (not even an empty one).
 private struct ProjectHeaderMenu: ViewModifier {
     var onLook: (() -> Void)?
@@ -1781,7 +1898,7 @@ private struct ProjectHeaderMenuItems: View {
         }
         if let onDelete {
             Divider()
-            Button(role: .destructive, action: onDelete) { Label("Delete Project…", systemImage: "trash") }
+            Button(role: .destructive, action: onDelete) { Label("Remove Saved Project…", systemImage: "folder.badge.minus") }
         }
     }
 }

@@ -3,6 +3,7 @@
 // `PromptChatLink` (LiveChatSession+Prompts.swift). Main actor. Typed answers never leave memory (Q15): drafts are
 // dropped on answer, cancel and sign-out, and nothing here is logged or cached.
 
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -406,13 +407,59 @@ import Synchronization
         return kind
     }
 
+    private static func approvalChoices(of params: JSONValue) -> [String]? {
+        params["choices"]?.array?.compactMap(\.string) ?? (params["smart_denied"]?.bool == true ? ["once", "deny"] : nil)
+    }
+
+    private static func approvalScopeFlags(of params: JSONValue, kind: ApprovalKind, choices: [String]?) -> (allowSession: Bool, allowAlways: Bool) {
+        // [v0.23.4] Sandbox folder/website approvals never offer "Allow for This Chat" (`session`), even if `choices` lists it.
+        // Fail closed when `choices` is absent: require explicit `== true` rather than `!= false`.
+        let allowSession = kind == .command ? (choices?.contains("session") ?? (params["allow_session"]?.bool == true)) : false
+        let allowAlways = choices?.contains("always") ?? (params["allow_permanent"]?.bool == true)
+        return (allowSession, allowAlways)
+    }
+
+    /// Canonical SHA-256 digest of security-relevant approval fields (`kind`, `command`, `path`, `access`, `host`,
+    /// `choices`, `allowSession`, `allowAlways`) to detect TOCTOU parameter mutations on re-delivery or upgrade.
+    nonisolated static func approvalDigest(of params: JSONValue) -> String {
+        let kind: ApprovalKind = {
+            guard let raw = params["kind"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let parsed = ApprovalKind(rawValue: raw) else { return .command }
+            return parsed
+        }()
+        let choices = params["choices"]?.array?.compactMap(\.string) ?? (params["smart_denied"]?.bool == true ? ["once", "deny"] : nil)
+        let allowSession = kind == .command ? (choices?.contains("session") ?? (params["allow_session"]?.bool == true)) : false
+        let allowAlways = choices?.contains("always") ?? (params["allow_permanent"]?.bool == true)
+        let command = params["command"]?.string ?? ""
+        let path = params["path"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let access = params["access"]?.string.flatMap(ApprovalAccessLevel.init(rawValue:))?.rawValue ?? ""
+        let host = params["host"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var canonical = ""
+        func appendField(_ label: String, _ value: String) {
+            canonical += "\(label)=\(value.utf8.count):\(value)\n"
+        }
+        appendField("kind", kind.rawValue)
+        appendField("command", command)
+        appendField("path", path)
+        appendField("access", access)
+        appendField("host", host)
+        if let choices {
+            appendField("choices_present", "1")
+            appendField("choices_count", "\(choices.count)")
+            for choice in choices { appendField("choice", choice) }
+        } else {
+            appendField("choices_present", "0")
+        }
+        appendField("allowSession", allowSession ? "1" : "0")
+        appendField("allowAlways", allowAlways ? "1" : "0")
+        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     private func approvalPrompt(_ entry: Entry) -> ApprovalPrompt {
         let p = entry.params
         let kind = Self.approvalKind(of: p)
-        let choices = p["choices"]?.array?.compactMap(\.string) ?? (p["smart_denied"]?.bool == true ? ["once", "deny"] : nil)
-        // [v0.23.4] Sandbox folder/website approvals never offer "Allow for This Chat" (`session`), even if `choices` lists it.
-        let allowSession = kind == .command ? (choices?.contains("session") ?? (p["allow_session"]?.bool != false)) : false
-        let allowAlways = choices?.contains("always") ?? (p["allow_permanent"]?.bool != false)
+        let choices = Self.approvalChoices(of: p)
+        let (allowSession, allowAlways) = Self.approvalScopeFlags(of: p, kind: kind, choices: choices)
         let path = p["path"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
         let access = p["access"]?.string.flatMap(ApprovalAccessLevel.init(rawValue:))
         let host = p["host"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -423,7 +470,7 @@ import Synchronization
                               firstSeen: entry.firstSeen, answering: entry.answering, leaving: entry.state == .leaving,
                               kind: kind, path: path?.isEmpty == false ? path : nil, access: access,
                               host: host?.isEmpty == false ? host : nil, label: label?.isEmpty == false ? label : nil,
-                              risk: risk?.isEmpty == false ? risk : nil)
+                              risk: risk?.isEmpty == false ? risk : nil, digest: Self.approvalDigest(of: p))
     }
 
     private func clockKey(_ entry: Entry) -> String {
@@ -572,6 +619,20 @@ import Synchronization
         }
         AppLog.trace("chat", "server request \(kind.rawValue) \(AppLog.tag(id)) for \(AppLog.tag(session)): \(entries.contains(where: { $0.id == id }) ? "again, params refreshed" : "shown"), replayed=\(replayed), epoch \(epoch)")
         if let i = entries.firstIndex(where: { $0.id == id }) {
+            // Security: never allow a same-ID re-delivery to mutate an open approval's security-relevant parameters
+            // (or change prompt kind) in place under the same confirmation state.
+            if entries[i].kind != kind {
+                AppLog.note("chat", "server request \(AppLog.tag(id)) re-delivery changed kind (\(entries[i].kind.rawValue) -> \(kind.rawValue)); rejected")
+                return
+            }
+            if entries[i].kind == .approval {
+                let oldDigest = Self.approvalDigest(of: entries[i].params)
+                let newDigest = Self.approvalDigest(of: params)
+                if oldDigest != newDigest {
+                    AppLog.note("chat", "server request approval \(AppLog.tag(id)) re-delivery mutated security fields; rejected")
+                    return
+                }
+            }
             // Same request again: keep its UI state, take the new params (a replay may add clarify `answers`).
             entries[i].params = params
             entries[i].epoch = epoch
@@ -581,7 +642,16 @@ import Synchronization
             entries[i].deliveredSeq = seq
         } else if let queueRequest, let i = entries.firstIndex(where: { !$0.srqOpen && $0.queueRequestId == queueRequest }) {
             // The live request replaces a restored queue-only copy (never the other way round).
+            // Reject the upgrade if security-relevant approval fields mutated from what the user was already shown.
             let old = entries[i]
+            if old.kind == .approval {
+                let oldDigest = Self.approvalDigest(of: old.params)
+                let newDigest = Self.approvalDigest(of: params)
+                if oldDigest != newDigest {
+                    AppLog.note("chat", "server request approval \(AppLog.tag(id)) queue upgrade for \(AppLog.tag(queueRequest)) mutated security fields; rejected")
+                    return
+                }
+            }
             entries[i] = Entry(id: id, kind: kind, sessionId: session, params: params, srqOpen: true, queueRequestId: queueRequest,
                                deliveredSeq: seq, epoch: epoch, firstSeen: old.firstSeen, state: old.state, answering: old.answering)
         } else {
@@ -1068,6 +1138,7 @@ import Synchronization
 
     static let approvalOffline = "Hermes is offline right now. The command is still waiting for your answer (until the approval timeout). Reconnect, then send it again."
     static let approvalFailed = "Couldn’t send your answer."
+    static let approvalChanged = "This approval changed before it was sent. Review it again."
     static let offline = "Hermes is offline right now. Reconnect, then send it again."
     static let clarifyFailed = "Couldn’t send your answers."
 
@@ -1087,8 +1158,15 @@ import Synchronization
         Task { _ = try? await client.call("approval.received", .object(params), timeout: .seconds(10)) }
     }
 
-    func answerApproval(_ id: String, _ choice: ApprovalChoice, reason: String? = nil) async throws {
+    func answerApproval(_ id: String, _ choice: ApprovalChoice, reason: String? = nil, expectedDigest: String? = nil) async throws {
         guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].kind == .approval, entries[i].state == .open else { return }
+        if let expectedDigest, !expectedDigest.isEmpty {
+            let currentDigest = Self.approvalDigest(of: entries[i].params)
+            guard currentDigest == expectedDigest else {
+                AppLog.note("chat", "approval \(AppLog.tag(id)) answer refused: prompt digest mismatch")
+                throw PromptAnswerError(message: Self.approvalChanged, offline: false)
+            }
+        }
         (client as? ClientActivityReporting)?.noteActivityInput()
         let entry = entries[i]
         let isSandbox = Self.approvalKind(of: entry.params) != .command
@@ -1129,12 +1207,12 @@ import Synchronization
     /// and the chat's approvals are replayed, so this waits for it to be open, up to `within`; a request that never
     /// shows (or was answered on this phone already) is `.gone`, said, never dropped in silence. Send failures throw
     /// as `answerApproval`'s do.
-    func answerApprovalFromAlert(_ id: String, _ choice: ApprovalChoice, within: Duration = .seconds(6)) async throws -> AlertAnswer {
+    func answerApprovalFromAlert(_ id: String, _ choice: ApprovalChoice, within: Duration = .seconds(6), expectedDigest: String? = nil) async throws -> AlertAnswer {
         let deadline = ContinuousClock.now + within
         while true {
             if recentlyAnswered.contains(where: { $0.id == id }) { AppLog.trace("chat", "approval \(AppLog.tag(id)) from alert: already answered"); return .gone }
             if entries.contains(where: { $0.id == id && $0.kind == .approval && $0.state == .open }) {
-                try await answerApproval(id, choice)
+                try await answerApproval(id, choice, expectedDigest: expectedDigest)
                 return .sent
             }
             guard ContinuousClock.now < deadline else { AppLog.note("chat", "approval \(AppLog.tag(id)) from alert: request never showed, gone"); return .gone }

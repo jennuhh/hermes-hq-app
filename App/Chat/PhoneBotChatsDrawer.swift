@@ -1,4 +1,61 @@
+import SwiftUI
 import UIKit
+
+// Store broadcasts are invalidations, not snapshots. A scroll may span many revisions.
+nonisolated struct DrawerRefresh {
+    private var revision = 0
+    private var applied = 0
+    private var scheduled = false
+
+    mutating func invalidate() -> Bool {
+        revision &+= 1
+        guard !scheduled else { return false }
+        scheduled = true
+        return true
+    }
+
+    mutating func consume(busy: Bool) -> Bool {
+        scheduled = false
+        guard !busy, applied != revision else { return false }
+        applied = revision
+        return true
+    }
+}
+
+/// Deletions use old coordinates, insertions new ones. UIKit owns rows in whole-section edits.
+nonisolated struct DrawerListDiff {
+    var removed = IndexSet(), added = IndexSet()
+    var removals: [IndexPath] = [], insertions: [IndexPath] = []
+    private let before: [[String]], after: [[String]]
+
+    init(old: [String], new: [String], before: [[String]], after: [[String]]) {
+        self.before = before
+        self.after = after
+        for change in new.difference(from: old) {
+            switch change {
+            case .remove(let i, _, _): removed.insert(i)
+            case .insert(let i, _, _): added.insert(i)
+            }
+        }
+        for (i, name) in old.enumerated() where !removed.contains(i) {
+            guard let j = new.firstIndex(of: name), !added.contains(j), before[i] != after[j] else { continue }
+            for change in after[j].difference(from: before[i]) {
+                switch change {
+                case .remove(let row, _, _): removals.append(IndexPath(row: row, section: i))
+                case .insert(let row, _, _): insertions.append(IndexPath(row: row, section: j))
+                }
+            }
+        }
+    }
+
+    func destination(section: Int, row: Int) -> IndexPath? {
+        let id = before[section][row]
+        for (index, rows) in after.enumerated() {
+            if let next = rows.firstIndex(of: id) { return IndexPath(row: next, section: index) }
+        }
+        return nil
+    }
+}
 
 /// Pure geometry, physics, and row-decision rules for the iOS right-edge bot chats drawer.
 nonisolated enum BotChatsDrawerRules {
@@ -120,8 +177,14 @@ nonisolated enum BotChatsDrawerRules {
     }
 
     /// Subtitle shown under the bot's name in the drawer header.
-    static func subtitle(otherChatCount: Int) -> String {
-        switch otherChatCount {
+    static func subtitle(otherChatCount: Int, projectCount: Int = 0) -> String {
+        if projectCount > 0 {
+            let projects = projectCount == 1 ? "1 project" : "\(projectCount) projects"
+            guard otherChatCount > 0 else { return projects }
+            let chats = otherChatCount == 1 ? "1 chat" : "\(otherChatCount) chats"
+            return "\(chats) · \(projects)"
+        }
+        return switch otherChatCount {
         case 0: "No other chats yet"
         case 1: "1 other chat"
         default: "\(otherChatCount) other chats"
@@ -155,15 +218,20 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     }
 }
 
-/// Right-edge interactive slide-over drawer showing the bot's main chat and every eligible chat the bot owns.
+/// Right-edge interactive slide-over drawer showing the bot's chats and projects.
 #if !targetEnvironment(macCatalyst)
 @MainActor final class PhoneBotChatsDrawer: NSObject, UIGestureRecognizerDelegate {
     private weak var screen: ChatViewController?
     private weak var app: AppModel?
+    private weak var launcher: DrawerLauncher?
+    fileprivate var presenter: UIViewController? { launcher ?? screen }
+    private var explicitChats = false
+    private var startingProfile: String?
     private var edgePan: UIScreenEdgePanGestureRecognizer?
     private var grabber: DrawerEdgeGrabber?
     private var grabberTap: UITapGestureRecognizer?
     private var overlay: DrawerOverlayView?
+    private weak var drawerStore: SessionStore?
     private var animator: UIViewPropertyAnimator?
     private var watches: [NSObjectProtocol] = []
     private var screenWatches: [NSObjectProtocol] = []
@@ -192,7 +260,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private var actionArmed = false
 
     /// What the swipe opens (Settings › Chat › Swipe Left in a Bot's Chat).
-    private var mode: ChatSwipeLeft { ChatSwipeLeft.chosen }
+    private var mode: ChatSwipeLeft { explicitChats ? .chats : ChatSwipeLeft.chosen }
 
     /// The card's modes slide a list over the chat; the others do one thing when the swipe commits.
     private static func slidesCard(_ mode: ChatSwipeLeft) -> Bool { mode == .chats || mode == .threads }
@@ -201,7 +269,9 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private func available(_ mode: ChatSwipeLeft) -> Bool {
         guard let screen else { return false }
         switch mode {
-        case .chats: return true
+        case .chats:
+            guard let live = screen.session as? LiveChatSession else { return false }
+            return live.account.id == app?.account?.id
         case .threads: return screen.threadsHost != nil
         case .browser: return screen.onToggleInAppBrowser != nil
         case .sideQuestion: return screen.session is LiveChatSession && !screen.composer.isHidden
@@ -213,6 +283,9 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private func refreshMode() {
         let mode = mode
         grabber?.configure(for: mode)
+        if mode == .chats, app?.account?.isOpenClaw == true {
+            grabber?.accessibilityHint = "Shows this bot’s other chats."
+        }
         grabber?.setStepAside(!available(mode), for: .mode)
         edgePan?.isEnabled = available(mode)
         refreshGrabberStatus()
@@ -230,7 +303,19 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
         let bot = app.botStore?.bot(named: profile)
         let chats = SessionStrip.phoneChats(app: app, model: screen.session)
-        let status = BotChatsDrawerRules.grabberStatus(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
+        var status = BotChatsDrawerRules.grabberStatus(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
+        // Keep the numeric badge local. An approval on another bot also lights the edge,
+        // since the drawer has a direct path to everything waiting across bots.
+        if status != .needsInput, app.account?.isOpenClaw == false {
+            let waiting = app.bots.contains {
+                !$0.hidden && $0.needsInput != nil && (!onBotChat || !SessionStripRules.sameBot($0.id, profile))
+            }
+            if waiting || (app.sessions.contains { $0.status == .needsInput } && BotsViewController.drawerChats(app).contains {
+                $0.status == .needsInput && ($0.id != currentId || !SessionStripRules.sameBot($0.profile, profile))
+            }) {
+                status = .needsInput
+            }
+        }
         let unreadCount = BotChatsDrawerRules.grabberUnreadCount(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
         grabber.setStatus(status, unreadCount: unreadCount)
     }
@@ -250,6 +335,20 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         super.init()
     }
 
+    init(launcher: DrawerLauncher, app: AppModel) {
+        self.launcher = launcher
+        self.app = app
+        super.init()
+    }
+
+    func showChats(profile: String?) {
+        guard overlay == nil, launcher != nil || available(.chats) else { return }
+        explicitChats = true
+        startingProfile = profile
+        open()
+        if overlay == nil { explicitChats = false }
+    }
+
     isolated deinit {
         watches.forEach { NotificationCenter.default.removeObserver($0) }
         screenWatches.forEach { NotificationCenter.default.removeObserver($0) }
@@ -261,6 +360,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         grabber?.removeFromSuperview()
         animator?.stopAnimation(true)
         overlay?.removeFromSuperview()
+        drawerStore?.setBotChatsDrawer(self, shown: false)
         app?.setChatList(self, shown: false)
     }
 
@@ -329,7 +429,10 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
             MainActor.assumeIsolated { self?.refreshMode() }
         })
         screenWatches.append(NotificationCenter.default.addObserver(forName: SessionStrip.listChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshGrabberStatus() }
+            MainActor.assumeIsolated {
+                // The open drawer owns these revisions; the covered grabber must not rebuild the same list.
+                if self?.overlay == nil { self?.refreshGrabberStatus() }
+            }
         })
         screenWatches.append(NotificationCenter.default.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.grabber?.applyLook() }
@@ -350,7 +453,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     }
 
     private var isRTL: Bool {
-        (screen?.view.effectiveUserInterfaceLayoutDirection ?? .leftToRight) == .rightToLeft
+        (presenter?.view.effectiveUserInterfaceLayoutDirection ?? .leftToRight) == .rightToLeft
     }
 
     private var canOpenFromEdge: Bool {
@@ -368,16 +471,15 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
 
     func open(animated: Bool = true) {
         // A pick's close can't be turned back into an open (its navigation is already promised).
-        guard screen != nil, pendingAfterClose.isEmpty else { return }
+        guard presenter != nil, pendingAfterClose.isEmpty else { return }
         if overlay == nil {
-            guard canOpenFromEdge, Self.slidesCard(mode) else { return }
+            guard launcher != nil || (canOpenFromEdge && Self.slidesCard(mode)) else { return }
             putKeysDown()
         } else if progress >= 1 && !closing {
             return
         }
         closing = false
-        let overlay = ensureOverlay()
-        overlay.reload()
+        _ = ensureOverlay()
         play(haptics.settled(open: true))
         animate(to: 1, velocityX: 0, animated: animated)
     }
@@ -432,7 +534,6 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
             dragStartProgress = progress
             dragStartedOpen = false
             let overlay = ensureOverlay()
-            overlay.reload()
             let inward = pan.translation(in: hostView).x * sign
             let width = overlay.drawerWidth
             applyProgress(BotChatsDrawerRules.progress(startProgress: dragStartProgress, inwardDistance: inward, drawerWidth: width))
@@ -509,7 +610,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
                 // OpenClaw's own Side Chat sheet, as ⋯ › Side Chat opens it.
                 let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
                 guard !key.isEmpty else { return }
-                NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
+                NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: live.client,
                                                 userInfo: ["sessionKey": key, "title": live.title])
                 return
             }
@@ -599,7 +700,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === edgePan else { return false }
-        // Right-edge swipe takes precedence over transcript scroll, timestamp peek, and own-bubble swipe-to-reply,
+        // Right-edge swipe takes precedence over transcript scroll, timestamp peek, and message swipe-to-reply,
         // without touching system screen-edge or interactive pop gestures.
         guard otherGestureRecognizer is UIPanGestureRecognizer,
               !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer) else { return false }
@@ -613,15 +714,16 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     // MARK: Overlay management & animation
 
     private var hostView: UIView? {
-        screen?.navigationController?.view ?? screen?.view
+        launcher?.view ?? screen?.navigationController?.view ?? screen?.view
     }
 
     private func ensureOverlay() -> DrawerOverlayView {
         if let overlay { return overlay }
-        guard let screen, let app, let host = hostView else {
+        guard let presenter, let app, let host = hostView else {
             fatalError("PhoneBotChatsDrawer requires an attached ChatViewController")
         }
-        let view = DrawerOverlayView(frame: host.bounds, screen: screen, app: app, drawer: self, isRTL: isRTL,
+        if !explicitChats, let screen { startingProfile = screen.session.profile.isEmpty ? "default" : screen.session.profile }
+        let view = DrawerOverlayView(frame: host.bounds, host: presenter, profile: startingProfile, app: app, drawer: self, isRTL: isRTL,
                                      content: mode == .threads ? .threads : .chats)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(view)
@@ -632,6 +734,11 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         holdSwipeBack(true)
         app.setChatList(self, shown: true)
         startObserving()
+        if mode == .chats, let store = app.sessionStore, !store.account.isOpenClaw,
+           store.account.id == app.account?.id {
+            drawerStore = store
+            store.loadProjects(also: startingProfile.map { [$0] } ?? app.bots.map(\.id))
+        }
         return view
     }
 
@@ -640,11 +747,15 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         stopObserving()
         overlay?.removeFromSuperview()
         overlay = nil
+        explicitChats = false
+        if hadOverlay { refreshGrabberStatus() }
         progress = 0
         closing = false
         grabber?.setCardProgress(0)
         haptics = BotChatsDrawerHaptics()
         holdSwipeBack(false)
+        drawerStore?.setBotChatsDrawer(self, shown: false)
+        drawerStore = nil
         app?.setChatList(self, shown: false)
         let after = pendingAfterClose
         pendingAfterClose = []
@@ -652,6 +763,10 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         let keysBack = keysWereUp && !navigatesAway
         let stayed = !navigatesAway
         keysWereUp = false
+        if let launcher, hadOverlay {
+            launcher.dismiss(animated: false) { after.forEach { $0() } }
+            return
+        }
         after.forEach { $0() }
         guard hadOverlay else { return }
         if keysBack {
@@ -679,8 +794,9 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         for name in [SessionStrip.listChanged, Theme.didChange, HQAccessibility.didChange] {
             watches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.overlay?.reload()
-                    if name != SessionStrip.listChanged { self?.overlay?.applyLook() }
+                    // ThreadStore already forwards session changes in the same turn, along with live thread updates.
+                    guard name != SessionStrip.listChanged || self?.mode != .threads else { return }
+                    self?.overlay?.invalidateList(appearance: name != SessionStrip.listChanged)
                 }
             })
         }
@@ -700,6 +816,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     /// Settled fully open, by whichever path: VoiceOver moves in, Esc can close it.
     private func didSettleOpen() {
         progress = 1
+        drawerStore?.setBotChatsDrawer(self, shown: true)
         UIAccessibility.post(notification: .screenChanged, argument: overlay?.panelView)
         overlay?.becomeFirstResponder()
     }
@@ -775,52 +892,50 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
 
     // MARK: Actions
 
-    fileprivate func openBotChat() {
-        guard let screen, let app else { return }
-        let live = screen.session as? LiveChatSession
-        if live?.isBotChat == true {
-            close(animated: true)
+    fileprivate func openBotChat(_ profile: String) {
+        guard let app, let bot = app.botStore?.bot(named: profile) else { return }
+        if let screen, (screen.session as? LiveChatSession)?.isBotChat == true,
+           SessionStripRules.sameBot(screen.session.profile, profile) {
+            close()
             return
         }
-        let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
-        guard let bot = app.botStore?.bot(named: profile) else { close(animated: true); return }
-        Haptics.play(.selection)
-        commitPick()
-        close(animated: true, haptic: false) { [weak screen, weak app] in
-            guard let screen, let app, let navigation = screen.navigationController else { return }
-            // If this bot's canonical chat is already underneath on the stack, pop straight back to it
-            // so we preserve its draft and scroll position without duplicating it.
-            if let existing = navigation.viewControllers.dropLast().last(where: { vc in
-                guard let chat = vc as? ChatViewController,
-                      let session = chat.session as? LiveChatSession else { return false }
-                return session.isBotChat && SessionStripRules.sameBot(session.profile, profile)
-            }) {
-                navigation.popToViewController(existing, animated: !HQMotion.reduced)
-                AppModel.markPane(navigation)
-                return
-            }
-            let entry = SessionStripEntry(id: bot.canonicalSessionId ?? "", title: bot.name, isBotChat: true,
-                                          working: bot.isWorking, unread: bot.unread, current: false)
-            SessionStrip.open(entry, from: screen, app: app)
-        }
+        openModel(app.chat(for: bot), botProfile: profile)
     }
 
     fileprivate func openChat(_ chat: SessionSummary) {
-        guard let screen, let app else { return }
-        let live = screen.session as? LiveChatSession
-        let currentId = live?.isBotChat == true ? nil : (live?.storedSessionId ?? live?.resolvedStoredId)
-        if chat.id == currentId {
-            close(animated: true)
+        guard let app else { return }
+        if let screen, let live = screen.session as? LiveChatSession, !live.isBotChat,
+           chat.id == (live.storedSessionId ?? live.resolvedStoredId), SessionStripRules.sameBot(chat.profile, live.profile) {
+            close()
             return
         }
+        openModel(app.chat(for: chat))
+    }
+
+    fileprivate func openModel(_ model: any ChatSessionModel, botProfile: String? = nil) {
+        guard !pickCommitted, let app, let account = app.account?.id, let origin = launcher?.origin ?? screen else { return }
         Haptics.play(.selection)
-        let entry = SessionStripEntry(id: chat.id, title: chat.title, isBotChat: false,
-                                      working: chat.isRunning || chat.status == .working,
-                                      unread: chat.unread, current: false)
         commitPick()
-        close(animated: true, haptic: false) { [weak screen, weak app] in
-            guard let screen, let app else { return }
-            SessionStrip.open(entry, from: screen, app: app)
+        close(animated: true, haptic: false) { [weak origin, weak app] in
+            guard let origin, let app, app.account?.id == account, let navigation = origin.navigationController,
+                  navigation.topViewController === origin else { return }
+            if let screen = origin as? ChatViewController {
+                if let botProfile, let existing = navigation.viewControllers.dropLast().last(where: { vc in
+                    guard let chat = vc as? ChatViewController, let live = chat.session as? LiveChatSession else { return false }
+                    return live.account.id == account && live.isBotChat && SessionStripRules.sameBot(live.profile, botProfile)
+                }) {
+                    navigation.popToViewController(existing, animated: !HQMotion.reduced)
+                    AppModel.markPane(navigation)
+                } else {
+                    SessionStrip.open(model, from: screen, app: app, isBotChat: botProfile != nil)
+                }
+            } else if let list = origin as? BotsViewController {
+                list.push(model)
+            } else {
+                let chat = app.makeChatScreen(model)
+                chat.hidesBottomBarWhenPushed = true
+                ChatViewController.push(chat, on: navigation) {}
+            }
         }
     }
 
@@ -833,18 +948,17 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         }
     }
 
-    fileprivate func startNewChat() {
+    fileprivate func startNewChat(projectKey: String?) {
         guard let screen, let app else { return }
         Haptics.play(.selection)
         commitPick()
         close(animated: true, haptic: false) { [weak screen, weak app] in
-            guard let screen, let app else { return }
+            guard let screen, let app, (screen.session as? LiveChatSession)?.account.id == app.account?.id else { return }
             let keepBot = !DeviceWord.isMac && (screen.session as? LiveChatSession)?.isBotChat == true
-            guard let navigation = screen.navigationController, navigation.topViewController === screen,
-                  app.openNewChat(like: screen.session, draft: "", replacing: screen, keepBot: keepBot) else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                (navigation.topViewController as? ChatViewController)?.focusComposer()
-            }
+            guard let navigation = screen.navigationController, navigation.topViewController === screen else { return }
+            // placeNewChat arms focusesOnAppear on the exact destination before installing the stack.
+            // Never re-focus whatever happens to be on top after a quick Back.
+            _ = app.openNewChat(like: screen.session, draft: "", replacing: screen, keepBot: keepBot, projectKey: projectKey)
         }
     }
 }
@@ -884,6 +998,7 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     private let closeButton = SheetCloseButton(.close, action: nil)
     private let titlePill = UIVisualEffectView()
     private let headView = HeadView(side: 28)
+    private let projectIcon = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let newChatButton = DrawerHitButton(type: .system)
@@ -904,9 +1019,50 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     /// What the card lists: the bot's chats, or this chat's threads.
     enum Content { case chats, threads }
     private let content: Content
-    private var groups: [BotChatGroup] = []
-    private var threads: [ChatThread] = []
-    private var totalOtherChats = 0
+    private let accountID: String?
+    private let enhanced: Bool
+    private var profile: String?
+    private let toolbar = DrawerToolbar()
+    private let scopeButton = UIButton(type: .custom)
+    private let chatList = DrawerChatList()
+    private var actions: DrawerActions?
+    private var filter: DrawerChatFilter?
+    private var sort: SessionSortBy = .updated
+    private var projectsExpanded = false
+    private var selectedProject: SessionProjectEntry?
+    private var savedFilter: DrawerChatFilter?
+    private var savedQuery: String?
+    private var activity = DrawerChatList.Result()
+    private var refreshingPRs: Task<Void, Never>?
+    enum Row {
+        case bot, primary(Bot), project(BotChatProject), chat(SessionSummary), thread(ChatThread)
+        case archive, expandProjects(Int), globalNeeds(Int), retry
+
+        var id: String {
+            switch self {
+            case .bot: "bot"
+            case .primary(let bot): "primary:" + bot.id
+            case .archive: "archive"
+            case .globalNeeds: "globalNeeds"
+            case .expandProjects: "expandProjects"
+            case .retry: "retry"
+            case .project(let project): "project:" + project.entry.key
+            case .chat(let chat): "chat:" + SessionListPipeline.key(chat)
+            case .thread(let thread): "thread:" + thread.id
+            }
+        }
+    }
+    struct Section {
+        var title: String?
+        var rows: [Row]
+        var id: String { title ?? "untitled:" + (rows.first?.id ?? "empty") }
+    }
+    private var sections: [Section] = []
+    private var projectKey: String?
+    private var botListOffset: CGFloat = 0
+    private var emptyMessage: String?
+    private var refresh = DrawerRefresh()
+    private var appearanceDirty = false
     private var lastProgress: CGFloat = 0
     private var lastBoundsSize: CGSize = .zero
 
@@ -914,8 +1070,11 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         BotChatsDrawerRules.drawerWidth(containerWidth: bounds.width)
     }
 
-    init(frame: CGRect, screen: ChatViewController, app: AppModel, drawer: PhoneBotChatsDrawer, isRTL: Bool, content: Content) {
-        self.screen = screen
+    init(frame: CGRect, host: UIViewController, profile: String?, app: AppModel, drawer: PhoneBotChatsDrawer, isRTL: Bool, content: Content) {
+        self.screen = host as? ChatViewController
+        self.profile = profile
+        self.enhanced = content == .chats && app.account?.isOpenClaw == false
+        self.accountID = app.account?.id
         self.app = app
         self.drawer = drawer
         self.isRTL = isRTL
@@ -925,6 +1084,14 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         accessibilityViewIsModal = true
         build()
         applyLook()
+        if enhanced {
+            actions = DrawerActions(app: app, host: host, surface: self) { [weak drawer] model in drawer?.openModel(model) }
+            actions?.search = chatList
+            chatList.onChange = { [weak self] in self?.invalidateList() }
+        }
+        if content == .threads, let screen {
+            app.threadStore.observe(profile: screen.session.profile, owner: self) { [weak self] in self?.invalidateList() }
+        }
         reload()
     }
 
@@ -967,7 +1134,7 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         // Header: mirrors HQ's chat bar — native Liquid Glass ✕ disc on the left, centered 44 pt glass pill with the
         // bot face + count in the middle, and a matching 44 pt Liquid Glass New Chat disc on the right.
         closeButton.accessibilityIdentifier = "bot-chats-drawer.close"
-        closeButton.addAction(UIAction { [weak self] _ in self?.drawer?.close(animated: true) }, for: .primaryActionTriggered)
+        closeButton.addAction(UIAction { [weak self] _ in self?.backOrClose() }, for: .primaryActionTriggered)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -995,13 +1162,20 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         textStack.spacing = 0.5
         textStack.translatesAutoresizingMaskIntoConstraints = false
         titlePill.contentView.addSubview(headView)
+        projectIcon.translatesAutoresizingMaskIntoConstraints = false
+        projectIcon.contentMode = .center
+        projectIcon.isAccessibilityElement = false
+        titlePill.contentView.addSubview(projectIcon)
         titlePill.contentView.addSubview(textStack)
 
         newChatButton.accessibilityLabel = "New Chat"
         newChatButton.accessibilityIdentifier = "bot-chats-drawer.new"
         newChatButton.minimumContentSizeCategory = SheetCloseDisc.smallest
         newChatButton.maximumContentSizeCategory = SheetCloseDisc.largest
-        newChatButton.addAction(UIAction { [weak self] _ in self?.drawer?.startNewChat() }, for: .primaryActionTriggered)
+        newChatButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.compose()
+        }, for: .primaryActionTriggered)
         newChatButton.translatesAutoresizingMaskIntoConstraints = false
         newChatButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -1010,6 +1184,8 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         table.delegate = self
         table.separatorStyle = .none
         table.register(DrawerRowCell.self, forCellReuseIdentifier: DrawerRowCell.reuse)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: "DrawerProject")
+        table.register(UITableViewCell.self, forCellReuseIdentifier: "DrawerCommand")
         table.rowHeight = UITableView.automaticDimension
         table.estimatedRowHeight = 60
         table.sectionHeaderTopPadding = 0
@@ -1035,6 +1211,48 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         header.addSubview(closeButton)
         header.addSubview(titlePill)
         header.addSubview(newChatButton)
+        if enhanced {
+            toolbar.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(toolbar)
+            toolbar.onBegin = { [weak self] in
+                self?.closeButton.glyph = .back
+                self?.closeButton.accessibilityIdentifier = "bot-chats-drawer.back"
+            }
+            toolbar.onPick = { [weak self] filter in self?.toggle(filter) }
+            toolbar.onSearch = { [weak self] in self?.resetList() }
+            toolbar.more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                done(self?.options() ?? [])
+            }])
+            scopeButton.accessibilityIdentifier = "bot-chats-drawer.scope"
+            scopeButton.showsMenuAsPrimaryAction = true
+            scopeButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                done(self?.scopes() ?? [])
+            }])
+            titleLabel.isAccessibilityElement = false
+            subtitleLabel.isAccessibilityElement = false
+            let chevron = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration:
+                UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small)))
+            chevron.tintColor = HQPalette.label2
+            chevron.translatesAutoresizingMaskIntoConstraints = false
+            titlePill.contentView.addSubview(chevron)
+            scopeButton.translatesAutoresizingMaskIntoConstraints = false
+            titlePill.contentView.addSubview(scopeButton)
+            table.keyboardDismissMode = .interactive
+            NSLayoutConstraint.activate([
+                toolbar.topAnchor.constraint(equalTo: titlePill.bottomAnchor, constant: 7),
+                toolbar.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+                toolbar.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+                toolbar.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+                chevron.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
+                chevron.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -11),
+                scopeButton.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor),
+                scopeButton.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor),
+                scopeButton.topAnchor.constraint(equalTo: titlePill.contentView.topAnchor),
+                scopeButton.bottomAnchor.constraint(equalTo: titlePill.contentView.bottomAnchor),
+            ])
+        } else {
+            titlePill.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10).isActive = true
+        }
         panelView.addSubview(header)
 
         let reserve = BotChatsDrawerRules.overscrollReserve
@@ -1060,15 +1278,16 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             titlePill.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 10),
             titlePill.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -10),
             titlePill.heightAnchor.constraint(greaterThanOrEqualToConstant: SheetCloseDisc.side),
-            titlePill.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
 
             headView.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor, constant: 10),
             headView.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
             headView.widthAnchor.constraint(equalToConstant: 28),
             headView.heightAnchor.constraint(equalToConstant: 28),
+            projectIcon.centerXAnchor.constraint(equalTo: headView.centerXAnchor),
+            projectIcon.centerYAnchor.constraint(equalTo: headView.centerYAnchor),
 
             textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 8),
-            textStack.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -16),
+            textStack.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: enhanced ? -28 : -16),
             textStack.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
             textStack.topAnchor.constraint(greaterThanOrEqualTo: titlePill.contentView.topAnchor, constant: 5),
             textStack.bottomAnchor.constraint(lessThanOrEqualTo: titlePill.contentView.bottomAnchor, constant: -5),
@@ -1081,13 +1300,14 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             listClip.topAnchor.constraint(equalTo: panelView.topAnchor),
             listClip.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
             listClip.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
-            listClip.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            listClip.bottomAnchor.constraint(equalTo: enhanced ? keyboardLayoutGuide.topAnchor : panelView.bottomAnchor),
             table.topAnchor.constraint(equalTo: listClip.topAnchor),
             table.leadingAnchor.constraint(equalTo: listClip.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: listClip.trailingAnchor),
             table.bottomAnchor.constraint(equalTo: listClip.bottomAnchor),
         ])
 
+        keyboardLayoutGuide.usesBottomSafeArea = false
         addGestureRecognizer(dismissPan)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: DrawerOverlayView, _) in
             view.applyLook()
@@ -1137,7 +1357,6 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         if Theme.isDesktop { composeConfig.background.backgroundColor = .clear }
         newChatButton.configuration = composeConfig
         setProgress(lastProgress)
-        table.reloadData()
     }
 
     override func safeAreaInsetsDidChange() {
@@ -1202,7 +1421,7 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     override func accessibilityPerformEscape() -> Bool {
-        drawer?.close(animated: true)
+        backOrClose()
         return true
     }
 
@@ -1210,13 +1429,20 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {
-        let escape = UIKeyCommand(title: "Close", action: #selector(escapePressed), input: UIKeyCommand.inputEscape)
+        let escape = UIKeyCommand(title: closeButton.glyph.label, action: #selector(backOrClose), input: UIKeyCommand.inputEscape)
         escape.wantsPriorityOverSystemBehavior = true
-        return [escape]
+        guard enhanced else { return [escape] }
+        let find = UIKeyCommand(title: "Search Chats", action: #selector(findChats), input: "f", modifierFlags: .command)
+        return [escape, find]
     }
 
-    @objc private func escapePressed() {
-        drawer?.close(animated: true)
+    @objc private func findChats() { toolbar.beginSearch() }
+
+    @objc private func backOrClose() {
+        if toolbar.searching { toolbar.endSearch() }
+        else if filter != nil { filter = nil; resetList() }
+        else if projectKey != nil { showProject(nil) }
+        else { drawer?.close(animated: true) }
     }
 
     func setProgress(_ progress: CGFloat) {
@@ -1254,50 +1480,156 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         shadowHost.layer.shadowPath = UIBezierPath(rect: shadowHost.bounds).cgPath
     }
 
-    func reload() {
+    func invalidateList(appearance: Bool = false) {
+        appearanceDirty = appearanceDirty || appearance
+        guard refresh.invalidate() else { return }
+        DispatchQueue.main.async { [weak self] in self?.flushPendingReload() }
+    }
+
+    private func flushPendingReload() {
+        let busy = table.isTracking || table.isDragging || table.isDecelerating || table.indexPathsForSelectedRows?.isEmpty == false
+        guard refresh.consume(busy: busy) else { return }
+        if appearanceDirty { applyLook() }
+        reload(initial: false)
+        appearanceDirty = false
+    }
+
+    func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath) {
+        DispatchQueue.main.async { [weak self] in self?.flushPendingReload() }
+    }
+
+    private func reload(initial: Bool = true) {
+        if enhanced { reloadChats(initial: initial); return }
         guard let screen, let app else { return }
         let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
-        let bot = app.botStore?.bot(named: profile)
-        let name = bot?.name ?? screen.session.title
         headView.configure(raw: screen.session.head, profile: profile, follows: false)
         if content == .threads {
             // Newest first, by their last word.
-            threads = (screen.threadsHost?.threads() ?? []).sorted {
+            let threads = (screen.threadsHost?.threads() ?? []).sorted {
                 ($0.messages.last?.timestamp ?? $0.startedAt) > ($1.messages.last?.timestamp ?? $1.startedAt)
             }
             titleLabel.text = "Threads"
             subtitleLabel.text = BotChatsDrawerRules.threadsSubtitle(count: threads.count)
             newChatButton.isHidden = true
+            let message = threads.isEmpty ? "No threads in this chat yet.\nHold a message and choose Reply in Thread." : nil
+            apply([Section(rows: threads.map(Row.thread))], empty: message, initial: initial)
+            return
+        }
+
+        guard let live = screen.session as? LiveChatSession, live.account.id == app.account?.id else {
+            drawer?.dismissImmediately()
+            return
+        }
+        // OpenClaw has no Hermes projects or history actions.
+        let chats = SessionStrip.phoneChats(app: app, model: screen.session)
+        titleLabel.text = botName
+        subtitleLabel.text = BotChatsDrawerRules.subtitle(otherChatCount: chats.count, projectCount: 0)
+        newChatButton.isEnabled = app.newChatEnabled(for: screen.session) == true
+        var next = [Section(rows: [.bot])]
+        next += SessionStripRules.groups(chats).map { Section(title: $0.title, rows: $0.chats.map(Row.chat)) }
+        let empty = chats.isEmpty ? "No other chats with \(botName) yet.\nStart one with the New Chat button." : nil
+        apply(next, empty: empty, initial: initial)
+    }
+
+    private func showProject(_ key: String?) {
+        guard drawer?.pickCommitted != true else { return }
+        Haptics.play(.selection)
+        if key != nil {
+            botListOffset = table.contentOffset.y
+            savedFilter = filter
+            savedQuery = toolbar.searching ? toolbar.query : nil
+            filter = nil
+            toolbar.restoreSearch(nil)
+        } else {
+            filter = savedFilter
+            toolbar.restoreSearch(savedQuery)
+            savedFilter = nil
+            savedQuery = nil
+        }
+        refreshingPRs?.cancel()
+        if let key, let store = app?.sessionStore, store.isCodingProject(key) {
+            refreshingPRs = Task { [weak store] in await store?.refreshCodingProjectPRs(projectKey: key) }
+        }
+        projectKey = key
+        table.setContentOffset(table.contentOffset, animated: false)
+        let change = {
+            self.reload()
+            self.table.contentOffset.y = self.projectKey == nil ? self.botListOffset : -self.table.contentInset.top
+            self.table.layoutIfNeeded()
+        }
+        if HQMotion.reduced { change() }
+        else { UIView.transition(with: table, duration: HQMotion.fade, options: .transitionCrossDissolve, animations: change) }
+        UIAccessibility.post(notification: .screenChanged, argument: scopeButton)
+    }
+
+    private func apply(_ next: [Section], empty: String?, initial: Bool) {
+        // A project change replaces the whole list. A changed empty message also replaces the footer.
+        if initial || empty != emptyMessage {
+            sections = next
+            emptyMessage = empty
             table.reloadData()
             return
         }
-        titleLabel.text = name
-        let chats = SessionStrip.phoneChats(app: app, model: screen.session)
-        totalOtherChats = chats.count
-        subtitleLabel.text = BotChatsDrawerRules.subtitle(otherChatCount: totalOtherChats)
-        let next = SessionStripRules.groups(chats)
-        // Never reshuffle rows under a finger: a change that lands mid-scroll or mid-tap waits for it to end.
-        if table.isTracking || table.isDragging || table.isDecelerating || table.indexPathsForSelectedRows?.isEmpty == false {
-            pendingGroups = next
+        let previous = sections
+        let diff = DrawerListDiff(old: previous.map(\.id), new: next.map(\.id),
+                                  before: previous.map { $0.rows.map(\.id) }, after: next.map { $0.rows.map(\.id) })
+        let structural = !diff.removed.isEmpty || !diff.added.isEmpty || !diff.removals.isEmpty || !diff.insertions.isEmpty
+        func changed(_ path: IndexPath) -> Bool {
+            guard !appearanceDirty, previous.indices.contains(path.section),
+                  previous[path.section].rows.indices.contains(path.row) else { return true }
+            switch (previous[path.section].rows[path.row], next[path.section].rows[path.row]) {
+            case (.chat(let old), .chat(let new)): return old != new
+            case (.thread(let old), .thread(let new)):
+                if old.id != new.id || old.title != new.title || old.problem != new.problem || old.running != new.running { return true }
+                let a = old.messages.last { $0.role != .system }, b = new.messages.last { $0.role != .system }
+                return a?.id != b?.id || a?.revision != b?.revision || a?.timestamp != b?.timestamp || a?.plainText != b?.plainText
+            default: return true // Bot status and project icons also depend on the current store.
+            }
+        }
+        if !structural {
+            sections = next
+            let paths = (table.indexPathsForVisibleRows ?? []).filter(changed)
+            if !paths.isEmpty { UIView.performWithoutAnimation { table.reconfigureRows(at: paths) } }
             return
         }
-        pendingGroups = nil
-        groups = next
-        table.reloadData()
-    }
-
-    private var pendingGroups: [BotChatGroup]?
-
-    private func flushPendingReload() {
-        guard let next = pendingGroups, !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
-        pendingGroups = nil
-        groups = next
-        table.reloadData()
+        // A late project load or incoming request belongs at the top when we just opened.
+        // Once the user scrolls, keep the first surviving row in place across updates.
+        let atTop = table.contentOffset.y <= -table.adjustedContentInset.top + 1
+        var anchor: (IndexPath, CGFloat)?
+        for path in (table.indexPathsForVisibleRows ?? []).sorted() {
+            if let next = diff.destination(section: path.section, row: path.row) {
+                anchor = (next, table.rectForRow(at: path).minY - table.contentOffset.y)
+                break
+            }
+        }
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            sections = next
+            table.deleteSections(diff.removed, with: .none)
+            table.insertSections(diff.added, with: .none)
+            table.deleteRows(at: diff.removals, with: .none)
+            table.insertRows(at: diff.insertions, with: .none)
+            table.endUpdates()
+            table.layoutIfNeeded()
+            // Retained IDs may have changed text, status or time. Offscreen rows configure on demand.
+            table.reconfigureRows(at: (table.indexPathsForVisibleRows ?? []).filter(changed))
+            table.layoutIfNeeded()
+            if atTop {
+                table.contentOffset.y = -table.adjustedContentInset.top
+            } else if let (path, offset) = anchor {
+                let y = table.rectForRow(at: path).minY - offset
+                let bottom = table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom
+                table.contentOffset.y = max(-table.adjustedContentInset.top, min(y, bottom))
+            }
+        }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { flushPendingReload() }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if enhanced, !toolbar.searching, scrollView.contentOffset.y < -scrollView.adjustedContentInset.top - 52 {
+            toolbar.beginSearch()
+        }
         if !decelerate { flushPendingReload() }
     }
 
@@ -1337,29 +1669,25 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     private var botName: String {
-        guard let screen, let app else { return "Bot" }
-        let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
-        return app.botStore?.bot(named: profile)?.name ?? screen.session.title
+        guard let profile else { return "All Bots" }
+        return currentBot?.name ?? SessionsViewController.readableProfileName(profile)
     }
 
     private var currentBot: Bot? {
-        guard let screen, let app else { return nil }
-        let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
-        return app.botStore?.bot(named: profile)
+        guard let profile else { return nil }
+        return app?.botStore?.bot(named: profile) ?? app?.bots.first(where: { $0.id == profile })
     }
 
     func numberOfSections(in tableView: UITableView) -> Int {
-        content == .threads ? 1 : 1 + groups.count
+        sections.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if content == .threads { return threads.count }
-        return section == 0 ? 1 : groups[section - 1].chats.count
+        sections[section].rows.count
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard section > 0, content == .chats else { return nil }
-        let title = groups[section - 1].title
+        guard let title = sections[section].title else { return nil }
         let container = UIView()
         let label = UILabel()
         label.text = title
@@ -1379,16 +1707,14 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        section == 0 ? .leastNormalMagnitude : UITableView.automaticDimension
+        sections[section].title == nil ? .leastNormalMagnitude : UITableView.automaticDimension
     }
 
     func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
-        guard section == 0, content == .threads ? threads.isEmpty : groups.isEmpty else { return nil }
+        guard section == 0, let emptyMessage else { return nil }
         let container = UIView()
         let label = UILabel()
-        label.text = content == .threads
-            ? "No threads in this chat yet.\nHold a message and choose Reply in Thread."
-            : "No other chats with \(botName) yet.\nStart one with the New Chat button."
+        label.text = emptyMessage
         label.font = HQFont.preferred(.footnote)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = HQPalette.label2
@@ -1406,14 +1732,54 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
-        section == 0 && (content == .threads ? threads.isEmpty : groups.isEmpty) ? UITableView.automaticDimension : .leastNormalMagnitude
+        section == 0 && emptyMessage != nil ? UITableView.automaticDimension : .leastNormalMagnitude
+    }
+
+    private func icon(for project: BotChatProject) -> UIImage? {
+        let look = app?.sessionStore?.projectLook(project.entry.key) ?? ProjectLook()
+        let mark = ProjectLookMenuIcon.menuAppearance(for: look)
+        if let image = mark.customImage { return image }
+        return UIImage(systemName: mark.image ?? "folder", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))?
+            .withTintColor(mark.color ?? HQPalette.tint, renderingMode: .alwaysOriginal)
+    }
+
+    private func projectCell(_ project: BotChatProject, at indexPath: IndexPath) -> UITableViewCell {
+        let cell = table.dequeueReusableCell(withIdentifier: "DrawerProject", for: indexPath)
+        cell.backgroundConfiguration = .clear()
+        cell.accessoryType = .disclosureIndicator
+        var content = UIListContentConfiguration.valueCell()
+        content.directionalLayoutMargins.leading = DrawerRowCell.contentInset
+        content.image = icon(for: project)
+        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
+        content.text = project.entry.displayName
+        if app?.sessionStore?.favoriteProjects.contains(project.entry.key) == true {
+            content.text = (content.text ?? "") + "  ★"
+        }
+        content.textProperties.font = HQFont.preferred(.body)
+        content.textProperties.color = HQPalette.label
+        content.textProperties.numberOfLines = 2
+        content.secondaryText = project.summary
+        content.secondaryTextProperties.font = HQFont.preferred(.footnote)
+        content.secondaryTextProperties.color = HQPalette.label2
+        cell.contentConfiguration = content
+        cell.accessibilityIdentifier = "bot-chats-drawer.project.\(project.entry.key)"
+        cell.accessibilityLabel = project.entry.label
+        cell.accessibilityValue = project.summary
+        cell.accessibilityHint = "Shows chats in this project."
+        cell.accessibilityTraits = .button
+        return cell
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let row = sections[indexPath.section].rows[indexPath.row]
+        switch row {
+        case .project(let project): return projectCell(project, at: indexPath)
+        case .archive, .expandProjects, .globalNeeds, .retry: return commandCell(row, at: indexPath)
+        default: break
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: DrawerRowCell.reuse, for: indexPath) as! DrawerRowCell
-        if content == .threads {
-            let thread = threads[indexPath.row]
-            let last = thread.spoken.last
+        if case .thread(let thread) = row {
+            let last = thread.messages.last { $0.role != .system }
             let time = ListTime.string(last?.timestamp ?? thread.startedAt)
             let preview = RosterPreview.cleanPreviewText(last?.plainText)
             var look = DrawerRowLook(title: thread.title ?? "Thread", detail: preview.isEmpty ? nil : preview,
@@ -1433,15 +1799,21 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             cell.accessibilityIdentifier = "bot-chats-drawer.thread.\(thread.id)"
             return cell
         }
-        if indexPath.section == 0 {
-            let bot = currentBot
-            let isCurrent = onBotChat
+        let primary: Bot? = if case .primary(let bot) = row { bot } else { nil }
+        if row.id == "bot" || primary != nil {
+            let bot = primary ?? currentBot
+            let isCurrent = onBotChat && SessionStripRules.sameBot(bot?.id ?? "", screen?.session.profile ?? "")
             let working = bot?.isWorking == true
             let unread = bot?.unread == true && !isCurrent
-            var look = DrawerRowLook(title: "Bot Chat", detail: nil, detailColor: HQPalette.label2)
+            var look = DrawerRowLook(title: primary?.name ?? "Bot Chat", detail: nil, detailColor: HQPalette.label2)
             look.current = isCurrent
-            if working {
-                look.detail = "Working…"
+            if let needs = bot?.needsInput {
+                look.detail = needs.statusText
+                look.detailColor = HQPalette.orange
+                look.mark = .dot(HQPalette.orange)
+                look.accessibilityValue = needs.statusText
+            } else if working {
+                look.detail = bot?.step ?? "Working…"
                 look.detailColor = SessionStrip.workingColor
                 look.mark = .dot(SessionStrip.workingColor)
                 look.accessibilityValue = "Working"
@@ -1451,14 +1823,13 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
                 look.emphasized = true
                 look.accessibilityValue = "Unread"
             } else {
-                look.detail = "Main chat with \(botName)"
+                look.detail = primary?.preview ?? "Main chat with \(botName)"
             }
             if isCurrent { look.accessibilityValue = [look.accessibilityValue, "Current"].compactMap { $0 }.joined(separator: ", ") }
             cell.configureBot(look)
-            cell.accessibilityIdentifier = "bot-chats-drawer.bot"
-        } else {
-            let chat = groups[indexPath.section - 1].chats[indexPath.row]
-            let isCurrent = chat.id == currentSessionId
+            cell.accessibilityIdentifier = primary.map { "bot-chats-drawer.primary." + $0.id } ?? "bot-chats-drawer.bot"
+        } else if case .chat(let chat) = row {
+            let isCurrent = chat.id == currentSessionId && SessionStripRules.sameBot(chat.profile, screen?.session.profile ?? "")
             let needsInput = chat.status == .needsInput
             let working = !needsInput && (chat.isRunning || chat.status == .working)
             let unread = chat.unread && !isCurrent
@@ -1468,10 +1839,10 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
                                      detail: preview.isEmpty ? nil : preview,
                                      detailColor: HQPalette.label2,
                                      time: time.isEmpty ? nil : time,
-                                     pinned: chat.pinned)
+                                     pinned: chat.pinned || chat.projectPinned)
             look.current = isCurrent
             if needsInput {
-                look.detail = "Needs Your Input"
+                look.detail = chat.inputDetail.flatMap { $0.isEmpty ? nil : $0 } ?? "Needs Your Input"
                 look.detailColor = HQPalette.orange
                 look.mark = .dot(HQPalette.orange)
                 look.accessibilityValue = "Needs Your Input"
@@ -1486,25 +1857,403 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
                 look.accessibilityValue = "Unread"
             }
             if isCurrent { look.accessibilityValue = [look.accessibilityValue, "Current"].compactMap { $0 }.joined(separator: ", ") }
+            if let pending = chat.pending, !needsInput {
+                look.detail = pending.prefix + " " + pending.text
+                look.detailColor = pending.failed ? HQPalette.red : HQPalette.label2
+            }
+            if let snippet = chat.searchSnippet, !needsInput, !working, chat.pending == nil {
+                let text = SessionSearch.plain(snippet).trimmingCharacters(in: .whitespacesAndNewlines)
+                // Some gateways return the first message as both the title and the search excerpt.
+                let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+                if !text.isEmpty, text.trimmingCharacters(in: trim).localizedCaseInsensitiveCompare(
+                    look.title.trimmingCharacters(in: trim)) != .orderedSame {
+                    look.detail = text
+                }
+            }
+            if let color = chat.color, SessionColors.names.indices.contains(color), case .none = look.mark {
+                look.mark = .dot(SessionsOrganizer.uiColor(color))
+            }
+            if sort == .tokens, let tokens = SessionRowWords.compactTokens(chat.tokens) { look.time = tokens + " tokens" }
+            if sort == .cost, let cost = SessionRowWords.cost(chat.cost) { look.time = cost }
+            if sort == .created, let created = chat.startedAt { look.time = ListTime.string(created) }
+            if chat.archived, filter != .archived { look.detail = ["Archived", look.detail].compactMap { $0 }.joined(separator: " · ") }
+            if filter == .otherApps || filter == .runs, let source = chat.source {
+                look.detail = [source.capitalized, look.detail].compactMap { $0 }.joined(separator: " · ")
+            }
+            if let key = projectKey, app?.sessionStore?.isCodingProject(key) == true {
+                let pr = app?.sessionStore?.pullRequest(profile: chat.profile, id: chat.id) ?? chat.pullRequest
+                let branch = chat.branch ?? pr?.branch
+                let number = pr?.number.map { "PR #\($0)" }
+                if branch != nil || number != nil {
+                    look.detail = [number, branch, look.detail].compactMap { $0 }.joined(separator: " · ")
+                }
+            }
+            if (projectKey != nil || profile == nil), let owner = app?.sessionStore?.ownerName(for: chat) {
+                look.detail = [owner, look.detail].compactMap { $0 }.joined(separator: " · ")
+            }
             cell.configureChat(look)
             cell.accessibilityIdentifier = "bot-chats-drawer.chat.\(chat.id)"
         }
         return cell
     }
 
+    // UIKit lifts a snapshot of the row over other conversations. Give the snapshot
+    // an opaque backing until the menu returns it to the translucent list.
+    private weak var liftedCell: UITableViewCell?
+
+    func tableView(_ tableView: UITableView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+                   animator: (any UIContextMenuInteractionAnimating)?) {
+        let restore: () -> Void = { [weak cell = liftedCell] in
+            cell?.contentView.backgroundColor = .clear
+        }
+        liftedCell = nil
+        if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration? {
+        guard enhanced, let actions, let cell = tableView.cellForRow(at: path) else { return nil }
+        let row = sections[path.section].rows[path.row]
+        switch row {
+        case .chat, .project: break
+        default: return nil
+        }
+        liftedCell = cell
+        cell.contentView.backgroundColor = HQPalette.page.withAlphaComponent(1)
+        return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { [weak self, weak actions, weak cell] _ in
+            guard let self, let actions, let cell, self.app?.account?.id == self.accountID else { return nil }
+            switch row {
+            case .project(let project):
+                return actions.projectMenu(project.entry, preferredProfile: self.profile)
+            case .chat(let chat):
+                let base = actions.menu(for: chat, anchor: cell, projectKey: self.projectKey)
+                var extra: [UIMenuElement] = []
+                if let key = self.projectKey, let store = self.app?.sessionStore, store.isCodingProject(key) {
+                    let status = store.pullRequest(profile: chat.profile, id: chat.id) ?? chat.pullRequest
+                    if let status, PullRequestCard(status: status, chatTitle: chat.title, botName: self.botName) != nil {
+                        extra.append(UIAction(title: "Review Pull Request", image: UIImage(systemName: "arrow.triangle.pull")) { [weak self] _ in
+                            self?.review(chat, in: key)
+                        })
+                    }
+                    if let branch = chat.branch ?? status?.branch, !branch.isEmpty {
+                        extra.append(UIAction(title: "Copy Branch Name", image: UIImage(systemName: "doc.on.doc")) { _ in
+                            UIPasteboard.general.string = branch
+                        })
+                    }
+                }
+                if self.sort == .manual, self.toolbar.query.isEmpty {
+                    let keys = self.activity.rows.map(SessionListPipeline.key)
+                    if let index = keys.firstIndex(of: SessionListPipeline.key(chat)) {
+                        for step in [-1, 1] where keys.indices.contains(index + step) {
+                            extra.append(UIAction(title: step < 0 ? "Move Up" : "Move Down", image: UIImage(systemName: step < 0 ? "arrow.up" : "arrow.down")) { [weak self] _ in
+                                guard let self, self.accountID == self.app?.account?.id else { return }
+                                let moved = SessionManualOrder.moved(keys, from: index, to: index + step)
+                                self.app?.sessionStore?.reorderChats(moved, changeSort: false)
+                            })
+                        }
+                    }
+                }
+                guard !extra.isEmpty else { return base }
+                return base.replacingChildren([UIMenu(options: .displayInline, children: extra)] + base.children)
+            default: return nil
+            }
+        }
+    }
+
+    private func review(_ session: SessionSummary, in project: String) {
+        guard let app, app.account?.id == accountID, let store = app.sessionStore, let host = drawer?.presenter else { return }
+        let sheet = ProjectSheets.review(session, store: store, owner: store.ownerName(for: session),
+                                          projectKey: project, repository: { [weak host, weak store] key in
+            guard let store else { return }
+            let page = UIHostingController(rootView: ProjectRepositoryPage(project: key, store: store))
+            host?.present(ChatSheet.wrap(page, title: "Repository", detents: [.large()]), animated: true)
+        }, open: { [weak self] in
+            guard let self, self.app?.account?.id == self.accountID else { return }
+            self.drawer?.openChat(session)
+        })
+        if let sheet { host.present(sheet, animated: true) }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard drawer?.pickCommitted != true else { return }
-        if content == .threads {
-            drawer?.openThread(threads[indexPath.row].id)
+        guard drawer?.pickCommitted != true, app?.account?.id == accountID else { return }
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .bot: if let profile { drawer?.openBotChat(profile) }
+        case .primary(let bot): drawer?.openBotChat(bot.id)
+        case .archive: toggle(.archived)
+        case .globalNeeds: selectScope(nil, showing: .needsYou)
+        case .expandProjects: projectsExpanded.toggle(); reload()
+        case .retry: chatList.retry()
+        case .project(let project): showProject(project.entry.key)
+        case .chat(let chat):
+            actions?.markOpened(chat)
+            drawer?.openChat(chat)
+        case .thread(let thread): drawer?.openThread(thread.id)
+        }
+    }
+}
+
+// MARK: - Hermes chat history
+
+private extension DrawerOverlayView {
+    func resetList() {
+        reload()
+        table.setContentOffset(CGPoint(x: 0, y: -table.adjustedContentInset.top), animated: false)
+    }
+
+    func toggle(_ choice: DrawerChatFilter) {
+        Haptics.play(.selection)
+        filter = filter == choice ? nil : choice
+        resetList()
+    }
+
+    func selectScope(_ choice: String?, showing nextFilter: DrawerChatFilter? = nil) {
+        guard let app, app.account?.id == accountID else { return }
+        Haptics.play(.selection)
+        profile = choice
+        projectKey = nil
+        savedFilter = nil
+        savedQuery = nil
+        filter = nextFilter
+        projectsExpanded = false
+        app.sessionStore?.loadProjects(also: choice.map { [$0] } ?? app.bots.map(\.id))
+        resetList()
+    }
+
+    func compose() {
+        guard let app, app.account?.id == accountID, drawer?.pickCommitted != true else { return }
+        guard enhanced else {
+            drawer?.startNewChat(projectKey: projectKey)
             return
         }
-        if indexPath.section == 0 {
-            drawer?.openBotChat()
+        if let screen, let profile, SessionStripRules.sameBot(profile, screen.session.profile) {
+            if let projectKey, let store = app.sessionStore,
+               BotChatProject.startFolder(projectKey, profile: profile, store: store) == nil {
+                actions?.compose(profile: profile, projectKey: projectKey)
+                return
+            }
+            drawer?.startNewChat(projectKey: projectKey)
         } else {
-            let chat = groups[indexPath.section - 1].chats[indexPath.row]
-            drawer?.openChat(chat)
+            actions?.compose(profile: profile, projectKey: projectKey)
         }
+    }
+
+    var bots: [Bot] {
+        app?.bots.filter { !$0.hidden || $0.id == "default" || $0.id == profile } ?? []
+    }
+
+    func scopes() -> [UIMenuElement] {
+        if let selectedProject, let actions {
+            return actions.projectMenu(selectedProject, preferredProfile: profile).children
+        }
+        var items: [UIMenuElement] = []
+        let all = UIAction(title: "All Bots", image: UIImage(systemName: "person.2"), state: profile == nil ? .on : .off) { [weak self] _ in
+            self?.selectScope(nil, showing: self?.filter)
+        }
+        all.accessibilityIdentifier = "bot-chats-drawer.all-bots"
+        items.append(all)
+        if activity.globalNeeds > 0 {
+            items.append(UIAction(title: "Needs You Across All Bots (\(activity.globalNeeds))", image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+                self?.selectScope(nil, showing: .needsYou)
+            })
+        }
+        let choices = bots.map { bot in
+            let action = UIAction(title: bot.name, state: bot.id == profile ? .on : .off) { [weak self] _ in
+                self?.selectScope(bot.id, showing: self?.filter)
+            }
+            action.accessibilityIdentifier = "bot-chats-drawer.scope." + bot.id
+            return action
+        }
+        items.append(UIMenu(options: .displayInline, children: choices))
+        return items
+    }
+
+    var archiveTitle: String { projectKey == nil ? "Archived" : "Done" }
+
+    func options() -> [UIMenuElement] {
+        guard let app, app.account?.id == accountID, let store = app.sessionStore, let actions else { return [] }
+        let sorts = SessionSortBy.allCases.filter { $0 != .manual || activity.manualAvailable || activity.rows.count > 1 }
+        let sortItems = sorts.map { order in
+            UIAction(title: SessionFilterWords.name(order), state: order == sort ? .on : .off) { [weak self] _ in
+                self?.sort = order
+                self?.resetList()
+            }
+        }
+        var list: [UIMenuElement] = [
+            UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"), options: .singleSelection, children: sortItems)
+        ]
+        let choices: [DrawerChatFilter] = projectKey == nil ? [.drafts, .archived, .otherApps, .runs] : [.drafts, .archived]
+        for kind in choices {
+            let action = UIAction(title: kind == .archived ? archiveTitle : kind.title,
+                                  image: UIImage(systemName: kind.symbol), state: filter == kind ? .on : .off) { [weak self] _ in
+                self?.toggle(kind)
+            }
+            action.accessibilityIdentifier = "bot-chats-drawer.menu." + kind.rawValue
+            list.append(action)
+        }
+        if filter != nil {
+            list.append(UIAction(title: "Clear Filter", image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
+                self?.filter = nil
+                self?.resetList()
+            })
+        }
+        var groups: [UIMenuElement] = []
+        if let selectedProject {
+            groups.append(actions.projectMenu(selectedProject, preferredProfile: profile))
+        } else if !store.readOnlyGateway {
+            groups.append(UIAction(title: "New Project…", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                self?.actions?.createProject(profile: self?.profile)
+            })
+        }
+        groups.append(UIMenu(options: .displayInline, children: list))
+        if projectKey == nil, filter == nil {
+            let label = profile == nil ? "Mark All as Read" : "Mark All Chats with \(botName) as Read"
+            let read = UIAction(title: label, image: UIImage(systemName: "envelope.open")) { [weak self] _ in
+                self?.actions?.markAllRead(profile: self?.profile)
+            }
+            groups.append(UIMenu(options: .displayInline, children: [read]))
+        }
+        groups.append(UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak self, weak store] _ in
+            guard let self, let store, self.app?.sessionStore === store else { return }
+            self.chatList.retry()
+            let project = self.projectKey
+            let archived = self.filter == .archived || project != nil
+            store.loadProjects(force: true, also: self.bots.map(\.id))
+            Task {
+                await store.refresh()
+                if archived { await store.loadArchived() }
+                if let project, store.isCodingProject(project) { await store.refreshCodingProjectPRs(projectKey: project) }
+            }
+        })
+        return groups
+    }
+
+    func reloadChats(initial: Bool) {
+        guard let app, app.account?.id == accountID, let store = app.sessionStore, store.account.id == accountID else {
+            drawer?.dismissImmediately()
+            return
+        }
+        let query = toolbar.query
+        let hidden = SessionStrip.phoneHiddenChats(app: app)
+        let projects = BotChatProject.list(for: profile, store: store, sessions: app.sessions, hidden: hidden,
+                                           order: app.bots.map(\.id), showArchived: true)
+        let selected = projects.first { $0.entry.key == projectKey }
+        if projectKey != nil && selected == nil {
+            showProject(nil)
+            return
+        }
+        selectedProject = selected?.entry
+        activity = chatList.load(app: app, profile: profile, projectKey: projectKey, currentID: currentSessionId,
+                                 currentProfile: screen?.session.profile, filter: filter, sort: sort, query: query, hidden: hidden)
+        let archived = store.archivedProjects
+        let projectRows = projects.filter { archived.contains($0.entry.key) == (filter == .archived) }
+        let normal = filter == nil && query.isEmpty
+        let name = selected?.entry.label ?? botName
+        titleLabel.text = name
+        headView.isHidden = selected != nil || profile == nil
+        projectIcon.isHidden = !headView.isHidden
+        if let selected {
+            projectIcon.image = icon(for: selected)
+            subtitleLabel.text = selected.summary
+        } else {
+            if let profile {
+                headView.configure(raw: currentBot?.head, profile: profile, follows: false)
+            } else {
+                projectIcon.image = UIImage(systemName: "person.2.fill")
+                projectIcon.tintColor = HQPalette.tint
+            }
+            subtitleLabel.text = BotChatsDrawerRules.subtitle(otherChatCount: activity.rows.count, projectCount: projectRows.count)
+        }
+        if !normal {
+            let title = filter.map { $0 == .archived ? archiveTitle : $0.title } ?? "Matches"
+            subtitleLabel.text = activity.searching ? "Searching…" : "\(title) · \(activity.rows.count)"
+        }
+        scopeButton.accessibilityLabel = name
+        scopeButton.accessibilityValue = subtitleLabel.text
+        scopeButton.accessibilityHint = selected == nil ? "Choose a bot or all bots" : "Project actions"
+        let back = selected != nil || filter != nil || toolbar.searching
+        closeButton.glyph = back ? .back : .close
+        closeButton.accessibilityIdentifier = back ? "bot-chats-drawer.back" : "bot-chats-drawer.close"
+        newChatButton.isHidden = projectKey.map(archived.contains) == true
+        newChatButton.isEnabled = !store.readOnlyGateway && (profile == nil || currentBot != nil)
+        newChatButton.accessibilityLabel = selected.map { profile == nil ? "New Chat in \($0.entry.label)" : "New Chat with \(botName) in \($0.entry.label)" } ?? "New Chat"
+        var counts = activity.counts
+        let mainBots = projectKey == nil ? bots.filter { profile == nil || $0.id == profile } : []
+        let available = mainBots.filter { bot in
+            let kind: DrawerChatFilter? = bot.needsInput != nil ? .needsYou : bot.isWorking ? .working : bot.unread ? .unread : nil
+            if let kind { counts[kind, default: 0] += 1 }
+            return (filter == nil || filter == kind) && (query.isEmpty ? kind != nil : bot.name.localizedStandardContains(query))
+        }
+        activity.globalNeeds += bots.filter { $0.needsInput != nil }.count
+        toolbar.update(counts: counts, selected: filter, placeholder: profile == nil && selected == nil ? "Search all chats" : "Search \(name)")
+        var next: [Section] = []
+        if profile != nil, selected == nil, normal {
+            next.append(Section(rows: [.bot]))
+        } else if !available.isEmpty {
+            next.append(Section(title: "Bot Chats", rows: available.map(Row.primary)))
+        }
+        if normal, (profile != nil || selected != nil), activity.globalNeeds > counts[.needsYou, default: 0] {
+            next.append(Section(rows: [.globalNeeds(activity.globalNeeds)]))
+        }
+        if selected == nil && (filter == nil || filter == .archived) {
+            let matched = projectRows.filter { query.isEmpty || $0.entry.matches(query) }
+            if !matched.isEmpty {
+                let limit = 3
+                var rows = (projectsExpanded || !query.isEmpty ? matched : Array(matched.prefix(limit))).map(Row.project)
+                if matched.count > limit && query.isEmpty { rows.append(.expandProjects(matched.count)) }
+                next.append(Section(title: filter == .archived ? "Archived Projects" : "Projects", rows: rows))
+            }
+        }
+        if normal && sort == .updated {
+            let urgent = activity.rows.filter { $0.status == .needsInput }
+            if !urgent.isEmpty { next.append(Section(title: "Needs You", rows: urgent.map(Row.chat))) }
+            next += SessionStripRules.groups(activity.rows.filter { $0.status != .needsInput }).map {
+                Section(title: $0.title, rows: $0.chats.map(Row.chat))
+            }
+        } else if !activity.rows.isEmpty {
+            let title = !query.isEmpty ? "Matching Chats" : filter.map { $0 == .archived ? archiveTitle : $0.title } ?? "Chats"
+            next.append(Section(title: title, rows: activity.rows.map(Row.chat)))
+        }
+        if activity.failed { next.append(Section(rows: [.retry])) }
+        let empty = next.isEmpty || (normal && next.count == 1 && next.first?.rows.first?.id == "bot") ? activity.empty : nil
+        if next.isEmpty { next.append(Section(rows: [])) }
+        if normal { next.append(Section(title: "History", rows: [.archive])) }
+        apply(next, empty: empty, initial: initial)
+    }
+
+    func commandCell(_ row: Row, at indexPath: IndexPath) -> UITableViewCell {
+        let cell = table.dequeueReusableCell(withIdentifier: "DrawerCommand", for: indexPath)
+        cell.backgroundConfiguration = .clear()
+        var label = UIListContentConfiguration.cell()
+        let id: String
+        switch row {
+        case .archive:
+            label.text = archiveTitle
+            label.image = UIImage(systemName: "archivebox")
+            id = "archived"
+        case .expandProjects(let count):
+            label.text = projectsExpanded ? "Show Fewer Projects" : "All \(count) Projects"
+            label.image = UIImage(systemName: projectsExpanded ? "chevron.up" : "chevron.down")
+            id = "expand-projects"
+        case .globalNeeds(let count):
+            label.text = "Needs You Across All Bots (\(count))"
+            label.image = UIImage(systemName: "hand.raised.fill")
+            id = "global-needs"
+        default:
+            label.text = "Couldn’t load all chats. Try again"
+            label.image = UIImage(systemName: "arrow.clockwise")
+            id = "retry"
+        }
+        label.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
+        label.imageProperties.tintColor = id == "global-needs" ? HQPalette.orange : HQPalette.tint
+        label.textProperties.font = HQFont.preferred(.subheadline).pagesWeight(.medium)
+        label.textProperties.color = HQPalette.label
+        label.directionalLayoutMargins.leading = DrawerRowCell.contentInset
+        cell.contentConfiguration = label
+        cell.accessoryType = id == "archived" || id == "global-needs" ? .disclosureIndicator : .none
+        cell.accessibilityTraits = .button
+        cell.accessibilityIdentifier = "bot-chats-drawer." + id
+        return cell
     }
 }
 
@@ -1926,7 +2675,7 @@ private final class DrawerEdgeGrabber: UIView {
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = "Chats"
-        accessibilityHint = "Shows this bot's other chats."
+        accessibilityHint = ChatSwipeLeft.chats.hint
         accessibilityIdentifier = "bot-chats-drawer.grabber"
         applyLook()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: DrawerEdgeGrabber, _) in
@@ -2008,7 +2757,9 @@ private final class DrawerEdgeGrabber: UIView {
         guard next != status || nextUnread != unreadCount else { return }
         status = next
         unreadCount = nextUnread
-        accessibilityValue = nextUnread > 0 ? (nextUnread == 1 ? "1 unread chat" : "\(nextUnread) unread chats") : nil
+        let unread = nextUnread == 1 ? "1 unread chat" : "\(nextUnread) unread chats"
+        accessibilityValue = next == .needsInput ? (nextUnread > 0 ? "Input needed, " + unread : "Input needed") :
+            (nextUnread > 0 ? unread : nil)
         applyChevronAndDotLook()
     }
 

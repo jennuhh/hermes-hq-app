@@ -1,8 +1,5 @@
-// [editorial-cards] One shared matte, recessed-well card system across Tiles, Favorites, Tasks, Goals, and Project
-// headers: matte lifted elevation (`ChatPalette.decisionCard`), crisp hairline rim (`ChatPalette.decisionEdge`),
-// whisper-subtle top highlight in dark mode, tight contact shadow in light mode (off in Dark, Desktop Look, and
-// Increase Contrast), recessed inner wells (`wellFill` / `wellEdge`), and automatic handoff to `SoftCardSurface`
-// when App Background + Soft Cards are active.
+// Tasks, Tiles, Favorites, Goals and project headers share the grouped row fill with More and Settings.
+// The outer shape clips media. Inner wells, quiet goals, sheets and Soft Cards keep their own treatments.
 
 import SwiftUI
 import UIKit
@@ -31,31 +28,28 @@ import UIKit
 
     // MARK: - Tokens
 
-    /// Matte elevated card surface (`ChatPalette.decisionCard`: crisp lifted white in light mode, stepped dark card in
-    /// dark mode, staying in the active skin's hue).
-    nonisolated static let surface: UIColor = ChatPalette.decisionCard
+    nonisolated static let surface = HQPalette.paneCard
 
-    /// Crisp translucent hairline framing the card in every look, mode, and skin.
-    nonisolated static let edge: UIColor = ChatPalette.decisionEdge
-
-    /// Whisper-subtle top-edge highlight in dark Native mode so matte cards read as machined rather than flat slabs.
-    nonisolated static let topHighlight = UIColor { @Sendable traits in
-        let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+    /// A light outline keeps a standalone card legible when its fill matches a plain page.
+    /// Keep the stronger outline in the desktop look and with Increase Contrast.
+    nonisolated static let edge = UIColor { @Sendable traits in
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        guard !desktop, !high, traits.userInterfaceStyle == .dark else { return .clear }
-        return UIColor(white: 1, alpha: 0.06)
+        if high || ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.state.desktopLook }) {
+            return ChatPalette.decisionEdge.resolvedColor(with: traits)
+        }
+        return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.09 : 0.06)
     }
 
     /// Recessed inner well fill: steps slightly deeper toward `page` in dark mode (staying in the skin's exact hue)
     /// and uses `fill4` in light mode so nested icon wells and metric trays sit subtly *inside* the card.
     nonisolated static let wellFill = UIColor { @Sendable traits in
         if traits.userInterfaceStyle == .dark {
-            let card = rgba(ChatPalette.decisionCard.resolvedColor(with: traits))
+            let card = rgba(surface.resolvedColor(with: traits))
             let page = rgba(HQPalette.page.resolvedColor(with: traits))
             let ground = page.over(.white)
-            let surface = card.over(ground)
+            let base = card.over(ground)
             // Mix 58 % surface toward 42 % page so the well is always gently recessed in the skin's hue.
-            return surface.mixOklab(58, ground).uiColor
+            return base.mixOklab(58, ground).uiColor
         }
         return ChatPalette.fill4.resolvedColor(with: traits)
     }
@@ -74,25 +68,10 @@ import UIKit
     nonisolated static let quietSurface = UIColor { @Sendable traits in
         if traits.userInterfaceStyle == .dark {
             let page = rgba(HQPalette.page.resolvedColor(with: traits)).over(.white)
-            let card = rgba(ChatPalette.decisionCard.resolvedColor(with: traits)).over(page)
+            let card = rgba(surface.resolvedColor(with: traits)).over(page)
             return card.mixOklab(52, page).uiColor
         }
         return ChatPalette.fill4.resolvedColor(with: traits)
-    }
-
-    // MARK: - Shadow rules (light Native mode only)
-
-    struct ShadowSpec: Equatable, Sendable {
-        let opacity: Double
-        let radius: CGFloat
-        let y: CGFloat
-        static let none = ShadowSpec(opacity: 0, radius: 0, y: 0)
-    }
-
-    /// Tight contact shadow in light Native mode; flat in Dark, Desktop Look, Increase Contrast, sheets, and over Soft Cards.
-    static func shadow(dark: Bool, desktop: Bool, increaseContrast: Bool, inSheet: Bool = false, soft: Bool = false, quiet: Bool = false) -> ShadowSpec {
-        guard !dark, !desktop, !increaseContrast, !inSheet, !soft, !quiet else { return .none }
-        return ShadowSpec(opacity: 0.045, radius: 4, y: 1.5)
     }
 
     /// Contrast-checked semantic glyph color against `wellFill` (3.0:1 graphical minimum, 4.5:1 under Increase Contrast)
@@ -101,7 +80,7 @@ import UIKit
         UIColor { @Sendable traits in
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             let ground = rgba(HQPalette.page.resolvedColor(with: traits)).over(.white)
-            let card = rgba(ChatPalette.decisionCard.resolvedColor(with: traits)).over(ground)
+            let card = rgba(surface.resolvedColor(with: traits)).over(ground)
             let well = rgba(wellFill.resolvedColor(with: traits)).over(card)
             let ink = rgba(HQPalette.label.resolvedColor(with: traits)).over(well)
             let raw = rgba(tone.resolvedColor(with: traits))
@@ -117,10 +96,8 @@ import UIKit
 
     // MARK: - UIKit cell styling (QuickTileCell)
 
-    /// Applies the Editorial Layered surface (or SoftCard / glass-sheet surface) to a `UICollectionViewCell`.
+    /// Use the same surface for UIKit Favorites as for SwiftUI cards.
     static func styleCell(_ cell: UICollectionViewCell, radius: CGFloat, inSheet: Bool, dimmed: Bool, softOverBackdrop: Bool = true) {
-        let traits = cell.traitCollection
-        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let soft = softOverBackdrop && !inSheet && usesSoftBacking
 
         var background = UIBackgroundConfiguration.clear()
@@ -133,27 +110,15 @@ import UIKit
             background.customView = surface
         } else {
             let fill = inSheet ? HQPalette.sheetCard : Self.surface
-            background.backgroundColor = dimmed ? fill.withAlphaComponent(0.56) : fill
+            background.backgroundColor = dimmed ? UIColor { @Sendable traits in
+                let color = fill.resolvedColor(with: traits)
+                return color.withAlphaComponent(color.cgColor.alpha * 0.56)
+            } : fill
             let stroke = inSheet ? HQPalette.glassEdge : Self.edge
             background.strokeColor = stroke
-            background.strokeWidth = HQShape.pixel(traits.displayScale)
+            background.strokeWidth = HQShape.pixel(cell.traitCollection.displayScale)
         }
         cell.backgroundConfiguration = background
-
-        let spec = shadow(dark: traits.userInterfaceStyle == .dark, desktop: Theme.isDesktop,
-                          increaseContrast: high, inSheet: inSheet, soft: soft)
-        if spec.opacity > 0 && !dimmed {
-            cell.layer.shadowColor = UIColor.black.cgColor
-            cell.layer.shadowOpacity = Float(spec.opacity)
-            cell.layer.shadowRadius = spec.radius
-            cell.layer.shadowOffset = CGSize(width: 0, height: spec.y)
-            if cell.bounds.width > 0 && cell.bounds.height > 0 {
-                cell.layer.shadowPath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: radius).cgPath
-            }
-        } else {
-            cell.layer.shadowOpacity = 0
-            cell.layer.shadowPath = nil
-        }
     }
 
     nonisolated private static func rgba(_ colour: UIColor) -> RGBA {
@@ -182,15 +147,13 @@ private struct EditorialSoftBacking: UIViewRepresentable {
     }
 }
 
-/// Editorial Layered card surface modifier for SwiftUI containers.
+/// The shared outer card for SwiftUI containers.
 struct EditorialCardModifier: ViewModifier {
     var tier: EditorialCard.Tier = .card
     var inSheet: Bool = false
     var softOverBackdrop: Bool = false
     var quiet: Bool = false
     var clipContent: Bool = true
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         let _ = Theme.touch()
@@ -198,9 +161,6 @@ struct EditorialCardModifier: ViewModifier {
         let radius = tier.radius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let soft = softOverBackdrop && !inSheet && EditorialCard.usesSoftBacking
-        let spec = EditorialCard.shadow(dark: scheme == .dark, desktop: Theme.isDesktop,
-                                        increaseContrast: contrast == .increased || HQAccessibility.overrides.contrast,
-                                        inSheet: inSheet, soft: soft, quiet: quiet)
         let framed = Group {
             if clipContent {
                 content.clipShape(shape)
@@ -220,62 +180,9 @@ struct EditorialCardModifier: ViewModifier {
             .overlay {
                 if !soft {
                     let rim: UIColor = inSheet ? HQPalette.glassEdge : (quiet ? EditorialCard.wellEdge : EditorialCard.edge)
-                    shape.strokeBorder(Color(uiColor: rim), lineWidth: HQShape.hairline)
+                    shape.strokeBorder(Color(uiColor: rim), lineWidth: HQShape.hairline).allowsHitTesting(false)
                 }
             }
-            .overlay {
-                if !soft, !inSheet, !quiet, scheme == .dark, !Theme.isDesktop {
-                    shape
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color(uiColor: EditorialCard.topHighlight), .clear],
-                                startPoint: .top,
-                                endPoint: UnitPoint(x: 0.5, y: 0.35)
-                            ),
-                            lineWidth: HQShape.hairline
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
-            .shadow(color: spec.opacity > 0 ? Color.black.opacity(spec.opacity) : .clear,
-                    radius: spec.radius, x: 0, y: spec.y)
-    }
-}
-
-/// Outer hairline + dark top highlight + light contact shadow for full-bleed tiles (`PinTileView`) that paint their
-/// own interior (HTML snapshots, photos, live webviews).
-struct EditorialTileFrameModifier: ViewModifier {
-    var radius: CGFloat
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func body(content: Content) -> some View {
-        let _ = Theme.touch()
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let spec = EditorialCard.shadow(dark: scheme == .dark, desktop: Theme.isDesktop,
-                                        increaseContrast: contrast == .increased || HQAccessibility.overrides.contrast)
-        content
-            .clipShape(shape)
-            .overlay {
-                shape.strokeBorder(Color(uiColor: EditorialCard.edge), lineWidth: HQShape.hairline)
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                if scheme == .dark, !Theme.isDesktop {
-                    shape
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color(uiColor: EditorialCard.topHighlight), .clear],
-                                startPoint: .top,
-                                endPoint: UnitPoint(x: 0.5, y: 0.30)
-                            ),
-                            lineWidth: HQShape.hairline
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
-            .shadow(color: spec.opacity > 0 ? Color.black.opacity(spec.opacity) : .clear,
-                    radius: spec.radius, x: 0, y: spec.y)
     }
 }
 
@@ -319,15 +226,10 @@ struct EditorialIconWell: View {
 }
 
 extension View {
-    /// Applies the shared Editorial Layered card shell (matte fill, hairline rim, dark top highlight, light contact shadow).
+    /// A grouped card with a single hairline around its content.
     func hqEditorialCard(_ tier: EditorialCard.Tier = .card, inSheet: Bool = false,
                          softOverBackdrop: Bool = false, quiet: Bool = false, clipContent: Bool = true) -> some View {
         modifier(EditorialCardModifier(tier: tier, inSheet: inSheet, softOverBackdrop: softOverBackdrop, quiet: quiet, clipContent: clipContent))
-    }
-
-    /// Applies the Editorial Layered outer frame (clip, hairline rim, light contact shadow) around a full-bleed tile.
-    func hqEditorialTileFrame(radius: CGFloat = EditorialCard.Tier.tile.radius) -> some View {
-        modifier(EditorialTileFrameModifier(radius: radius))
     }
 
     /// Applies the Editorial Layered recessed inner well (`wellFill` + `wellEdge`).

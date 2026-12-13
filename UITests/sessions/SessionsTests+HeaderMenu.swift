@@ -1,5 +1,5 @@
 // [header-menus] A header's ⋯ on the Sessions list (owner 2026-11-03, menu review "Actions you can only reach by
-// long-press"): Rename Project…, Delete Project… and the order rows were only a hold on a project's header away. The ⋯
+// long-press"): Rename Project…, Remove Saved Project… and the order rows were only a hold on a project's header away. The ⋯
 // opens the same menu; a tap on the row still opens and closes the project.
 
 import XCTest
@@ -59,7 +59,7 @@ extension SessionsTests {
             XCTAssertGreaterThan(button.frame.minX, site.frame.midX, "at the trailing edge (\(look))")
             openHeaderMenu(app, "Website", until: "Rename Project…")
             // At AX5 the menu scrolls: the items past its first screen aren't there to find.
-            let items = look == "ax5" ? ["New Chat"] : ["New Chat", "Add to Favorites", "Move Up", "Reorder Projects…", "Delete Project…"]
+            let items = look == "ax5" ? ["New Chat"] : ["New Chat", "Add to Favorites", "Move Up", "Reorder Projects…", "Remove Saved Project…"]
             for item in items {
                 XCTAssertTrue(app.buttons[item].firstMatch.exists, "\(item) in the ⋯ menu, as in the hold menu (\(look))")
             }
@@ -77,10 +77,10 @@ extension SessionsTests {
             press(app.alerts["Rename Project"].buttons["Cancel"])
             XCTAssertTrue(waitUntil(3) { !field.exists }, "the prompt goes")
             XCTAssertTrue(rpc("projects.update").isEmpty, "nothing renamed")
-            // Delete Project… asks first, from the ⋯ too.
-            openHeaderMenu(app, "Website", until: "Delete Project…")
-            app.buttons["Delete Project…"].firstMatch.tap()
-            let alert = app.alerts["Delete “Website”?"]
+            // Remove Saved Project… asks first, from the ⋯ too.
+            openHeaderMenu(app, "Website", until: "Remove Saved Project…")
+            app.buttons["Remove Saved Project…"].firstMatch.tap()
+            let alert = app.alerts["Remove “Website”?"]
             XCTAssertTrue(alert.waitForExistence(timeout: 3), "asked first")
             press(alert.buttons["Cancel"])
             XCTAssertTrue(waitUntil(3) { !alert.exists })
@@ -90,7 +90,7 @@ extension SessionsTests {
             reveal(app, home)
             openHeaderMenu(app, "Home", until: "Add to Favorites")
             XCTAssertFalse(app.buttons["Rename Project…"].exists, "Home can't be renamed")
-            XCTAssertFalse(app.buttons["Delete Project…"].exists, "or deleted")
+            XCTAssertFalse(app.buttons["Remove Saved Project…"].exists, "or deleted")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.15)).tap()
             XCTAssertTrue(waitUntil(4) { !app.buttons["Add to Favorites"].exists }, "Home's menu closed")
             // A tap on the row (not its ⋯) still opens the project; the open card keeps the ⋯.

@@ -5,9 +5,46 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+import UIKit
 @testable import HermesHQNative
 
 @Suite(.serialized) struct ShareMediaTests {
+    @MainActor @Test func confirmedShareCompletesOnlyOnceAfterPresentation() {
+        func announcement(_ text: String, successful: Bool) -> Notification {
+            Notification(name: UIAccessibility.announcementDidFinishNotification, userInfo: [
+                UIAccessibility.announcementStringValueUserInfoKey: text,
+                UIAccessibility.announcementWasSuccessfulUserInfoKey: successful
+            ])
+        }
+        let text = "Sent to Ivy"
+        let manual = ShareCompletion()
+        #expect(manual.present(text, saved: false, voiceOver: true))
+        #expect(!manual.finish(.announcement(announcement(text, successful: true))))
+        #expect(!manual.finish(.automatic))
+        #expect(manual.finish(.done))
+        #expect(!manual.finish(.done))
+
+        let spoken = ShareCompletion()
+        #expect(!spoken.finish(.automatic))
+        #expect(spoken.present(text, saved: true, voiceOver: true))
+        #expect(!spoken.present(text, saved: true, voiceOver: true))
+        #expect(!spoken.finish(.announcement(announcement("Other", successful: true))))
+        #expect(!spoken.finish(.announcement(announcement(text, successful: false))))
+        #expect(spoken.finish(.announcement(announcement(text, successful: true))))
+        #expect(!spoken.finish(.automatic))
+        #expect(!spoken.finish(.done))
+
+        for voiceOver in [false, true] {
+            let timed = ShareCompletion()
+            #expect(timed.present(text, saved: true, voiceOver: voiceOver))
+            #expect(timed.waitingForSpeech == voiceOver)
+            #expect(timed.finish(.automatic)) // immediate or bounded fallback
+        }
+        let early = ShareCompletion()
+        #expect(early.finish(.done))
+        #expect(!early.present(text, saved: true, voiceOver: true))
+    }
+
     @Test func aPhoneHEICBecomesAnUprightJPEGWithoutLocationOrCamera() throws {
         // 4032×3024 stored on its side (orientation 6), with GPS, TIFF and Exif.
         let source = ShareTemp.fixtures.appendingPathComponent("photo-gps.heic")

@@ -4,6 +4,11 @@
 
 import UIKit
 
+extension JobAttention {
+    var failureActionTitle: String { dismissed ? "Restore Failure Alert" : "Dismiss Failure" }
+    var failureActionSymbol: String { dismissed ? "arrow.uturn.backward" : "checkmark.circle" }
+}
+
 @MainActor
 final class JobActions {
     let store: JobsStore
@@ -122,6 +127,24 @@ final class JobActions {
         return state == "paused" || state == "disabled" || job.enabled == false
     }
 
+    // MARK: Needs Attention
+
+    func confirmDismissal(_ failures: [JobFailure], from controller: UIViewController) {
+        let title = failures.count == 1 ? "Dismiss Failure?" : "Dismiss \(failures.count) Failures?"
+        let message = "Dismissal applies only to this device. Schedules and run history stay the same. New failures and overdue runs still appear."
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Dismiss", style: .default) { [weak self] _ in
+            self?.setFailuresDismissed(true, for: failures)
+        })
+        Self.topmost(controller).present(alert, animated: true)
+    }
+
+    func setFailuresDismissed(_ dismiss: Bool, for failures: [JobFailure]) {
+        store.setFailuresDismissed(dismiss, for: failures)
+        PagesHaptics.selection()
+    }
+
     // MARK: Delete
 
     /// "Delete Job?": an action sheet anchored to the control (`source`), an alert on the detail page.
@@ -225,7 +248,7 @@ final class JobActions {
 
     // MARK: Menus
 
-    /// Run Now, Pause/Resume, Edit Job…, then Delete Job in its own section (docs/spec/3x-jobs.md §6.2).
+    /// A failed run offers Dismiss or Restore ahead of the usual job actions. Delete stays in its own section.
     func menu(_ job: CronJob, from controller: UIViewController, source: @escaping () -> UIView?) -> UIMenu {
         let busy = store.isBusy(job)
         let run = UIAction(title: "Run Now", image: UIImage(systemName: "bolt"), attributes: busy ? .disabled : []) { [weak self, weak controller] _ in
@@ -247,6 +270,15 @@ final class JobActions {
             guard let self, let controller else { return }
             self.delete(job, from: controller, source: source())
         }
-        return UIMenu(children: [run, toggle, edit, favorite, UIMenu(options: .displayInline, children: [delete])])
+        var items: [UIMenuElement] = [run, toggle, edit, favorite]
+        let attention = store.attention(job)
+        if let failure = attention.failure, !store.showsRunning(job) {
+            let action = UIAction(title: attention.failureActionTitle, image: UIImage(systemName: attention.failureActionSymbol)) { [weak self] _ in
+                self?.setFailuresDismissed(!attention.dismissed, for: [failure])
+            }
+            items.insert(action, at: 0)
+        }
+        items.append(UIMenu(options: .displayInline, children: [delete]))
+        return UIMenu(children: items)
     }
 }

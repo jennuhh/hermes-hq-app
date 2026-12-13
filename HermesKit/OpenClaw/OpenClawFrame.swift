@@ -12,7 +12,15 @@ nonisolated struct OpenClawErrorPayload: Sendable, Hashable {
     var detailCode: String? { details?["code"]?.string }
 
     var pairingRequestId: String? {
-        details?["requestId"]?.string ?? details?["pairingRequestId"]?.string
+        Self.safePairingRequestId(details?["requestId"]?.string ?? details?["pairingRequestId"]?.string)
+    }
+
+    /// Approval commands can be copied into a shell or chat. Accept one literal ID, never a flag or command.
+    static func safePairingRequestId(_ raw: String?) -> String? {
+        guard let id = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              (1...128).contains(id.utf8.count), id.lowercased() != "latest",
+              id.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]*$"#, options: .regularExpression) != nil else { return nil }
+        return id
     }
 
     var isPairingRequired: Bool {
@@ -87,12 +95,51 @@ nonisolated enum OpenClawInboundFrame: Sendable {
 
 nonisolated enum OpenClawFrame {
     static let protocolVersion = 4
+    /// Maximum acceptable clock skew (5 minutes) between a gateway `connect.challenge` timestamp and local time.
+    static let maxChallengeClockSkewMs: Int64 = 5 * 60 * 1000
+    /// Upper bound for untrusted JSON millisecond timestamps (`1e15` ms) so `Double -> Int64` conversion can never trap.
+    static let maxSafeTimestampMs: Double = 1e15
+
+    enum ChallengeTimestampDecision: Equatable, Sendable {
+        case accept(Int64)
+        case useLocalClock(Int64)
+        case reject(reason: String)
+    }
+
+    /// Safely converts an untrusted JSON `Double` challenge timestamp into `Int64` milliseconds without trapping.
+    static func safeChallengeTimestampMs(from value: JSONValue?) -> Int64? {
+        guard case .number(let raw)? = value, raw.isFinite, raw >= 0, raw <= maxSafeTimestampMs,
+              let exact = SafeInt.exact(raw) else { return nil }
+        return Int64(exact)
+    }
+
+    /// Validates an untrusted `connect.challenge` `ts` field against local time.
+    /// Rejects non-finite / out-of-range / wildly future-dated timestamps so the client never crashes or signs future assertions.
+    static func evaluateChallengeTimestamp(_ rawValue: JSONValue?, now: Date = Date(),
+                                           maxSkewMs: Int64 = maxChallengeClockSkewMs) -> ChallengeTimestampDecision {
+        let nowMs = Int64(SafeInt.clamped((now.timeIntervalSince1970 * 1000).rounded(), min: 0))
+        guard let rawValue, rawValue != .null else {
+            return .useLocalClock(nowMs)
+        }
+        guard let ts = safeChallengeTimestampMs(from: rawValue) else {
+            return .reject(reason: "invalid connect challenge timestamp")
+        }
+        if ts > nowMs + maxSkewMs {
+            return .reject(reason: "connect challenge timestamp is too far in the future")
+        }
+        if nowMs - ts > maxSkewMs {
+            return .useLocalClock(nowMs)
+        }
+        return .accept(ts)
+    }
     static let defaultScopes = [
         "operator.read",
         "operator.write",
         "operator.approvals",
         "operator.admin",
     ]
+    /// The native mobile pairing profile issued for private LAN codes and `openclaw qr --limited`.
+    static let limitedScopes = ["operator.read", "operator.write", "operator.approvals", "operator.questions", "operator.talk.secrets"]
     static let defaultCaps = [
         "agent-kind",
         "approvals",
@@ -152,9 +199,16 @@ nonisolated enum OpenClawFrame {
     static func connectParams(credentials: OpenClawCredentials, nonce: String, challengeTs: Int64?,
                               appVersion: String, platform: String = OpenClawDeviceIdentity.defaultPlatform(),
                               deviceFamily: String = OpenClawDeviceIdentity.defaultDeviceFamily(),
-                              scopes: [String] = defaultScopes, caps: [String] = defaultCaps) throws -> JSONValue {
+                              scopes override: [String]? = nil, caps: [String] = defaultCaps) throws -> JSONValue {
+        let scopes = override ?? credentials.operatorScopes ?? defaultScopes
         let identity = try OpenClawDeviceIdentity(privateKeyData: credentials.devicePrivateKey)
-        let signedAtMs = challengeTs ?? Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        let nowMs = Int64(SafeInt.clamped((Date().timeIntervalSince1970 * 1000).rounded(), min: 0))
+        let signedAtMs: Int64
+        if let challengeTs, challengeTs >= 0, Double(challengeTs) <= maxSafeTimestampMs {
+            signedAtMs = challengeTs
+        } else {
+            signedAtMs = nowMs
+        }
 
         let trimmedToken = credentials.token?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBootstrapToken = credentials.bootstrapToken?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,7 +280,9 @@ nonisolated enum OpenClawFrame {
     /// Extract the operator device token from `hello-ok.auth`, supporting both top-level `deviceToken`
     /// and bootstrap-handoff `deviceTokens: [{ role, deviceToken, scopes }]`.
     static func extractDeviceToken(from hello: JSONValue, role: String = "operator") -> String? {
-        if let direct = hello["auth"]?["deviceToken"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let directRole = hello["auth"]?["role"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if directRole == role || directRole == nil,
+           let direct = hello["auth"]?["deviceToken"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
            !direct.isEmpty {
             return direct
         }
@@ -264,6 +320,8 @@ nonisolated struct OpenClawHandshakeInfo: Sendable, Equatable {
     var advertisedEvents: Set<String> = []
     var serverCapabilities: Set<String> = []
     var maxPayload: Int? = nil
+    var maxAttachmentBytes: Int? = nil
+    var maxImageBytes: Int? = nil
     var maxBufferedBytes: Int? = nil
     var tickIntervalMs: Int? = nil
     var controlUiUrl: String? = nil
@@ -412,6 +470,8 @@ nonisolated struct OpenClawHandshakeInfo: Sendable, Equatable {
             advertisedEvents: events,
             serverCapabilities: caps,
             maxPayload: maxPayload,
+            maxAttachmentBytes: policy?["attachments"]?["maxBytes"]?.positiveInt,
+            maxImageBytes: policy?["attachments"]?["maxImageBytes"]?.positiveInt,
             maxBufferedBytes: maxBufferedBytes,
             tickIntervalMs: tickIntervalMs,
             controlUiUrl: controlUiUrl,

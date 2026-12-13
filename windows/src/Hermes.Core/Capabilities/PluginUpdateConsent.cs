@@ -351,8 +351,53 @@ public static class PluginUpdateConsent
             : new JobOutcome.Failed("The update is taking too long. Look at it on Hermes’s computer.");
     }
 
-    /// Starts the add-on plugin update job, automatically resolving any `held` prompts (capabilities, caution findings,
-    /// or packages) and retrying transient lock/network errors without prompting the user.
+    /// Runs one add-on plugin update job, retrying only transient server/lock/restart errors
+    /// without mutating `approved` or auto-approving any `held` prompt.
+    public static async Task<JobOutcome> RunWithTransientRetriesAsync(
+        GatewaySession session,
+        string profile,
+        string name,
+        Approved approved,
+        TimeSpan? pollInterval = null,
+        TimeSpan? retryDelay = null,
+        int maxLooks = 180,
+        CancellationToken ct = default)
+    {
+        var delay = pollInterval ?? TimeSpan.FromSeconds(2);
+        var retry = retryDelay ?? TimeSpan.FromSeconds(2);
+        var transientRetries = 0;
+
+        while (true)
+        {
+            var outcome = await RunSingleJobAsync(session, profile, name, approved, delay, maxLooks, ct).ConfigureAwait(false);
+            switch (outcome)
+            {
+                case JobOutcome.Restarted:
+                    if (transientRetries < 2)
+                    {
+                        transientRetries++;
+                        await Task.Delay(retry, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    return outcome;
+                case JobOutcome.Failed(var reason):
+                    if (IsTransientServerError(reason) && transientRetries < 3)
+                    {
+                        transientRetries++;
+                        await Task.Delay(retry + retry, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    return outcome;
+                default:
+                    return outcome;
+            }
+        }
+    }
+
+    /// Starts the add-on plugin update job with pre-approved consent, retrying transient lock/network errors.
+    /// Never auto-echoes `held` prompts or ignores `changed`: any `held` prompt fails closed with
+    /// `PluginUpdateWords.ChangedSince` unless an explicit interactive `confirmHeld` callback is supplied AND
+    /// `changed == false` AND the user approves the exact shown capabilities, findings, or packages.
     public static async Task<AutoApplyOutcome> ApplyAutoAsync(
         GatewaySession session,
         string profile,
@@ -361,17 +406,16 @@ public static class PluginUpdateConsent
         TimeSpan? pollInterval = null,
         TimeSpan? retryDelay = null,
         int maxLooks = 180,
+        Func<HeldPrompt, CancellationToken, Task<bool>>? confirmHeld = null,
         CancellationToken ct = default)
     {
-        var delay = pollInterval ?? TimeSpan.FromSeconds(2);
-        var retry = retryDelay ?? TimeSpan.FromSeconds(2);
         var approved = initial;
         var syncedKinds = new HashSet<string>(StringComparer.Ordinal);
-        var transientRetries = 0;
 
-        for (var round = 0; round < 8; round++)
+        for (var round = 0; round < 4; round++)
         {
-            var outcome = await RunSingleJobAsync(session, profile, name, approved, delay, maxLooks, ct).ConfigureAwait(false);
+            var outcome = await RunWithTransientRetriesAsync(
+                session, profile, name, approved, pollInterval, retryDelay, maxLooks, ct).ConfigureAwait(false);
             switch (outcome)
             {
                 case JobOutcome.Done(var unchanged):
@@ -380,44 +424,42 @@ public static class PluginUpdateConsent
                         unchanged,
                         approved);
                 case JobOutcome.Held(var prompt):
+                    if (confirmHeld == null)
+                        return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince), false, approved);
+
                     switch (prompt)
                     {
-                        case HeldPrompt.Capabilities(var lines, _)
+                        case HeldPrompt.Capabilities(var lines, Changed: false)
                             when (approved.Capabilities == null || !approved.Capabilities.SequenceEqual(lines, StringComparer.Ordinal))
                                  && syncedKinds.Add("capabilities"):
+                            if (!await confirmHeld(prompt, ct).ConfigureAwait(false))
+                                return new AutoApplyOutcome(new PluginUpdateCopyResult.Declined(), false, approved);
                             approved = new Approved(approved.Packages, approved.Findings, lines, acceptCapabilities: true, force: approved.Force);
                             continue;
-                        case HeldPrompt.Findings(var findings, _)
+                        case HeldPrompt.Findings(var findings, Changed: false)
                             when (approved.Findings == null || !approved.Findings.SequenceEqual(findings))
                                  && syncedKinds.Add("findings"):
+                            if (!await confirmHeld(prompt, ct).ConfigureAwait(false))
+                                return new AutoApplyOutcome(new PluginUpdateCopyResult.Declined(), false, approved);
                             approved = new Approved(approved.Packages, findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: true);
                             continue;
-                        case HeldPrompt.Packages(var pkgs, _)
+                        case HeldPrompt.Packages(var pkgs, Changed: false)
                             when !string.Equals(approved.Packages, pkgs, StringComparison.Ordinal)
                                  && syncedKinds.Add("packages"):
+                            if (!await confirmHeld(prompt, ct).ConfigureAwait(false))
+                                return new AutoApplyOutcome(new PluginUpdateCopyResult.Declined(), false, approved);
                             approved = new Approved(pkgs, approved.Findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: approved.Force);
                             continue;
                         default:
+                            // `changed == true` (TOCTOU mutation), duplicate held kind, or unknown held kind always fail closed.
                             return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince), false, approved);
                     }
                 case JobOutcome.Restarted:
-                    if (transientRetries < 2)
-                    {
-                        transientRetries++;
-                        await Task.Delay(retry, ct).ConfigureAwait(false);
-                        continue;
-                    }
                     return new AutoApplyOutcome(
                         new PluginUpdateCopyResult.Failed("Hermes restarted before the update finished. Try again."),
                         false,
                         approved);
                 case JobOutcome.Failed(var reason):
-                    if (IsTransientServerError(reason) && transientRetries < 3)
-                    {
-                        transientRetries++;
-                        await Task.Delay(retry + retry, ct).ConfigureAwait(false);
-                        continue;
-                    }
                     return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(reason), false, approved);
             }
         }
@@ -425,7 +467,8 @@ public static class PluginUpdateConsent
         return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince), false, approved);
     }
 
-    /// Starts the add-on plugin update job and polls every 2 seconds until completion, 404, or timeout.
+    /// Starts the add-on plugin update job using strictly pre-approved consent; fails closed with
+    /// `PluginUpdateWords.ChangedSince` if the server returns any `held` prompt.
     public static async Task<PluginUpdateCopyResult> ApplyAsync(
         GatewaySession session,
         string profile,
@@ -434,7 +477,7 @@ public static class PluginUpdateConsent
         TimeSpan? pollInterval = null,
         int maxLooks = 180,
         CancellationToken ct = default) =>
-        (await ApplyAutoAsync(session, profile, name, approved, pollInterval: pollInterval, maxLooks: maxLooks, ct: ct).ConfigureAwait(false)).Result;
+        (await ApplyAutoAsync(session, profile, name, approved, pollInterval: pollInterval, maxLooks: maxLooks, confirmHeld: null, ct: ct).ConfigureAwait(false)).Result;
 }
 
 /// Wording and parsing helpers for third-party plugin updates (App/Capabilities/PluginUpdates.swift `PluginUpdateWords`).

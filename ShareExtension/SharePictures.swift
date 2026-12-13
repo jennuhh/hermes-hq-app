@@ -24,3 +24,31 @@ nonisolated enum SharePictures {
         }.cgImage
     }
 }
+
+// This is the extension's UIKit file also compiled into the unit-test host. Keep the
+// notification contract here rather than adding a UIKit dependency to ShareKit.
+@MainActor final class ShareCompletion {
+    enum Trigger { case done, automatic, announcement(Notification) }
+    private enum State { case awaitingCard, manual, automatic, speaking(String), finished }
+    private var state: State = .awaitingCard
+    var waitingForSpeech: Bool { if case .speaking = state { return true }; return false }
+
+    func present(_ text: String, saved: Bool, voiceOver: Bool) -> Bool {
+        guard case .awaitingCard = state else { return false }
+        state = saved ? (voiceOver ? .speaking(text) : .automatic) : .manual
+        return true
+    }
+
+    func finish(_ trigger: Trigger) -> Bool {
+        switch (state, trigger) {
+        case (.finished, _): return false
+        case (_, .done), (.automatic, .automatic), (.speaking, .automatic): break
+        case (.speaking(let text), .announcement(let note)):
+            guard note.userInfo?[UIAccessibility.announcementStringValueUserInfoKey] as? String == text,
+                  note.userInfo?[UIAccessibility.announcementWasSuccessfulUserInfoKey] as? Bool == true else { return false }
+        default: return false
+        }
+        state = .finished
+        return true
+    }
+}

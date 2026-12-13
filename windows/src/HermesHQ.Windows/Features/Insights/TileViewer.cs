@@ -26,6 +26,7 @@ public sealed class TileViewer : Grid
     private readonly string _fileName;
     private readonly DispatcherQueue _ui;
     private WebView2? _web;
+    private bool _webLive;
     private string? _shownHtml;
     private string? _themeKey;
     private bool _closed;
@@ -143,15 +144,18 @@ public sealed class TileViewer : Grid
                 {
                     var html = await TileFiles.TextAsync(_session, _pin);
                     if (_closed) return;
+                    var isLive = TileNames.ReadHead(html).Live;
+                    if (_web != null && _webLive != isLive) CloseWeb();
                     if (_web == null)
                     {
                         HermesHQ.Services.UiTree.DeactivateProgressRings(_body);
                         var web = new WebView2();
                         _web = web;
+                        _webLive = isLive;
                         _body.Child = web;
                         var dark = ActualTheme == ElementTheme.Dark;
                         _themeKey = TileWeb.ThemeKey(dark);
-                        if (!await TileWeb.PrepareAsync(web, dark, talks: true, inTile: false))
+                        if (!await TileWeb.PrepareAsync(web, dark, talks: isLive, inTile: false))
                         {
                             if (_closed || !ReferenceEquals(_web, web)) { try { web.Close(); } catch (Exception) { } }
                             return;
@@ -161,10 +165,23 @@ public sealed class TileViewer : Grid
                             try { web.Close(); } catch (Exception) { }
                             return;
                         }
-                        web.CoreWebView2.WebMessageReceived += (_, e) =>
+                        if (isLive)
                         {
-                            if (!_closed && TileWeb.Read(e) is { } m && _web != null) WebMessage?.Invoke(_pin, m, _web);
-                        };
+                            web.CoreWebView2.WebMessageReceived += (_, e) =>
+                            {
+                                if (_closed || _web == null || TileWeb.Read(e) is not { } m) return;
+                                if (m.Id is { } msgId && !m.Open && !m.Refresh)
+                                {
+                                    var check = TilePromptPolicy.Validate(m.Prompt);
+                                    if (!check.Allowed)
+                                    {
+                                        TileWeb.Ack(_web, msgId, false, check.Error ?? "forbidden");
+                                        return;
+                                    }
+                                }
+                                WebMessage?.Invoke(_pin, m, _web);
+                            };
+                        }
                     }
                     _shownHtml = html;
                     TileWeb.Show(_web, html);
@@ -173,7 +190,7 @@ public sealed class TileViewer : Grid
                 case TileFiles.Opening.Image:
                 {
                     BitmapImage bitmap;
-                    if (TileFiles.IsHosted(_pin) && Uri.TryCreate(_pin.Value, UriKind.Absolute, out var u)) bitmap = new BitmapImage(u);
+                    if (TileFiles.IsHosted(_pin) && SafeUriPolicy.TryExternalHttps(_pin.Value, out var u) && u != null) bitmap = new BitmapImage(u);
                     else
                     {
                         var bytes = await TileFiles.ImageAsync(_session, _pin);

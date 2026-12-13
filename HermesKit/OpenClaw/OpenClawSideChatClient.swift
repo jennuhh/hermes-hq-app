@@ -38,7 +38,7 @@ final class OpenClawSideChatModel {
 
     @ObservationIgnored let client: any GatewayClient
     let sessionKey: String
-    let sessionTitle: String
+    var sessionTitle: String
     let agentId: String?
 
     var turns: [OpenClawSideChatTurn] = []
@@ -47,7 +47,26 @@ final class OpenClawSideChatModel {
     var headlineDigest: String?
     var sending: Bool = false
     var loadingHistory: Bool = false
+    private(set) var clearing = false
     var errorMessage: String?
+
+    var busy: Bool { sending || loadingHistory || clearing }
+
+    var canClear: Bool {
+        guard let info = client.openClawHandshakeInfo else { return true }
+        return info.supportsMethod("sessions.companion.reset") && info.hasScope("operator.write")
+    }
+
+    var unavailableReason: String? {
+        if sessionKey.isEmpty { return "Start this chat before asking a side question." }
+        if client.openClawHandshakeInfo?.supportsMethod("sessions.companion.ask") == false {
+            return "This gateway doesn’t support Side Chat."
+        }
+        if client.openClawHandshakeInfo?.hasScope("operator.read") == false {
+            return "Your account doesn’t have permission to use Side Chat."
+        }
+        return nil
+    }
 
     init(client: any GatewayClient, sessionKey: String, sessionTitle: String,
          headlineDigest: String? = nil, agentId: String? = nil) {
@@ -68,10 +87,23 @@ final class OpenClawSideChatModel {
 
     var canSendDraft: Bool {
         let count = trimmedDraftUTF16Count
-        return !sending && count >= 1 && count <= Self.maxQuestionUTF16
+        return !busy && unavailableReason == nil && count >= 1 && count <= Self.maxQuestionUTF16
+    }
+
+    /// The slash command and the sheet share one presentation. Fetch history first so a late
+    /// snapshot cannot replace the question or answer that opened the sheet.
+    func open(question: String?) async {
+        await loadHistory()
+        guard let question = question?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else { return }
+        if busy || unavailableReason != nil || question.utf16.count > Self.maxQuestionUTF16 {
+            draft = draft.isEmpty ? question : draft + "\n" + question
+            return
+        }
+        await ask(question)
     }
 
     func loadHistory() async {
+        guard !busy, unavailableReason == nil, client.openClawHandshakeInfo?.supportsMethod("sessions.companion.state") != false else { return }
         loadingHistory = true
         errorMessage = nil
         defer { loadingHistory = false }
@@ -79,13 +111,17 @@ final class OpenClawSideChatModel {
         if let agentId, !agentId.isEmpty { params["agentId"] = .string(agentId) }
         do {
             let res = try await client.openClawNativeRequest("sessions.companion.state", params: .object(params), timeout: .seconds(15))
-            let rawExchanges = res["exchanges"]?.array ?? []
-            let parsed: [OpenClawSideChatTurn] = rawExchanges.enumerated().compactMap { idx, raw in
-                guard let q = RosterText.trimmed(raw["question"]) else { return nil }
-                let answer = RosterText.trimmed(raw["answer"])
-                let ts = OpenClawTranslation.unixSeconds(raw["ts"]).map { Date(timeIntervalSince1970: $0) } ?? Date()
+            guard !Task.isCancelled, let rawExchanges = res["exchanges"]?.array else { return }
+            var previous = turns
+            let parsed: [OpenClawSideChatTurn] = rawExchanges.suffix(Self.maxRetainedTurns).compactMap { raw in
+                guard let q = RosterText.trimmed(raw["question"]), let answer = RosterText.trimmed(raw["answer"]) else { return nil }
+                let ts = OpenClawTranslation.unixSeconds(raw["ts"] ?? raw["answeredAtMs"] ?? raw["createdAtMs"]).map { Date(timeIntervalSince1970: $0) } ?? Date()
+                // The server retains only question, answer and timestamp. Reuse a matching
+                // local turn to keep the selection visible across sheet presentations.
+                if let idx = previous.firstIndex(where: { !$0.isError && $0.createdAt == ts && $0.question == q && $0.answer == answer }) {
+                    return previous.remove(at: idx)
+                }
                 return OpenClawSideChatTurn(
-                    id: "ex-\(idx)-\(Int(ts.timeIntervalSince1970 * 1000))",
                     question: q,
                     quotedSelection: nil,
                     answer: answer,
@@ -94,9 +130,10 @@ final class OpenClawSideChatModel {
                     createdAt: ts
                 )
             }
-            turns = Array(parsed.suffix(Self.maxRetainedTurns))
+            // Failed questions never reach state. Keep their Retry actions on a refresh.
+            turns = Array((parsed + turns.filter(\.isError)).suffix(Self.maxRetainedTurns))
         } catch {
-            if !OpenClawErrors.isUnknownMethod(error) {
+            if !Task.isCancelled && !OpenClawErrors.isUnknownMethod(error) {
                 errorMessage = OpenClawErrors.message(for: error)
             }
         }
@@ -111,6 +148,7 @@ final class OpenClawSideChatModel {
     }
 
     func ask(_ explicitQuestion: String? = nil) async {
+        guard !busy, unavailableReason == nil else { return }
         let raw = (explicitQuestion ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         if raw.utf16.count > Self.maxQuestionUTF16 {
@@ -130,7 +168,7 @@ final class OpenClawSideChatModel {
     }
 
     func retry(turnId: String) async {
-        guard let idx = turns.firstIndex(where: { $0.id == turnId }) else { return }
+        guard !busy, unavailableReason == nil, let idx = turns.firstIndex(where: { $0.id == turnId && $0.isError }) else { return }
         let q = turns[idx].question
         let quote = turns[idx].quotedSelection
         turns[idx].isPending = true
@@ -141,29 +179,28 @@ final class OpenClawSideChatModel {
         await execute(turnId: turnId, question: q, quote: quote)
     }
 
-    private var inFlightCount = 0
-
     func clear() async {
-        let previousTurns = turns
-        turns.removeAll()
+        guard !busy, !turns.isEmpty, canClear else { return }
+        clearing = true
+        defer { clearing = false }
         errorMessage = nil
         var params: [String: JSONValue] = ["sessionKey": .string(sessionKey)]
         if let agentId, !agentId.isEmpty { params["agentId"] = .string(agentId) }
         do {
-            _ = try await client.openClawNativeRequest("sessions.companion.reset", params: .object(params), timeout: .seconds(15))
+            let result = try await client.openClawNativeRequest("sessions.companion.reset", params: .object(params), timeout: .seconds(15))
+            guard result["ok"]?.bool == true else {
+                errorMessage = "The gateway couldn’t clear this side chat."
+                return
+            }
+            turns.removeAll()
         } catch {
-            turns = previousTurns
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     private func execute(turnId: String, question: String, quote: String?) async {
-        inFlightCount += 1
         sending = true
-        defer {
-            inFlightCount = max(0, inFlightCount - 1)
-            sending = inFlightCount > 0
-        }
+        defer { sending = false }
 
         var params: [String: JSONValue] = [
             "sessionKey": .string(sessionKey),
@@ -178,12 +215,15 @@ final class OpenClawSideChatModel {
 
         do {
             let res = try await client.openClawNativeRequest("sessions.companion.ask", params: .object(params), timeout: .seconds(60))
-            let text = RosterText.trimmed(res["answer"]) ?? "No answer returned."
+            guard let text = RosterText.trimmed(res["answer"]) else {
+                updateTurn(id: turnId, answer: "The gateway returned an empty answer.", isPending: false, isError: true, isBusyRetryable: false, createdAt: nil)
+                return
+            }
             let ts = OpenClawTranslation.unixSeconds(res["ts"]).map { Date(timeIntervalSince1970: $0) }
             updateTurn(id: turnId, answer: text, isPending: false, isError: false, isBusyRetryable: false, createdAt: ts)
         } catch {
             let detail = OpenClawErrors.detailCode(for: error)?.uppercased() ?? ""
-            let isBusy = detail == "SESSION_COMPANION_BUSY" || (error as? RPCError)?.openClaw?.retryable == true
+            let isBusy = detail == "SESSION_COMPANION_BUSY"
             let msg = isBusy
                 ? "Companion is busy answering another request. Tap Retry in a moment."
                 : OpenClawErrors.message(for: error)

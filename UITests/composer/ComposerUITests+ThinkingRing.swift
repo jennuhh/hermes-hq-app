@@ -240,4 +240,142 @@ extension ComposerUITests {
         IPad.shot(app, "composer-stop-glass", in: self)
         _ = try? account.control("/__fixture/finish", ["profile": "default", "text": "Done."])
     }
+
+    /// [quick-thinking] Swiping up from the message box opens the compact thinking slider above the composer:
+    /// a quick flick pins it open for direct dragging, and tapping outside dismisses it.
+    @MainActor func test35_SwipeUpFromMessageBoxAdjustsThinkingLevel() throws {
+        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "compact"])
+        let field = app.textViews["composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -80)), withVelocity: .fast, thenHoldForDuration: 0)
+        let card = app.descendants(matching: .any)["quick.thinking"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6), "quick flick up pins the compact thinking card open")
+        let bar = app.descendants(matching: .any)["quick.thinking.bar"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 4))
+        let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -17))
+        middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(IPad.waitUntil(timeout: 8) { self.reasoningSent(account).last == "ultra" },
+                      "dragging the quick thinking bar sends the new reasoning level (sent \(reasoningSent(account)))")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(IPad.waitUntil(timeout: 5) { !card.exists }, "tapping outside dismisses the quick thinking card")
+    }
+
+    @MainActor func test36_PinnedThinkingCardResistsUpwardTugAndDismissesDownward() throws {
+        let (_, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "compact"])
+        let field = app.textViews["composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -80)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        let card = app.descendants(matching: .any)["quick.thinking"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        let header = card.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0)).withOffset(CGVector(dx: 0, dy: 19))
+        header.press(forDuration: 0.05, thenDragTo: header.withOffset(CGVector(dx: 0, dy: -82)),
+                     withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(card.exists, "an upward tug leaves the card pinned")
+        header.press(forDuration: 0.05, thenDragTo: header.withOffset(CGVector(dx: 0, dy: 84)),
+                     withVelocity: .slow, thenHoldForDuration: 0)
+        XCTAssertTrue(IPad.waitUntil(timeout: 5) { !card.exists }, "pulling the pinned card down dismisses it")
+    }
+
+    @MainActor func testTappingMessageBoxDismissesQuickThinkingAndKeepsEditing() throws {
+        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "compact"])
+        let field = IPad.field(app)
+        field.typeText("Draft")
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -80)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        let card = app.descendants(matching: .any)["quick.thinking"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        let reasoningBeforeTap = reasoningSent(account)
+
+        center.tap()
+        XCTAssertTrue(IPad.waitUntil(timeout: 5) { !card.exists }, "one tap in the focused field dismisses Quick Thinking")
+        XCTAssertEqual(field.value as? String, "Draft")
+        app.typeText(" message")
+        XCTAssertEqual(field.value as? String, "Draft message")
+        XCTAssertEqual(reasoningSent(account), reasoningBeforeTap)
+    }
+
+    @MainActor func testTappingMessageBoxDismissesQuickThinkingAndOpensKeyboard() throws {
+        let account = try FixtureAccount.load()
+        let app = IPad.launch(account, arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "compact"])
+        IPad.openBot(app)
+        let field = IPad.field(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertFalse(keyboard.exists)
+        let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -80)),
+                     withVelocity: .fast, thenHoldForDuration: 0)
+        let card = app.descendants(matching: .any)["quick.thinking"]
+        XCTAssertTrue(card.waitForExistence(timeout: 6))
+        XCTAssertFalse(keyboard.exists, "opening Quick Thinking leaves the keyboard hidden")
+
+        center.tap()
+        XCTAssertTrue(IPad.waitUntil(timeout: 5) { !card.exists })
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the same tap brings up the keyboard")
+    }
+
+    @MainActor func testQuickThinkingSwipeSettingPersistsAndTakesEffect() throws {
+        let arguments = ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"]
+        let (_, app) = try start(arguments: arguments)
+        let field = IPad.field(app)
+        let card = app.descendants(matching: .any)["quick.thinking"]
+        let toggle = app.switches["settings.quick-thinking-swipe"]
+
+        func openSwipeSetting() {
+            IPad.command(app, ",")
+            let list = app.descendants(matching: .any)["settings.list"]
+            XCTAssertTrue(list.waitForExistence(timeout: 8))
+            let chat = app.buttons["settings.chat-row"]
+            for _ in 0..<5 where !chat.isHittable { list.swipeUp(velocity: .slow) }
+            XCTAssertTrue(chat.isHittable)
+            chat.tap()
+            let listInChat = app.descendants(matching: .any)["settings.chat-list"]
+            XCTAssertTrue(listInChat.waitForExistence(timeout: 5))
+            for _ in 0..<3 where !toggle.isHittable { listInChat.swipeUp(velocity: .slow) }
+            XCTAssertTrue(toggle.isHittable)
+        }
+
+        func flipSwipeSetting(to value: String) {
+            let inner = toggle.switches.firstMatch
+            (inner.exists ? inner : toggle).tap()
+            XCTAssertTrue(IPad.waitUntil(timeout: 3) { toggle.value as? String == value })
+        }
+
+        func flickUp() {
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            let center = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -80)),
+                         withVelocity: .fast, thenHoldForDuration: 0)
+        }
+
+        openSwipeSetting()
+        XCTAssertEqual(toggle.value as? String, "1")
+        flipSwipeSetting(to: "0")
+        app.tabButton(id: "tab-bots", label: "Bots").tap()
+        if !field.isHittable { IPad.openBot(app) }
+        flickUp()
+        XCTAssertFalse(card.waitForExistence(timeout: 2), "the disabled swipe leaves the card closed")
+        app.buttons["composer.model"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["model.panel.thinking"].waitForExistence(timeout: 6))
+
+        app.terminate()
+        app.launchArguments = ["-dispatch.notifications.asked", "YES"] + arguments
+        app.launch()
+        IPadTestCase.launchedPid = (app.value(forKey: "processID") as? Int32) ?? 0
+        XCTAssertTrue(IPad.waitUntil(timeout: 20) {
+            field.isHittable || app.collectionViews["bots.list"].exists
+        })
+        openSwipeSetting()
+        XCTAssertEqual(toggle.value as? String, "0", "the choice survives relaunch")
+        flipSwipeSetting(to: "1")
+        app.tabButton(id: "tab-bots", label: "Bots").tap()
+        if !field.isHittable { IPad.openBot(app) }
+        flickUp()
+        XCTAssertTrue(card.waitForExistence(timeout: 6), "re-enabling restores the swipe")
+    }
 }

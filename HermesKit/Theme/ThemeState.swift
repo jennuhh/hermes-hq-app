@@ -1,5 +1,5 @@
-// desktoplook: what the person chose (spec 3x-desktoplook §4.4, §5.6, §6, §7). Kept on this device only
-// (`UserDefaults`), never sent anywhere.
+// desktoplook: what the person chose (spec 3x-desktoplook §4.4, §5.6, §6, §7). Kept on this device
+// (`UserDefaults`), with cross-device choices listed in SyncedSettingKeys.
 
 import Foundation
 
@@ -474,9 +474,31 @@ nonisolated struct ThemeStore: @unchecked Sendable {
     /// other side is refused, so neither key ever holds the other's id. `chosen` is the Hermes migration's marker only.
     func pick(skin id: String) {
         let side = side
-        if let owner = SkinCatalog.side(of: id), owner != side { return }
+        guard SkinCatalog.skin(id, on: side) != nil else { return }
         defaults.set(id, forKey: Self.skinKey(for: side))
-        if side == .hermes { defaults.set("picked", forKey: Key.chosen) }
+        if side == .hermes {
+            defaults.set("picked", forKey: Key.chosen)
+            // An explicit Hermes choice (including returning to Nous) supersedes an automatic hand-off.
+            defaults.removeObject(forKey: Key.skinBeforeLook)
+        }
+    }
+
+    /// The Look cards and the switch itself must agree, including the return to Apple System.
+    static func previewLook(_ on: Bool, from state: ThemeState, skinBeforeLook: String?) -> ThemeState {
+        guard state.desktopLook != on else { return state }
+        var next = state
+        next.desktopLook = on
+        if state.side == .hermes {
+            next.skinID = hermesSkin(state.skinID, desktopLook: on, skinBeforeLook: skinBeforeLook)
+        }
+        return next
+    }
+
+    private static func hermesSkin(_ id: String, desktopLook: Bool, skinBeforeLook: String?) -> String {
+        if desktopLook, id == SkinCatalog.iosID { return SkinCatalog.desktopDefaultID }
+        if !desktopLook, id == SkinCatalog.desktopDefaultID,
+           skinBeforeLook == SkinCatalog.iosID { return SkinCatalog.iosID }
+        return id
     }
 
     /// The Nous hand-off (desktop-look-row.tsx:10-25): iOS System has no desktop counterpart, so turning the look on
@@ -485,16 +507,12 @@ nonisolated struct ThemeStore: @unchecked Sendable {
     func setDesktopLook(_ on: Bool) {
         guard lookAllowed || !on else { return }
         let skin = SkinCatalog.resolved(stored: defaults.object(forKey: Key.skin) as? String, on: .hermes).id
+        let next = Self.hermesSkin(skin, desktopLook: on, skinBeforeLook: defaults.string(forKey: Key.skinBeforeLook))
+        if next != skin { defaults.set(next, forKey: Key.skin) }
         if on {
-            if skin == SkinCatalog.iosID {
-                defaults.set(SkinCatalog.iosID, forKey: Key.skinBeforeLook)
-                defaults.set(SkinCatalog.desktopDefaultID, forKey: Key.skin)
-            }
+            if skin == SkinCatalog.iosID { defaults.set(skin, forKey: Key.skinBeforeLook) }
             defaults.set(true, forKey: Key.desktopLook)
         } else {
-            if defaults.string(forKey: Key.skinBeforeLook) == SkinCatalog.iosID, skin == SkinCatalog.desktopDefaultID {
-                defaults.set(SkinCatalog.iosID, forKey: Key.skin)
-            }
             defaults.removeObject(forKey: Key.skinBeforeLook)
             defaults.removeObject(forKey: Key.desktopLook)
         }

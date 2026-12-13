@@ -76,7 +76,12 @@ final class UsagePageModel {
         busy = true
         defer { if serial == readSerial { busy = false } }
         if let extra = openClawExtra {
-            Task { await extra.loadAll() }
+            // This page draws the native report exclusively. A second, unrelated Hermes
+            // period read could hide a successful OpenClaw report or finish the refresh early.
+            await extra.loadAll()
+            guard serial == readSerial else { return }
+            load = .ready
+            return
         }
         do {
             let report = try await api.usage(days: asked)
@@ -98,7 +103,7 @@ final class UsagePageModel {
     }
 
     func retry() {
-        if usage == nil { load = .loading }
+        if usage == nil && !isOpenClaw { load = .loading }
         Task { await read() }
     }
 }
@@ -124,8 +129,8 @@ struct UsagePageView: View {
             // (Period, three tiles, Daily tokens, By model) and of the Mac dashboard, whose numbers it holds too.
             case .ready where model.openClawExtra != nil:
                 if let extra = model.openClawExtra {
-                    OpenClawUsagePage(model: extra, staleNote: model.refreshFailed ? model.refreshFailedText : nil,
-                                      retry: { model.retry() }, refresh: { await model.read() })
+                    OpenClawUsagePage(model: extra, refresh: { await model.read() })
+                        .modifier(OCPaneLayout())
                 }
             case .ready where DeviceWord.isMac && width >= UsageDashboard.wideAt && model.usage != nil:
                 if let usage = model.usage { UsageDashboard(model: model, usage: usage) }

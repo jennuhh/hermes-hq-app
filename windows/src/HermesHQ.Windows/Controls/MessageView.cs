@@ -111,6 +111,8 @@ public sealed partial class MessageView : ContentControl
         return chats.EffectiveSource(app) != null;
     }
 
+    private MarkdownRenderer.StreamBlocks? _streamBlocks;
+
     private void Rebuild()
     {
         if (Item is not { } item) { Content = null; return; }
@@ -118,6 +120,8 @@ public sealed partial class MessageView : ContentControl
         var hasBackdrop = HasChatBackground();
         var look = (state.DesktopLook, state.AppliedPlainReplies, state.AppliedBubbleCorners, ThemeService.SystemHighContrast, state.AppliedBubbleStyle, hasBackdrop, ThemeService.Dark, state.Skin.Id);
         if (_drawnId == item.Id && _drawnRevision == item.Revision && _drawnLook == look) return;
+        if (_drawnId != item.Id || _drawnRevision < 0 || _drawnLook != look || !item.Message.IsStreaming)
+            _streamBlocks = null;
         _drawnLook = look;
         _drawnId = item.Id;
         _drawnRevision = item.Revision;
@@ -132,6 +136,9 @@ public sealed partial class MessageView : ContentControl
         }
         var root = new StackPanel { MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
         if (item.Display.DayLabel is { } day) root.Children.Add(DayLine(day));
+        var previousBlocks = MarkdownRenderer.CurrentBlocks;
+        MarkdownRenderer.CurrentBlocks = item.Message.IsStreaming ? _streamBlocks ??= new() : null;
+        _streamBlocks?.Begin();
         var previousStreaming = MarkdownRenderer.StreamingContext;
         MarkdownRenderer.StreamingContext = item.Message.IsStreaming;
         try
@@ -151,6 +158,8 @@ public sealed partial class MessageView : ContentControl
         }
         finally
         {
+            _streamBlocks?.End();
+            MarkdownRenderer.CurrentBlocks = previousBlocks;
             MarkdownRenderer.StreamingContext = previousStreaming;
         }
         ApplyCalmSpacing(root);
@@ -169,6 +178,13 @@ public sealed partial class MessageView : ContentControl
         if (item.Message.Sender == null && item.Parts is [TextPart] && TimelineNotes.ScheduledWake(item.Text) is { } wake)
         {
             root.Children.Add(ScheduledWakeRow(item.Id, wake.Title, wake.Detail));
+            return;
+        }
+        if (item.Message.Sender == null && item.Parts is [TextPart] && item.Owner?.Session is { } session
+            && item.Text.StartsWith(Hermes.Core.PhoneCalls.PhoneMark.ResultPrefix, StringComparison.Ordinal)
+            && Features.PhoneCalls.PhoneCallsFeature.ResultInChat(session, item.Text) is { } callResult)
+        {
+            root.Children.Add(callResult);
             return;
         }
         // Collapsed expandable "Voice Chat · M:SS" card for stored voice chat transcripts (never a plain user bubble).
@@ -241,7 +257,7 @@ public sealed partial class MessageView : ContentControl
         else if (m.IsPending)
             stack.Children.Add(new TextBlock
             {
-                Text = "Sending…", FontSize = Type.Caption2.Size, HorizontalAlignment = HorizontalAlignment.Right,
+                Text = m.WaitingForReply ? "Waiting…" : "Sending…", FontSize = Type.Caption2.Size, HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 2, 2, 0), Foreground = Res<Brush>("HQLabel2Brush"),
             });
         return new ChatBubbleLane(stack, mine: true, joined: item.Display.Run.JoinedAbove);
@@ -802,7 +818,7 @@ public sealed partial class MessageView : ContentControl
             ?? Hermes.Core.Shopping.ShoppingCards.RewriteMarkerBubble(item.Text)
             ?? Hermes.Core.Travel.TravelCards.RewriteMarkerBubble(item.Text);
         TextBlock? words = item.Text.Trim().Length > 0 && !photoOnly
-            ? new TextBlock { Text = rewritten ?? Hermes.Core.Questions.ClarifyLate.BubbleWords(item.Text) ?? item.Text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = Type.Body.Size, LineHeight = Type.BodyLine,
+            ? new TextBlock { Text = rewritten ?? Hermes.Core.Questions.ClarifyLate.BubbleWords(item.Text) ?? Hermes.Core.PhoneCalls.PhoneChatNote.Strip(item.Text), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontSize = Type.Body.Size, LineHeight = Type.BodyLine,
                 FontWeight = new Windows.UI.Text.FontWeight { Weight = Type.Body.Weight }, Foreground = Res<Brush>("HQMeTextBrush") }
             : null;
         if (words != null) findable.Add(words);
@@ -838,7 +854,7 @@ public sealed partial class MessageView : ContentControl
             stack.Children.Add(HermesHQ.Features.Transcript.UndeliveredActions.CheckLine(item, Res<Brush>("SystemFillColorCriticalBrush")));
             return stack;
         }
-        var under = m.IsPending ? "Sending…" : words == null ? time : null;
+        var under = m.WaitingForReply ? "Waiting…" : m.IsPending ? "Sending…" : words == null ? time : null;
         if (under != null)
             stack.Children.Add(new TextBlock
             {
@@ -942,7 +958,8 @@ public sealed partial class MessageView : ContentControl
                     // [transcript] §3.7: a settled reply's lone web address draws as a link chip (Features/Transcript).
                     HermesHQ.Features.Transcript.ReplyWords.Render(w.Text, body, plain ? time : null,
                         settled: LinkChips.Shows(mine: false, streaming: m.IsStreaming),
-                        page: (item.Owner, m.Id));   // [page-cards] a lone page draws as its card
+                        page: (item.Owner, m.Id),   // [page-cards] a lone page draws as its card
+                        phoneChat: item.Role == Role.Assistant && !m.IsStreaming && m.Sender == null ? item.Owner?.Session : null);
                     _findable.Add(body);
                     var h = plain ? 0 : ChatVisualTokens.PadH;
                     if (last && time == null && stamp != null && !m.IsStreaming)
@@ -1521,7 +1538,7 @@ public sealed partial class MessageView : ContentControl
             menu.Items.Add(react);
         }
         // In-Chat Pinned Messages & Task Escape Hatch + Main Chat Archive Divider.
-        if (owner != null && !m.IsStreaming && !m.IsPending && m.Error == null)
+        if (owner != null && !m.IsStreaming && !m.IsPending && !m.WaitingForReply && m.Error == null)
         {
             var sessionKey = Features.Transcript.PinnedMessagesStore.Key(owner.Session.Profile, owner.Session.StoredId);
             var isPinned = Features.Transcript.PinnedMessagesStore.IsPinned(sessionKey, m.Id);
@@ -1551,17 +1568,14 @@ public sealed partial class MessageView : ContentControl
                 _ = Features.Tasks.TaskChatRouter.ContinueInTaskChatAsync(owner.Session.Profile, shortTitle, readable, XamlRoot);
             };
             menu.Items.Add(continueTaskItem);
-
             var tidyItem = new MenuFlyoutItem
             {
                 Text = "Tidy From Here",
                 Icon = new FontIcon { Glyph = "\uE7B8" },
             };
-            tidyItem.Click += (_, _) =>
-            {
-                var cutoff = (m.LatestTimestamp ?? m.Timestamp)?.ToLocalTime().ToString("MMM d") ?? DateTimeOffset.Now.ToString("MMM d");
-                Hermes.Core.Briefs.MainChatDeclutter.SetTidyMark(owner.ScopeKey, m.Id, cutoff);
-            };
+            AutomationId(tidyItem, "message-menu.tidy");
+            var scope = owner.ScopeKey;
+            tidyItem.Click += (_, _) => owner.TidyFromHere(scope, m);
             menu.Items.Add(tidyItem);
         }
         return menu;

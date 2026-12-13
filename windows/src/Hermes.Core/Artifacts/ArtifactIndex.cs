@@ -249,19 +249,29 @@ public sealed class ArtifactIndex
     public void Save()
     {
         Dictionary<string, ArtifactIndexEntry> snapshot;
+        int gen;
+        string path;
         lock (_gate)
         {
             if (!_unsaved || FilePath == null) return;
             _unsaved = false;
             _lastSave = DateTime.UtcNow;
             snapshot = new Dictionary<string, ArtifactIndexEntry>(_entries);
+            gen = Volatile.Read(ref _generation);
+            path = FilePath;
+            _saving = _saving.ContinueWith(_ =>
+            {
+                if (Volatile.Read(ref _generation) != gen) return;
+                Write(path, snapshot);
+            }, TaskScheduler.Default);
         }
-        var path = FilePath;
-        _saving = _saving.ContinueWith(_ => Write(path, snapshot), TaskScheduler.Default);
     }
 
     /// Returns once every save asked for has been written.
-    public Task FlushAsync() => _saving;
+    public Task FlushAsync()
+    {
+        lock (_gate) return _saving;
+    }
 
     private static JsonObject EntryJson(ArtifactIndexEntry e)
     {
@@ -297,9 +307,38 @@ public sealed class ArtifactIndex
     /// Ends any pass in flight's claim on the index (sign-out; a new account starts from nothing).
     public void Cancel()
     {
-        Interlocked.Increment(ref _generation);
-        lock (_gate) _entries = [];
+        lock (_gate)
+        {
+            Interlocked.Increment(ref _generation);
+            _entries = [];
+            _unsaved = false;
+        }
         IsLoaded = true;
+    }
+
+    /// Ends any pass or queued save in flight, awaits active disk writes, and removes the persisted index file.
+    public async Task PurgeAsync()
+    {
+        Task pending;
+        lock (_gate)
+        {
+            Interlocked.Increment(ref _generation);
+            _entries = [];
+            _unsaved = false;
+            pending = _saving;
+        }
+        IsLoaded = true;
+        try { await pending.ConfigureAwait(false); }
+        catch (Exception) { }
+        if (FilePath == null) return;
+        try
+        {
+            if (File.Exists(FilePath)) File.Delete(FilePath);
+            var temp = FilePath + ".tmp";
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// What the page shows: found artifacts win; none loaded and a pass in flight is loading, a failed pass is the

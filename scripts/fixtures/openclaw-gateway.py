@@ -7,14 +7,18 @@ Supports:
   WS  /                    -> OpenClaw Protocol v4:
       connect.challenge    -> validates connect req (minProtocol/maxProtocol, token, device signature presence)
       agents.list          -> demo agents (otto, wren)
+      agents.update, agent.identity.get -> store and read the chosen agent's avatar
       sessions.list        -> recents, cron, and messaging sessions
-      sessions.patch       -> updates session label
+      sessions.create      -> creates a grouped or individual chat
+      sessions.patch       -> updates session metadata and preferences
       sessions.delete      -> removes session
       chat.history         -> returns transcript with text, thinking, toolCall, toolResult blocks
       chat.send            -> streams agent tool events + chat delta/final (or exec.approval.requested when message contains "APPROVE_ME")
       chat.abort           -> aborts active run with state:"aborted"
       exec.approval.resolve-> resolves pending approval and emits exec.approval.resolved
       models.list, cron.list, skills.status, config.get
+  --progress-card <mode>   -> Otto's Main chat has saved progress. Refresh moves idle or pending to active,
+                              then active to completed and emits progressCard.changed.
   --pages                  -> also every read the OpenClaw tool and settings pages make (models.snapshot, plugins.list,
                               workboard.cards.list …), answered from scripts/fixtures/openclaw_pages_data.py with
                               invented data (otto, herald, ivy, wren, juno); writes answer {"ok": true} and change nothing
@@ -30,9 +34,12 @@ import argparse, base64, hashlib, importlib.util, json, pathlib, socket, struct,
 DEMO_TOKEN = "demo-token-123"
 DEMO_BOOTSTRAP_TOKEN = "demo-bootstrap-456"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+PROGRESS_KEY = "agent:otto:main"
+PROGRESS_METHODS = ("progressCard.get", "progressCard.refresh")
 
 
-BUILT_IN = {"agents.list", "sessions.list", "sessions.patch", "sessions.reset", "sessions.delete", "chat.history", "chat.send",
+BUILT_IN = {"agents.list", "agents.update", "agent.identity.get",
+            "sessions.list", "sessions.create", "sessions.patch", "sessions.patchMany", "sessions.reset", "sessions.delete", "chat.history", "chat.send",
             "chat.abort", "exec.approval.resolve", "models.list", "cron.list", "skills.status", "config.get"}
 
 
@@ -118,6 +125,7 @@ class FixtureState:
             ],
         }
         self.aborted_runs: set[str] = set()
+        self.progress = None    # --progress-card
         self.pages = None       # --pages: scripts/fixtures/openclaw_pages_data.py
         self.log_path = None    # --log
         self.resolved_approvals: dict[str, str] = {}
@@ -285,17 +293,26 @@ def handle_client(conn: socket.socket, state: FixtureState):
                     if used_bootstrap
                     else {"method": "token", "deviceToken": issued_device_token}
                 )
+                extra_methods = state.pages.methods() if state.pages else ["agents.update", "agent.identity.get"]
+                events = ["chat", "agent", "exec.approval.requested", "exec.approval.resolved", "sessions.changed"]
+                if state.pages:
+                    auth_reply.update(role="operator", scopes=state.pages.SCOPES)
+                if state.progress:
+                    extra_methods.extend(method for method in PROGRESS_METHODS if method not in extra_methods)
+                    events.append("progressCard.changed")
+                    if not state.pages:
+                        auth_reply.update(role="operator", scopes=["operator.read", "operator.write"])
                 reply_ok(
                     {
                         "type": "hello-ok",
                         "protocol": 4,
                         "server": {"version": "2026.10.2-fixture", "connId": f"conn-{uuid.uuid4().hex[:8]}"},
                         "features": {
-                            "methods": ["agents.list", "sessions.list", "chat.history", "chat.send", "chat.abort", "exec.approval.resolve"]
-                                       + (state.pages.methods() if state.pages else []),
-                            "events": ["chat", "agent", "exec.approval.requested", "exec.approval.resolved", "sessions.changed"],
+                            "methods": ["agents.list", "sessions.list", "sessions.patch", "sessions.create", "chat.history", "chat.send", "chat.abort", "exec.approval.resolve"]
+                                       + extra_methods,
+                            "events": events,
                         },
-                        "auth": {**auth_reply, **({"role": "operator", "scopes": state.pages.SCOPES} if state.pages else {})},
+                        "auth": auth_reply,
                     }
                 )
                 continue
@@ -304,44 +321,129 @@ def handle_client(conn: socket.socket, state: FixtureState):
                 reply_err("UNAUTHORIZED", "must connect first", {"code": "AUTH_REQUIRED"})
                 break
 
+            # The pages fixture has a canned identity. A request by agent ID must see that agent's actual avatar.
             paged = state.pages.answer(rpc_method, params) if state.pages else None
+            if rpc_method == "agent.identity.get" and "agentId" in params:
+                paged = None
             if rpc_method == "exec.approval.list" and getattr(state, "pending_approvals", None):
                 paged = {"approvals": state.pending_approvals}
+            progress = state.progress if rpc_method in PROGRESS_METHODS else None
             if state.log_path:
-                known = paged is not None or rpc_method in BUILT_IN or (
+                known = progress is not None or paged is not None or rpc_method in BUILT_IN or (
                     rpc_method == "sessions.groups.list" and getattr(state, "organized", False))
+                image_keys = {"data"} if rpc_method == "profiles.set_asset" else {"avatar", "avatarBase64"}
+                logged = {key: "<redacted>" if key in image_keys else value for key, value in params.items()}
                 with state.lock, open(state.log_path, "a") as log:
-                    log.write(f"{'' if known else '? '}{rpc_method} {json.dumps(params, sort_keys=True)}\n")
-            if paged is not None:
+                    log.write(f"{'' if known else '? '}{rpc_method} {json.dumps(logged, sort_keys=True)}\n")
+            if progress and params.get("sessionKey") == PROGRESS_KEY:
+                if rpc_method == "progressCard.get":
+                    with state.lock:
+                        card = progress.card
+                    reply_ok({"card": card})
+                elif not params.get("idempotencyKey"):
+                    reply_err("INVALID_REQUEST", "Refresh requires an idempotency key.")
+                else:
+                    with state.lock:
+                        ack, change = progress.refresh(params["idempotencyKey"])
+                    reply_ok(ack)
+                    if change:
+                        ws_send_text(conn, json.dumps({"type": "event", "event": "progressCard.changed",
+                                                       "payload": change}), send_lock)
+            elif paged is not None:
                 if isinstance(paged, dict) and "__error__" in paged:
                     reply_err(*paged["__error__"])
                 else:
                     reply_ok(paged)
+            elif progress:
+                if rpc_method == "progressCard.get":
+                    reply_ok({"card": None})
+                else:
+                    reply_err("INVALID_REQUEST", "No saved progress for this session.")
             elif rpc_method == "sessions.groups.list" and getattr(state, "organized", False):
                 reply_ok({"groups": [{"name": "Work", "position": 0}, {"name": "Trips", "position": 1},
                                      {"name": "Home", "position": 2}], "sectionOrder": []})
             elif rpc_method == "agents.list":
                 reply_ok({"defaultId": "otto", "mainKey": "main", "scope": "per-sender", "agents": state.agents})
+            elif rpc_method in ("agents.update", "agent.identity.get"):
+                agent = next((a for a in state.agents if a["id"] == params.get("agentId")), None)
+                if agent is None:
+                    reply_err("INVALID_REQUEST", "unknown agent")
+                    continue
+                if rpc_method == "agents.update":
+                    avatar = params.get("avatar")
+                    if not isinstance(avatar, str):
+                        reply_err("INVALID_REQUEST", "expected an avatar string")
+                        continue
+                    # OpenClaw ignores blank identity fields, including an empty avatar.
+                    if avatar := avatar.strip():
+                        with state.lock:
+                            identity = dict(agent["identity"], avatar=avatar)
+                            identity.pop("avatarUrl", None)
+                            if avatar.startswith("data:image/"):
+                                identity["avatarUrl"] = avatar
+                            agent["identity"] = identity
+                    reply_ok({"ok": True, "agentId": agent["id"]})
+                else:
+                    identity = agent["identity"]
+                    avatar = identity.get("avatar") or identity.get("emoji") or identity["name"][0]
+                    reply_ok({"agentId": agent["id"], "name": identity["name"], "avatar": avatar})
             elif rpc_method == "sessions.list":
                 with state.lock:
                     rows = list(state.sessions.values())
-                # Archived chats come only when asked for (archived: true lists them alone), as on a gateway.
-                want_archived = params.get("archived") is True
-                rows = [r for r in rows if bool(r.get("archived")) == want_archived]
-                reply_ok({"sessions": rows})
+                if params.get("archived") != "all":
+                    rows = [r for r in rows if bool(r.get("archived")) == (params.get("archived") is True)]
+                if params.get("agentId"):
+                    agent = params["agentId"]
+                    rows = [r for r in rows if r.get("agentId") == agent or r["key"].startswith(f"agent:{agent}:")]
+                if "hasBoard" in params:
+                    boards = state.pages.DASHBOARDS if state.pages else {}
+                    rows = [row for row in rows if (row["key"] in boards) == params["hasBoard"]]
+                    if params["hasBoard"] and state.pages:
+                        rows = [state.pages.dashboard_row(row, params) for row in rows]
+                        rows.sort(key=lambda row: row["updatedAt"], reverse=True)
+                offset = params.get("offset", 0)
+                limit = params.get("limit", len(rows))
+                more = offset + limit < len(rows)
+                result = {"sessions": rows[offset:offset + limit], "total": len(rows), "hasMore": more}
+                if "hasBoard" in params:
+                    result.update({"count": len(result["sessions"]), "totalCount": len(rows), "limitApplied": limit,
+                                   "nextOffset": offset + limit if more else None})
+                reply_ok(result)
+            elif rpc_method == "sessions.create":
+                key = params.get("key") or f"agent:{params.get('agentId', 'otto')}:hq-{uuid.uuid4()}"
+                with state.lock:
+                    row = state.sessions.setdefault(key, {
+                        **{k: v for k, v in params.items() if k in ("category", "agentId", "model", "cwd", "displayName")},
+                        "key": key, "sessionId": str(uuid.uuid4()), "kind": "direct", "updatedAt": int(time.time() * 1000),
+                    })
+                reply_ok({"key": key, "sessionId": row.get("sessionId")})
+            elif rpc_method == "sessions.patchMany":
+                outcomes = []
+                with state.lock:
+                    for target in params["targets"]:
+                        key = target["key"]
+                        row = state.sessions.get(key)
+                        if not row or target.get("expectedSessionId", row.get("sessionId")) != row.get("sessionId"):
+                            outcomes.append({"key": key, "ok": False, "error": {"code": "INVALID_REQUEST", "message": "The session changed."}})
+                        else:
+                            row.update(params["patch"])
+                            outcomes.append({"key": key, "ok": True})
+                reply_ok({"outcomes": outcomes})
             elif rpc_method == "sessions.patch":
                 key = params.get("key", "")
-                label = params.get("label")
-                model = params.get("model")
-                thinking = params.get("thinkingLevel")
                 with state.lock:
-                    if key in state.sessions:
-                        if label:
-                            state.sessions[key]["label"] = label
-                        if model:
-                            state.sessions[key]["model"] = model
-                        if thinking:
-                            state.sessions[key]["thinkingLevel"] = thinking
+                    row = state.sessions.get(key)
+                    if params.get("expectedSessionId") and (not row or params["expectedSessionId"] != row.get("sessionId")):
+                        reply_err("INVALID_REQUEST", "The session changed.")
+                        continue
+                    if row:
+                        for field in ("label", "model", "thinkingLevel", "fastMode", "verboseLevel", "reasoningLevel",
+                                      "responseUsage", "category", "pinned", "archived", "snoozedUntil"):
+                            if field in params:
+                                if params[field] is None:
+                                    row.pop(field, None)
+                                else:
+                                    row[field] = params[field]
                 reply_ok({"ok": True})
             elif rpc_method == "sessions.reset":
                 key = params.get("key", "")
@@ -576,6 +678,11 @@ def add_organized_chats(state: FixtureState):
         for key in ("agent:otto:hq-trip", "agent:otto:hq-trip-fork"):
             if key in state.sessions:
                 state.sessions[key]["category"] = "Trips"
+        for index, row in enumerate(state.sessions.values()):
+            row.setdefault("sessionId", f"demo-{index}")
+            row.setdefault("model", "demo-chat")
+            row.setdefault("totalTokens", (index + 1) * 1876)
+            row.setdefault("contextTokens", 128000)
         state.organized = True
 
 
@@ -633,6 +740,56 @@ def add_chat_story(state: FixtureState, approval: bool = False):
             }]
 
 
+class ProgressFixture:
+    """A saved note or a five-step plan matching the optional --chat-story transcript."""
+    notes = {
+        "idle": "No active task. The last release is ready to download.",
+        "pending": "The release checks are queued.",
+        "active": "I’m checking both screenshots for private details before I package the Mac app.",
+        "completed": "Both screenshots passed review. The Mac download is ready.",
+    }
+    steps = ("Check the release notes", "Scan for private data", "Run the code checks",
+             "Review both screenshots", "Build the Mac download")
+
+    def __init__(self, mode):
+        self.acks = {}
+        self.set_card(mode, 1)
+
+    def set_card(self, mode, revision):
+        self.mode = mode
+        statuses = {"idle": [], "pending": ["pending"] * 5, "completed": ["completed"] * 5,
+                    "active": ["completed"] * 3 + ["in_progress", "pending"]}
+        self.card = {"sessionKey": PROGRESS_KEY, "agentId": "otto", "revision": revision,
+                     "updatedAt": int(time.time() * 1000), "markdown": self.notes[mode],
+                     "steps": [{"step": step, "status": status} for step, status in zip(self.steps, statuses[mode])]}
+
+    def refresh(self, request_id):
+        if request_id in self.acks:
+            return self.acks[request_id], None
+        revision = self.card["revision"]
+        ack = {"runId": f"refresh-{revision}", "status": "accepted", "revision": revision}
+        self.acks[request_id] = ack
+        self.set_card("active" if self.mode in ("idle", "pending") else "completed", revision + 1)
+        return ack, {"sessionKey": PROGRESS_KEY, "agentId": "otto", "revision": revision + 1}
+
+    def install_chat(self, state):
+        """Short conversations for screenshots without the tool and reply rows in --chat-story."""
+        if self.mode == "idle":
+            lines = ["How did the Mac build go?", "It passed every check. The download is ready.",
+                     "Thanks for checking.", "You’re welcome!", "Hi Otto!", "Hi! What’s on your mind?"]
+        else:
+            lines = ["What’s left for the Mac release?", "I need to check the code and screenshots, then build the download.",
+                     "Go ahead. Keep the release private.", "I’ll prepare the download and leave publishing to you."]
+            if self.mode != "pending":
+                lines += ["How’s it going?", "The code checks passed. I’m reviewing the two screenshots now."
+                          if self.mode == "active" else self.notes["completed"]]
+        now = self.card["updatedAt"]
+        state.history[PROGRESS_KEY] = [{"role": "user" if i % 2 == 0 else "assistant", "content": text,
+                                       "timestamp": now - (len(lines) - i) * 30_000} for i, text in enumerate(lines)]
+        state.sessions[PROGRESS_KEY].update(lastMessagePreview=lines[-1], messageCount=len(lines),
+                                            lastInteractionAt=now, updatedAt=now)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9981)
@@ -643,6 +800,8 @@ def main():
                              "chats with people on Telegram and WhatsApp, and a snooze that has ended")
     parser.add_argument("--chat-story", action="store_true",
                         help="screenshots: otto's Main chat with tool counts, Telegram messages and replies to them")
+    parser.add_argument("--progress-card", choices=ProgressFixture.notes,
+                        help="Main chat progress. Refresh advances from idle or pending to active, then completed.")
     parser.add_argument("--approval", action="store_true", help="with --chat-story: a command waits for an OK")
     parser.add_argument("--organized", action="store_true",
                         help="screenshots: pinned chats, chats in the gateway's groups, and archived chats")
@@ -653,6 +812,10 @@ def main():
     state = FixtureState(token=args.token, require_pairing=args.require_pairing)
     if args.side_chats:
         add_side_chats(state)
+    if args.progress_card:
+        state.progress = ProgressFixture(args.progress_card)
+        if not args.chat_story:
+            state.progress.install_chat(state)
     if args.chat_story:
         add_chat_story(state, approval=args.approval)
     if args.organized:

@@ -58,12 +58,12 @@ final class TileModelSync {
     func reconcileAll(accountId: String, client: (any GatewayClient)?) async -> (changed: Int, failed: [String]) {
         let pages = ArtifactPins.of(accountId: accountId).pins.filter(\.isPage)
         // [tiles-v2] Prefetch per-bot job lists concurrently before reconciling.
-        await TileUpdates.shared.prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
+        let pass = await TileUpdates.shared.prefetch(profiles: pages.map(\.profile), accountId: accountId, client: client)
         var seen: Set<String> = []
         var changed = 0
         var failed: [String] = []
         for pin in pages {
-            let (job, _) = await TileUpdates.shared.lookup(pin, accountId: accountId, client: client, fresh: TileUpdates.fresh)
+            let (job, _) = pass.lookup(pin)
             guard let job, seen.insert(job.key).inserted else { continue }
             switch await reconcile(job, accountId: accountId, force: true) {
             case .unchanged: break

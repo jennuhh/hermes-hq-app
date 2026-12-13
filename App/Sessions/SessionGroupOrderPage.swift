@@ -1,6 +1,6 @@
 // [manual-order] Group By Project's and Group By Bot's Reorder page (Filter › Group By › Reorder Projects…, or a header's
-// hold menu): the groups in the list's order, each with a drag handle (the list is always editing, as Tab Order). A
-// project's star makes it a Favorite, which keeps it above the rest. A move takes effect on the list at once.
+// hold menu): each group has a drag handle. A project's star makes it a Favorite, which keeps it above the rest.
+// A move takes effect on the list at once.
 
 import SwiftUI
 import UIKit
@@ -59,7 +59,7 @@ struct SessionGroupOrderPage: View {
             }
         }.hqMacSettingsRowInsets() }
         .settingsList()
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, .constant(DeviceWord.isMac ? .inactive : .active))
     }
 
     @ViewBuilder
@@ -107,6 +107,25 @@ struct SessionGroupOrderPage: View {
                     .accessibilityLabel(favorite ? "Remove \(item.title) from Favorites" : "Add \(item.title) to Favorites")
                     .accessibilityIdentifier("group-order.star.\(item.title)")
                 }
+                #if targetEnvironment(macCatalyst)
+                Image(systemName: "line.3.horizontal")
+                    .font(Font.hqSystem(size: HQFont.scaled(16), weight: .medium))
+                    .foregroundStyle(Color.hqLabel3)
+                    .frame(width: dp(36), height: dp(36))
+                    .overlay { MacGroupOrderHandle() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Reorder \(item.title)")
+                    .accessibilityActions {
+                        if let index = lane.firstIndex(of: item) {
+                            if index > 0 {
+                                Button("Move Up") { move(lane, from: IndexSet(integer: index), to: index - 1) }
+                            }
+                            if index + 1 < lane.count {
+                                Button("Move Down") { move(lane, from: IndexSet(integer: index), to: index + 2) }
+                            }
+                        }
+                    }
+                #endif
             }
             .accessibilityIdentifier("group-order.\(item.title)")
         }
@@ -117,6 +136,7 @@ struct SessionGroupOrderPage: View {
     private func move(_ lane: [Item], from: IndexSet, to: Int) {
         var moved = lane
         moved.move(fromOffsets: from, toOffset: to)
+        guard moved != lane else { return }
         let laneKeys = Set(lane.map(\.key))
         var rest = moved.makeIterator()
         items = items.map { laneKeys.contains($0.key) ? (rest.next() ?? $0) : $0 }
@@ -125,6 +145,46 @@ struct SessionGroupOrderPage: View {
         onOrder(items.map(\.key))
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// In a Catalyst sheet the edit-mode handle can start a system drag that never reaches onMove.
+/// Track the mouse in the list itself so UIKit handles the lift, scrolling and drop. SwiftUI
+/// still owns the section boundaries and the onMove callback.
+private struct MacGroupOrderHandle: UIViewRepresentable {
+    func makeUIView(context: Context) -> Handle { Handle() }
+    func updateUIView(_ view: Handle, context: Context) {}
+
+    final class Handle: UIControl {
+        private weak var list: UICollectionView?
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            var ancestor = superview
+            while let view = ancestor, !(view is UICollectionView) { ancestor = view.superview }
+            guard let list = ancestor as? UICollectionView,
+                  let index = list.indexPathForItem(at: touch.location(in: list)),
+                  list.beginInteractiveMovementForItem(at: index) else { return false }
+            self.list = list
+            return true
+        }
+
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            guard let list else { return false }
+            list.updateInteractiveMovementTargetPosition(touch.location(in: list))
+            return true
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+            list?.endInteractiveMovement()
+            list = nil
+        }
+
+        override func cancelTracking(with event: UIEvent?) {
+            list?.cancelInteractiveMovement()
+            list = nil
+        }
+    }
+}
+#endif
 
 extension SessionGroupOrderPage {
     /// The page in a sheet (✕ on the phone, Done on the Mac).

@@ -82,6 +82,12 @@ final class OpenClawRunInspectorModel {
     var showRawJSON = false
     var loading = false
     var errorMessage: String?
+    private var inspectedRun = ""
+    private var inspectedExecution = ""
+    private var run: String { queryRunId.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var execution: String { queryExecutionId.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canInspect: Bool { !loading && (run.isEmpty != execution.isEmpty) }
+    var showsResult: Bool { !runStatus.isEmpty && run == inspectedRun && execution == inspectedExecution }
 
     init(client: any GatewayClient, runId: String = "", executionId: String = "") {
         self.client = client
@@ -90,8 +96,9 @@ final class OpenClawRunInspectorModel {
     }
 
     func inspect(appendDecisions: Bool = false, appendExecutions: Bool = false) async {
-        let rid = queryRunId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let eid = queryExecutionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !loading else { return }
+        let rid = run
+        let eid = execution
         guard !rid.isEmpty || !eid.isEmpty else {
             errorMessage = "Enter a Run ID or Execution ID."
             return
@@ -117,6 +124,10 @@ final class OpenClawRunInspectorModel {
 
         do {
             let res = try await client.openClawNativeRequest("audit.run.inspect", params: .object(params), timeout: .seconds(15))
+            guard self.run == rid, execution == eid, !Task.isCancelled else { return }
+            inspectedRun = rid
+            inspectedExecution = eid
+            coverageSummary = ""
             runStatus = res["run"]?["status"]?.string ?? "unknown"
             identityState = res["identity"]?["state"]?.string ?? ""
 
@@ -148,7 +159,7 @@ final class OpenClawRunInspectorModel {
             if appendExecutions {
                 let seen = Set(candidates.map(\.executionId))
                 candidates.append(contentsOf: parsedCands.filter { !seen.contains($0.executionId) })
-            } else {
+            } else if !appendDecisions {
                 candidates = parsedCands
             }
 
@@ -164,12 +175,12 @@ final class OpenClawRunInspectorModel {
             if appendDecisions {
                 let seen = Set(decisions.map(\.id))
                 decisions.append(contentsOf: parsedDecs.filter { !seen.contains($0.id) })
-            } else {
+            } else if !appendExecutions {
                 decisions = parsedDecs
             }
 
-            nextDecisionCursor = RosterText.trimmed(res["nextDecisionCursor"])
-            nextExecutionCursor = RosterText.trimmed(res["nextExecutionCursor"])
+            if !appendExecutions { nextDecisionCursor = RosterText.trimmed(res["nextDecisionCursor"]) }
+            if !appendDecisions { nextExecutionCursor = RosterText.trimmed(res["nextExecutionCursor"]) }
 
             if let data = try? res.encoded(),
                let obj = try? JSONSerialization.jsonObject(with: data),
@@ -289,16 +300,16 @@ struct OpenClawRunInspectorBody: View {
                 OCNotice(err, tone: .bad)
             }
             lookup
-            if !model.runStatus.isEmpty {
+            if model.showsResult {
                 coverage
                 summary
                 if !model.identityFacts.isEmpty { identity }
-            }
-            if !model.candidates.isEmpty { executions }
-            receipts
-            if !model.rawJSON.isEmpty {
-                OCFold("Raw audit payload", isOpen: $model.showRawJSON) {
-                    OCCode(model.rawJSON).padding(dp(10))
+                if !model.candidates.isEmpty { executions }
+                receipts
+                if !model.rawJSON.isEmpty {
+                    OCFold("Raw audit payload", isOpen: $model.showRawJSON) {
+                        OCCode(model.rawJSON).padding(dp(10))
+                    }
                 }
             }
         }
@@ -324,12 +335,14 @@ struct OpenClawRunInspectorBody: View {
                     }
                     .accessibilityLabel("Execution ID")
             }
+            .submitLabel(.search)
+            .onSubmit { if model.canInspect { Task { await model.inspect() } } }
             Button(model.loading ? "Inspecting…" : "Inspect") {
                 Task { await model.inspect() }
             }
             .ocButton(.primary, fullWidth: true)
-            .disabled(model.loading)
-            OCHint("Enter a run ID or an execution ID, one or the other.")
+            .disabled(!model.canInspect)
+            OCHint("Enter either a run ID or an execution ID.")
         }
     }
 
@@ -429,6 +442,7 @@ struct OpenClawRunInspectorBody: View {
                         .contentShape(Rectangle())
                     }
                     .ocPress()
+                    .disabled(model.loading)
                     .accessibilityLabel("Inspect execution \(candidate.label)")
                 }
             }

@@ -10,6 +10,18 @@ private func utf16(_ s: String) -> Int { (s as NSString).length }
 
 @Suite("Composer drawers · triggers (§9.1, §10.1)")
 struct ComposerDrawerTriggerTests {
+    @Test func aLongMultilinePasteChecksTheCaretAndRecentsAreLazy() {
+        let start = String(repeating: "多言語 👋🏽\n", count: 5_000)
+        let text = start + "@ivy trailing"
+        #expect(M.mode(text: text, caret: start.utf16.count + 4)
+                == .at(word: "ivy", range: NSRange(location: start.utf16.count, length: 4)))
+        var calls = 0
+        func recent() -> [M.RecentChat] { calls += 1; return [] }
+        for command in ["/", "/model", "/reasoning high", "/switch "] {
+            _ = M.slashSections(text: command, catalog: nil, catalogLoading: false, isBotChat: true, remote: nil, recent: recent())
+        }
+        #expect(calls == 1)
+    }
     /// (text, caret or nil for the end, expected kind: "closed" | "slash" | "skill:<word>" | "at:<word>")
     @Test(arguments: [
         ("", nil, "closed"),
@@ -336,6 +348,26 @@ struct ComposerDrawerGateTests {
 struct ComposerDrawerMemoryTests {
     let t0 = Date(timeIntervalSince1970: 1_000_000)
     let answer = ComposerDrawerModel.Answer(items: [], replaceFrom: nil)
+
+    @Test func prefixIsProvisionalAndCannotCrossArgumentsOrDirectories() {
+        var memory = CompletionMemory()
+        let commands = M.Answer(items: ["model", "memory"].map { M.Item(text: $0, meta: "") }, replaceFrom: 1)
+        memory.remember("slash|/m", commands, now: t0)
+        #expect(memory.suggestion("slash|/mo", now: t0)?.items.map(\.text) == ["model"])
+        #expect(memory.wantsAsk("slash|/mo", now: t0))
+        #expect(memory.suggestion("slash|/model a", now: t0) == nil)
+        let paths = M.Answer(items: [M.Item(text: "@file:src/main.swift", meta: "")], replaceFrom: nil)
+        memory.remember("path|@file:src/", paths, now: t0)
+        #expect(memory.suggestion("path|@file:src/m", now: t0)?.incomplete == true)
+        #expect(memory.suggestion("path|@file:src/m", now: t0.addingTimeInterval(31)) == nil)
+        memory.discardPaths()
+        #expect(memory.suggestion("path|@file:src/m", now: t0) == nil)
+        #expect(memory.suggestion("slash|/mo", now: t0) != nil)
+        memory.remember("path|@file:s", paths, now: t0)
+        #expect(memory.suggestion("path|@file:src/m", now: t0) == nil)
+        memory.remember("path|@file:src/m", answer, now: t0)
+        #expect(memory.suggestion("path|@file:src/m", now: t0) == answer)
+    }
 
     @Test func aFailedLookupIsAskedAgainAfterAFewSeconds() {
         var memory = CompletionMemory()

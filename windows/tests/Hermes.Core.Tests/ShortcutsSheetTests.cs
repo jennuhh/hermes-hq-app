@@ -167,7 +167,7 @@ public class ShortcutsSheetTests
         Assert.Equal(new KeyChord("F5"), ShellKeys.RefreshAlt);
     }
 
-    /// The words are the Swift app's: each listed Mac title is a literal in the Swift menu sources.
+    /// Check the current Swift menu labels, including the one composed from the shared Intents title.
     [Fact]
     public void ListedTitlesAreTheSwiftStrings()
     {
@@ -178,12 +178,23 @@ public class ShortcutsSheetTests
         // where the integrator's local gate runs it. Half a Swift tree is a broken checkout, not a mirror.
         if (!Directory.Exists(Path.Combine(root, "App"))) return;
         var swift = string.Join("\n", files.Select(File.ReadAllText));
+        var intents = File.ReadAllText(Path.Combine(root, "HermesKit", "Intents", "IntentsText.swift"));
         foreach (var section in KeyShortcuts.MacCatalogue)
         {
-            Assert.Contains($"\"{section.Title}\"", swift);
-            // This checkout's Swift predates Favorites. Build 1250 composes this command from IntentsText.quickActions.
-            foreach (var row in section.Rows.Where(r => r.Windows.Count > 0 && !r.IsPlaces && !r.Windows.Contains(ShellKeys.QuickActions)))
+            // Windows keeps the reference build's full app name. The Swift application menu now uses HQ.
+            if (section.Title == "Hermes HQ") Assert.Contains("(\"HQ\", [settingsItem()])", swift);
+            else Assert.Contains($"\"{section.Title}\"", swift);
+            foreach (var row in section.Rows.Where(r => r.Windows.Count > 0 && !r.IsPlaces))
+            {
+                if (row.Windows.Contains(ShellKeys.QuickActions))
+                {
+                    Assert.Contains("command(IntentsText.quickActions + \"…\", quickActions,", swift);
+                    Assert.EndsWith("…", row.Title);
+                    Assert.Contains($"static let quickActions = \"{row.Title[..^1]}\"", intents);
+                    continue;
+                }
                 Assert.Contains($"\"{row.Title}\"", swift);
+            }
         }
     }
 

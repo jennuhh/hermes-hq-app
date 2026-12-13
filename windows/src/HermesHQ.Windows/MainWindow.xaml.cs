@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += async (_, args) =>
         {
             PersistWindowFrame(force: true);
+            FilePreferences.Shared.Flush();
             await Lifetime.OnClosingAsync(() => args.Cancel = true, Close);
         };
         Closed += (_, _) =>
@@ -73,6 +74,7 @@ public sealed partial class MainWindow : Window
             _globalHotkey?.Dispose();
             _globalHotkey = null;
             UnhookGlassBackdrop();
+            AppLog.Flush();
             Lifetime.OnClosed(LaunchFlow.Closed);
         };
         Activated += (_, args) =>
@@ -150,7 +152,7 @@ public sealed partial class MainWindow : Window
         var encoded = SettingsWindowLayout.Encode(f);
         if (encoded == _lastSavedFrame) return;
         _lastSavedFrame = encoded;
-        FilePreferences.Shared.Set(FramePrefKey, encoded);
+        FilePreferences.Shared.Set(FramePrefKey, encoded, defer: !force);
     }
 
     private void HookGlassBackdrop()
@@ -234,6 +236,7 @@ public sealed partial class MainWindow : Window
     internal void DetachForQuit()
     {
         PersistWindowFrame(force: true);
+            FilePreferences.Shared.Flush();
         UnhookGlassBackdrop();
         SystemBackdrop = null;
         DismissSheet();

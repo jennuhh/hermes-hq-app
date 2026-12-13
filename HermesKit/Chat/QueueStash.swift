@@ -191,7 +191,15 @@ import Foundation
             let data = chats.isEmpty ? nil : try? JSONEncoder().encode(FileShape(v: 1, chats: chats))
             self.writer.async {
                 if let data {
-                    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    var folder = file.deletingLastPathComponent()
+                    try? FileManager.default.createDirectory(
+                        at: folder,
+                        withIntermediateDirectories: true,
+                        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+                    )
+                    var values = URLResourceValues()
+                    values.isExcludedFromBackup = true
+                    try? folder.setResourceValues(values)
                     do { try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) } catch {   // [diagnostics]
                         AppLog.swallowed("send", "queue stash file write" , error)
                     }

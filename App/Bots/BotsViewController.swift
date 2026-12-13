@@ -5,6 +5,39 @@
 import SwiftUI
 import UIKit
 
+/// The completion and watchdog belong to a particular pull, never to a list redraw.
+@MainActor final class ListPullCycle {
+    private var generation = 0
+    private weak var scroll: UIScrollView?
+    private var releasePending = false
+
+    func begin(_ scroll: UIScrollView, timeout: TimeInterval = 8) -> Int {
+        generation &+= 1
+        self.scroll = scroll
+        releasePending = false
+        let token = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(token) }
+        return token
+    }
+
+    func finish(_ token: Int) {
+        guard token == generation, let scroll, !releasePending else { return }
+        if scroll.isDragging {
+            releasePending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+                guard let self, token == self.generation else { return }
+                self.releasePending = false
+                self.finish(token)
+            }
+            return
+        }
+        self.scroll = nil
+        scroll.refreshControl?.endRefreshing()
+    }
+
+    func finishCurrent() { finish(generation) }
+}
+
 /// [botslist] Filter › Show and Activity for this run of the app. A gateway switch rebuilds the tabs
 /// (`MainTabController.gatewayDidSwitch`); the filters picked on the list carry over it, as the web list keeps Activity
 /// when its Gateway choice changes (`S/ui-bots/roster-filters.ts`, parity §3 L240). Signing out clears them.
@@ -136,7 +169,14 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     private func currentChatLists() -> ChatLists {
         let shortcuts = (services as? SessionsServices)?.sessionStore?.botShortcutRows ?? []
-        return ChatLists(automatic: Dictionary(grouping: services.sessionsOutsideKeptProjects, by: \.profile),
+        let rows: [SessionSummary]
+        if let app = Self.drawerApp(services), BotChatsPrefs.inUse {
+            // The count on “N more” should agree with what opens, even with background runs enabled.
+            rows = Self.drawerChats(app)
+        } else {
+            rows = services.sessionsOutsideKeptProjects
+        }
+        return ChatLists(automatic: Dictionary(grouping: rows, by: \.profile),
                          shortcuts: Dictionary(grouping: shortcuts, by: \.profile))
     }
     private var groupBlockCount = 0
@@ -152,15 +192,13 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var signatures: [Item: Int] = [:]
     /// The rows wearing the working ring, whose hairlines the list hides.
     private var ringedRows: Set<Item> = []
-    private var refreshStarted: Date?
-    /// Which pull the 8 s fallback belongs to (a second pull must not be ended by the first pull's timer).
-    private var refreshGeneration = 0
+    private let pull = ListPullCycle()
     private var reloadPending = false
     /// The roster changed while the list was off screen; reloaded when it comes back.
     private(set) var needsReload = false
     /// [perf] A reload is waiting for the navigation transition in flight to end (one per transition).
     private var reloadAfterTransition = false
-    // [offline] §4.1: when the skeleton came on show, and whether its 15 s have passed (the slow card).
+    // [offline] §4.1: when the skeleton came on show, and whether the slow delay has passed (the slow card).
     private lazy var slowDelay = HQDelayedShow(after: RosterStateCopy.slowAfter, onShow: { [weak self] in
         guard let self else { return }
         HQAnnounce.say(RosterStateCopy.slowLoad)
@@ -184,6 +222,14 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var muteObserver: UUID?
     /// [all-gateways] Latest multi-gateway roster snapshot when All Gateways Together is active (nil when off).
     private var unifiedRoster: UnifiedGatewayRoster?
+
+    /// Menus and confirmations are presented outside the bot's gateway section.
+    func actionName(for bot: Bot) -> String {
+        guard let id = services.account?.id, let unifiedRoster else { return bot.name }
+        let key = ScopedBotKey(accountId: id, profile: bot.id)
+        return unifiedRoster.botsByWireKey[key.wireKey]?.actionName ?? bot.name
+    }
+
     private var appModel: AppModel? { services as? AppModel }
     private var isAllGatewaysActive: Bool { appModel?.isAllGatewaysActive ?? false }
     /// Settings stream (1x-settings §5): menus, swipes, sections, drag and drop, the + and Settings buttons.
@@ -210,6 +256,20 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         self.inMore = inMore
         super.init(nibName: nil, bundle: nil)
         title = "Bots"
+        if !inMore {
+            services.onBotsChange = { [weak self] in
+                self?.onDataChange?()
+                self?.setNeedsReload()
+                self?.openPendingIfReady()      // [botslist] a pick that waited for the roster
+                for copy in Self.moreCopies.allObjects { copy.openPendingIfReady() }   // [more-bots]
+            }
+            groups?.onGroupsChange = { [weak self] in
+                self?.setNeedsReload()   // [groups] a room changed
+                #if targetEnvironment(macCatalyst)
+                self?.onRoomsChange?()   // [bots-rail] the folded rail's rooms too
+                #endif
+            }
+        }
         // Inline: the large title sits on the bar row beside its buttons (owner: the separate title row put the list too low).
         // [more-bots] A page pushed on More has the bar's own title beside Back, as Jobs there.
         navigationItem.largeTitleDisplayMode = inMore ? .never : .inline
@@ -245,8 +305,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         refresh.addAction(UIAction { [weak self] _ in self?.pulledToRefresh() }, for: .valueChanged)
         collectionView.hqInstallRefresh(refresh)
 
-        // One capsule top right (`S/ui-bots/roster-bar.tsx`): [Filter] [Search] [+]; the field stays folded away
-        // until the magnifier opens it. Settings is in More, as on the web.
+        // One capsule top right. The search field stays folded away until the magnifier opens it.
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.searchBar.placeholder = DeviceWord.isMac ? "Search Bots" : "Search"   // [mac] stress test #66
@@ -266,6 +325,16 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             composeLabel: createLabel,
             composeSymbol: "plus"))
         bar.install()   // [filters-only] Filter stays on the bar, whatever the list (`updateBar`)
+        if usesChatDrawer {
+            // Keep Filter, Search and + in their familiar places. A symbol fits beside the gateway title even
+            // in a narrow list pane, and opens the same chat list when the swipe is assigned to something else.
+            let chats = UIBarButtonItem(image: UIImage(systemName: "bubble.left.and.bubble.right"),
+                                        primaryAction: UIAction { [weak self] _ in self?.openAllChats(of: nil) })
+            chats.accessibilityIdentifier = "bots.all-chats"
+            chats.accessibilityLabel = "All Chats"
+            chats.accessibilityHint = "Shows chats for all bots on the current gateway."
+            navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [chats]
+        }
         // [bots-plus] On the Mac a + is hairline strokes: one weight step heavier, as Jobs' + (#58), so it reads as heavy
         // as the Filter and the magnifier beside it. Nothing changes on the iPhone or iPad.
         if let plus = bar.composeItem { DesktopBars.markThin(plus) }
@@ -297,19 +366,6 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         configureDataSource()
         if inMore {
             Self.moreCopies.add(self)   // [more-bots] the tab's list hears the roster and the rooms, and tells this one
-        } else {
-            services.onBotsChange = { [weak self] in
-                self?.onDataChange?()
-                self?.setNeedsReload()
-                self?.openPendingIfReady()      // [botslist] a pick that waited for the roster
-                for copy in Self.moreCopies.allObjects { copy.openPendingIfReady() }   // [more-bots]
-            }
-            groups?.onGroupsChange = { [weak self] in
-                self?.setNeedsReload()   // [groups] a room changed
-                #if targetEnvironment(macCatalyst)
-                self?.onRoomsChange?()   // [bots-rail] the folded rail's rooms too
-                #endif
-            }
         }
         // A mute set or ended (here, in Bot Info, or by its time running out): the rows' bells.
         muteObserver = BotMuteCenter.shared.observe { [weak self] in self?.setNeedsReload(animated: false) }
@@ -396,7 +452,22 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         super.viewDidAppear(animated)
         PresenceHooks.botsListShown?(self, true)
         if inMore { services.setBotsListShown(true) }
+        prioritizeVisibleDetails()
         schedulePeek()
+    }
+
+    private func prioritizeVisibleDetails() {
+        guard viewIfLoaded?.window != nil, let store = (services as? AppModel)?.botStore, store.phase == .slim else { return }
+        // Diffable applies a new roster on the next layout pass.
+        DispatchQueue.main.async { [weak self, weak store] in
+            guard let self, self.viewIfLoaded?.window != nil else { return }
+            store?.prioritizeVisibleDetails(self.collectionView.indexPathsForVisibleItems.sorted().compactMap { path in
+                switch self.dataSource.itemIdentifier(for: path) {
+                case .row(let id), .tile(let id): return id
+                default: return nil
+                }
+            })
+        }
     }
 
     // MARK: - One-time swipe peek [botslist] (parity §3 L161, docs/spec/3x-botslist.md §6)
@@ -876,7 +947,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                     actions: actions,
                     muted: muted,
                     accountId: item.accountId,
-                    gatewayTag: item.disambiguate ? item.gatewayTitle : nil
+                    gatewayTag: item.gatewayTag
                 )
             }.hqMargins()
             .margins(.all, 0)
@@ -902,7 +973,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                     press: press,
                     muted: muted,
                     accountId: item.accountId,
-                    gatewayTag: item.disambiguate ? item.gatewayTitle : nil
+                    gatewayTag: item.gatewayTag
                 )
             }.hqMargins()
             .margins(.all, 0)
@@ -1102,7 +1173,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             snapshot.appendItems(withChats(results.map { .row($0.id) }, shortcutsOnly: true) + roomResults.map { .room($0.id) })
         } else if bots.isEmpty, showsSkeleton, rooms.isEmpty || kind == .bots {
             sections = []
-            // [offline] §4.1: after 15 s of skeleton the slow card stands over a shorter skeleton.
+            // [offline] §4.1: after a stalled first load the slow card stands over a shorter skeleton.
             if slowShown { snapshot.appendSections([.notice]); snapshot.appendItems([.notice("slow")]) }
             snapshot.appendSections([.loading])
             snapshot.appendItems((0..<(slowShown ? RosterStateCopy.slowSkeletonRows : RosterStateCopy.skeletonRows)).map { .skeleton($0) })
@@ -1212,7 +1283,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         updateEmptyState(bots: bots)
         updateBar()
         updateSubtitle()
-        finishRefreshIfNeeded()
+        prioritizeVisibleDetails()
         if !bots.isEmpty, view.window != nil { schedulePeek() }   // [botslist] the rows may arrive after the list showed
         armSlowTimer(skeleton: snapshot.sectionIdentifiers.contains(.loading))
     }
@@ -1314,11 +1385,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             for (index, session) in picked.shown.enumerated() {
                 let key = id + "\u{1F}" + session.id
                 guard chatRows[key] == nil else { continue }
-                let last = index == picked.shown.count - 1 && (picked.more == 0 || !Self.sessionsListed)
+                let last = index == picked.shown.count - 1 && (picked.more == 0 || !canOpenChats)
                 chatRows[key] = (session, index == 0, last, BotChatsUnder.showsPin(for: session, among: picked.shown))
                 out.append(.chat(key))
             }
-            if picked.more > 0, Self.sessionsListed {
+            if picked.more > 0, canOpenChats {
                 moreCounts[id] = picked.more
                 out.append(.more(id))
             }
@@ -1376,7 +1447,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     private var rosterStates: (any RosterStateServices)? { services as? any RosterStateServices }
 
-    /// §4.1: the skeleton gets 15 s, then the list says the gateway is slow. The old 10 s recheck is gone: the
+    /// §4.1: the skeleton gets a short grace period, then the list says the gateway is slow. The old 10 s recheck is gone: the
     /// connection now calls back (`onConnectionChange`), and a failed load ends on "Couldn’t Load Bots" by itself.
     private func armSlowTimer(skeleton: Bool) {
         slowDelay.update(waiting: skeleton)
@@ -1552,11 +1623,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                             for (index, session) in picked.shown.enumerated() {
                                 let key = scoped.bot.id + "\u{1F}" + session.id
                                 guard chatRows[key] == nil else { continue }
-                                let last = index == picked.shown.count - 1 && (picked.more == 0 || !Self.sessionsListed)
+                                let last = index == picked.shown.count - 1 && (picked.more == 0 || !canOpenChats)
                                 chatRows[key] = (session, index == 0, last, BotChatsUnder.showsPin(for: session, among: picked.shown))
                                 items.append(.chat(key))
                             }
-                            if picked.more > 0, Self.sessionsListed {
+                            if picked.more > 0, canOpenChats {
                                 moreCounts[scoped.bot.id] = picked.more
                                 items.append(.more(scoped.bot.id))
                             }
@@ -1792,8 +1863,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                       markRead: { [weak self] in self?.markRead(bot.id) })
     }
 
-    /// Opens the bot's chat: the chat model is built from cache synchronously, then pushed — at once when it has rows
-    /// to show, else as soon as its first rows land (at most 0.35 s), so the push never slides in blank.
+    /// Push immediately. In-memory rows paint at once while disk and gateway reads run in parallel.
     func open(_ id: String) {
         // [botslist] The pick may come while this list has never been on screen (a launch that lands on Sessions or in a
         // chat; Bot Info › Bot Chat from there): its own rows are then stale or empty, so the bot is looked up in the
@@ -2172,13 +2242,48 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         reload(animated: true)
     }
 
-    /// [Mac UI check 2026-11-13] Whether Sessions is one of the places (Settings › Tabs, or the Mac sidebar's Remove
-    /// from Sidebar). Without it "N more", View Sessions and Bot Info's All Chats are left out: `select(.sessions)`
-    /// landed on Bots and the bot's chip was picked in a Sessions list nobody could see (it stayed picked there).
+    /// The phone and tablet drawer belongs to the current Hermes gateway. Other clients keep the Sessions route.
+    static func drawerApp(_ services: any AppServices) -> AppModel? {
+        guard !DeviceWord.isMac, services.account?.isOpenClaw == false else { return nil }
+        return services as? AppModel
+    }
+
+    /// Chats that can appear in the main drawer list, excluding its separate runs and outside chats views.
+    static func drawerChats(_ app: AppModel) -> [SessionSummary] {
+        let hidden = SessionStrip.phoneHiddenChats(app: app)
+        let store = app.sessionStore
+        let archived = store?.archivedProjects ?? []
+        return app.sessionsOutsideKeptProjects.filter { chat in
+            guard SessionStripRules.isPhoneChat(chat, hidden: hidden), !ChatSource.isMessaging(chat.source) else { return false }
+            // Some background probes use a regular source. The raw row distinguishes these from user chats.
+            if let store, store.showBackgroundRuns, let row = store.row(for: chat.id), row.profile == chat.profile,
+               SessionRules.isBackgroundRun(row) || SessionStore.isScheduledRun(row) { return false }
+            if !archived.isEmpty, let store, archived.contains(store.projectKeyFor(cwd: chat.cwd, profile: chat.profile)) { return false }
+            return true
+        }
+    }
+
+    var usesChatDrawer: Bool { Self.drawerApp(services) != nil }
+    var canOpenChats: Bool { usesChatDrawer || Self.sessionsListed }
     static var sessionsListed: Bool { MainTabController.current.map { $0.controller(for: .sessions) != nil } ?? true }
 
-    /// [chats-under] "N more": Sessions lists the bot's chats, its chip picked (as Bot Info's All Chats does).
-    func openAllChats(of id: String) {
+    /// A nil profile is the bar's All Chats button. “N more” and the row menu stay scoped to their bot.
+    func openAllChats(of id: String?) {
+        #if !targetEnvironment(macCatalyst)
+        if let app = Self.drawerApp(services), let account = app.account?.id {
+            let show: @MainActor () -> Void = { [weak self, weak app] in
+                guard let self, let app, app.account?.id == account, self.viewIfLoaded?.window != nil else { return }
+                self.endSearchForPick()
+                PhoneBotChats.present(from: self, app: app, profile: id)
+            }
+            if searchController.isActive, searchController.presentingViewController != nil {
+                searchController.dismiss(animated: false) { show() }
+            } else {
+                show()
+            }
+            return
+        }
+        #endif
         guard let root = MainTabController.current, Self.sessionsListed else { return }
         Haptics.play(.soft)
         root.select(.sessions)
@@ -2248,28 +2353,18 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     }
 
     private func pulledToRefresh() {
-        refreshStarted = Date()
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        services.refreshBots()
         if isAllGatewaysActive { appModel?.gatewayPool.refreshAll() }
-        BotFaces.shared.refreshAll()       // [photoheads] a pull also looks at the bots' pictures again
-        // Never spin forever if the roster doesn't answer.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self, self.refreshGeneration == generation else { return }
-            self.endRefreshing()
+        let generation = pull.begin(collectionView)
+        if let store = (services as? AppModel)?.botStore {
+            Task { [weak self] in
+                await store.refresh()
+                self?.pull.finish(generation)
+            }
+        } else {
+            services.refreshBots()
+            pull.finish(generation)
         }
-    }
-
-    private func finishRefreshIfNeeded() {
-        guard let started = refreshStarted else { return }
-        let wait = max(0, 0.6 - Date().timeIntervalSince(started))
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.endRefreshing() }
-    }
-
-    private func endRefreshing() {
-        refreshStarted = nil
-        if collectionView.refreshControl?.isRefreshing == true { collectionView.refreshControl?.endRefreshing() }
+        BotFaces.shared.refreshAll()
     }
 
     func showAccount() {
@@ -2385,7 +2480,17 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                             self?.open(scoped.bot.id)
                         }
                     }
-                    return UIMenu(title: "\(scoped.bot.name) · \(scoped.gatewayTitle)", children: [open])
+                    var actions = [open]
+                    if self?.usesChatDrawer == true, !scoped.bot.hidden {
+                        actions.append(UIAction(title: "View Chats", image: UIImage(systemName: "bubble.left.and.bubble.right")) { [weak self] _ in
+                            guard let self, let appModel = self.appModel else { return }
+                            appModel.focusGatewayForUnifiedOpen(accountId: scoped.accountId, from: self) { [weak self] in
+                                guard self?.services.account?.id == scoped.accountId else { return }
+                                self?.openAllChats(of: scoped.bot.id)
+                            }
+                        })
+                    }
+                    return UIMenu(title: scoped.actionName, children: actions)
                 }
             }
         }

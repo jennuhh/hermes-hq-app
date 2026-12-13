@@ -12,6 +12,46 @@ private func look(_ scale: Int = 100, skin: String = "midnight") -> ThemeSet {
 }
 
 @Suite struct ThemeReviewTests {
+    @Test func nativeChatCachesFollowThemeChangesOnBothSides() throws {
+        let cache = ChatStyleCache()
+        for id in ["nous", "oc-phosphor", "oc-claw", "cyberpunk", "github", "oc-crt", "nous"] {
+            let side = try #require(SkinCatalog.side(of: id))
+            let state = ThemeState(skinID: id, side: side)
+            ThemeTable.$testSet.withValue(ThemeResolver.resolve(state)) {
+                let body = cache.style(for: .large).body
+                #expect(body.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) == state.skin.usesMonospacedUI, "\(id)")
+            }
+        }
+
+        func tag(_ state: ThemeState) -> String {
+            ThemeTable.$testSet.withValue(ThemeResolver.resolve(state)) { ThemeTable.layoutTag }
+        }
+        #expect(tag(.default).isEmpty)
+        #expect(tag(ThemeState(skinID: "github")) == tag(.default), "palette-only changes share layouts")
+        #expect(tag(ThemeState(skinID: "paper")) != tag(.default), "links gain an underline")
+        #expect(tag(ThemeState(plainReplies: true)) != tag(.default), "plain replies use the full width")
+    }
+
+    @MainActor @Test func hermesDesktopThemesSkipOpenClawGateways() {
+        func row(_ id: String, kind: GatewayAccount.Kind, current: Bool = false) -> GatewayAccountRow {
+            let account = GatewayAccount(id: id, baseURL: URL(string: "https://example.com")!, kind: kind, username: nil, label: id)
+            return GatewayAccountRow(id: id, account: account, title: id, subtitle: "", label: nil, hostAndPort: "example.com",
+                                     accountName: "", isCurrent: current, hasSession: true, news: 0)
+        }
+        let claw = row("claw", kind: .openclaw)
+        let rows = [row("first", kind: .password), claw, row("current", kind: .nous, current: true)]
+        #expect(DesktopThemeInstall.targets(rows).map(\.id) == ["current", "first"])
+        #expect(DesktopThemeInstall.targets([claw]).isEmpty)
+
+        let model = DesktopThemeInstallerModel(services: nil)
+        model.makeCall = { _ in
+            Issue.record("The Hermes desktop installer must never contact an OpenClaw gateway.")
+            return nil
+        }
+        model.add(claw)
+        #expect(model.phase(claw) == .idle)
+    }
+
     /// UI Scale is applied once: a size read back from a themed font is not multiplied again.
     @Test func uiScaleIsAppliedOnce() {
         func ratios(_ scale: Int) -> [CGFloat] {

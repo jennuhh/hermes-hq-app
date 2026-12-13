@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Hermes.Core.Net;
+using Hermes.Core.Transcripts;
 
 namespace Hermes.Core.Artifacts;
 
@@ -86,27 +87,42 @@ public static class ArtifactReads
 }
 
 /// A picture on another site (HermesKit/Net/RemoteImageFetch.swift): https only, from a public host, no gateway
-/// credentials or cookies, an image, 16 MiB at most, five https redirects at most. Anything else is refused and the
-/// tile offers Open.
+/// credentials or cookies, no proxy, DNS validated once inside `ConnectCallback`, a raster image (no SVG), 16 MiB at
+/// most, five https redirects at most. Anything else is refused and the tile offers Open.
 public static class RemoteImageFetch
 {
     public const int MaxRedirects = 5;
     public const int MaxBytes = 16 << 20;
-    private static readonly HttpClient Http = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(15),
-    }) { Timeout = TimeSpan.FromSeconds(30) };
+    internal static SocketsHttpHandler CreateDefaultHandler() =>
+        PublicHostPolicy.CreatePublicSocketsHandler(
+            connectTimeout: TimeSpan.FromSeconds(15),
+            onRefused: reason => new RemoteImageRefusedException(reason));
 
-    public static async Task<byte[]> FetchAsync(string raw, CancellationToken ct = default)
+    private static readonly HttpClient Http = new(CreateDefaultHandler()) { Timeout = TimeSpan.FromSeconds(30) };
+
+    public static Task<byte[]> FetchAsync(string raw, CancellationToken ct = default) =>
+        FetchCoreAsync(raw, Http, ct);
+
+    /// Injectable handler seam for unit tests (keeps policy enforcement active without touching global state).
+    internal static async Task<byte[]> FetchAsync(string raw, HttpMessageHandler handler, CancellationToken ct = default)
     {
-        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) || url.Scheme != "https") throw new RemoteImageRefusedException("not https");
+        using var client = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+        return await FetchCoreAsync(raw, client, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> FetchCoreAsync(string raw, HttpClient client, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) || !string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            throw new RemoteImageRefusedException("not https");
         for (var hops = 0; ; hops++)
         {
-            if (!await IsPublicAsync(url, ct).ConfigureAwait(false)) throw new RemoteImageRefusedException("not a public host");
+            if (!PublicHostPolicy.PublicHttps(url)) throw new RemoteImageRefusedException("not a public host");
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Accept.ParseAdd("image/*");
             HttpResponseMessage response;
-            try { response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false); }
+            try { response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false); }
+            catch (RemoteImageRefusedException) { throw; }
+            catch (HttpRequestException e) when (e.InnerException is RemoteImageRefusedException refused) { throw refused; }
             catch (HttpRequestException e) { throw new RemoteImageRefusedException(e.Message); }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new RemoteImageRefusedException("timed out"); }
             using (response)
@@ -114,12 +130,16 @@ public static class RemoteImageFetch
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } next)
                 {
                     url = next.IsAbsoluteUri ? next : new Uri(url, next);
-                    if (hops + 1 > MaxRedirects || url.Scheme != "https") throw new RemoteImageRefusedException("redirect refused");
+                    if (hops + 1 > MaxRedirects || !PublicHostPolicy.PublicHttps(url))
+                        throw new RemoteImageRefusedException("redirect refused");
                     continue;
                 }
                 if (!response.IsSuccessStatusCode) throw new RemoteImageRefusedException($"status {(int)response.StatusCode}");
                 var type = response.Content.Headers.ContentType?.MediaType ?? "";
-                if (!type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) throw new RemoteImageRefusedException("not an image");
+                if (!type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                    || type.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase)
+                    || type.Contains("svg", StringComparison.OrdinalIgnoreCase))
+                    throw new RemoteImageRefusedException("not an image");
                 if (response.Content.Headers.ContentLength > MaxBytes) throw new RemoteImageRefusedException("too large");
                 await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var memory = new MemoryStream();
@@ -135,30 +155,21 @@ public static class RemoteImageFetch
         }
     }
 
-    /// The host is on the public internet: every address it resolves to is (no loopback, private, link-local or
-    /// carrier-grade NAT addresses: a picture never reaches into the owner's own network).
+    /// The host is on the public internet: https, public host spelling, and every address it resolves to is public
+    /// (delegated to `PublicHostPolicy`).
     public static async Task<bool> IsPublicAsync(Uri url, CancellationToken ct = default)
     {
+        if (!PublicHostPolicy.PublicHttps(url)) return false;
+        var host = url.IdnHost.Trim('[', ']').TrimEnd('.');
         IPAddress[] addresses;
-        if (IPAddress.TryParse(url.IdnHost.Trim('[', ']'), out var literal)) addresses = [literal];
+        if (IPAddress.TryParse(host, out var literal)) addresses = [literal];
         else
         {
-            if (url.IdnHost.Equals("localhost", StringComparison.OrdinalIgnoreCase) || !url.IdnHost.Contains('.')) return false;
-            try { addresses = await Dns.GetHostAddressesAsync(url.IdnHost, ct).ConfigureAwait(false); }
+            try { addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false); }
             catch (SocketException) { return false; }
         }
-        return addresses.Length > 0 && addresses.All(IsPublic);
+        return addresses.Length > 0 && addresses.All(PublicHostPolicy.PublicAddress);
     }
 
-    public static bool IsPublic(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (IPAddress.IsLoopback(address)) return false;
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-            return !(address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast || address.Equals(IPAddress.IPv6None)
-                     || (address.GetAddressBytes()[0] & 0xFE) == 0xFC);
-        var b = address.GetAddressBytes();
-        return !(b[0] == 0 || b[0] == 10 || b[0] == 127 || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] is >= 16 and <= 31)
-                 || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] is >= 64 and <= 127) || b[0] >= 224);
-    }
+    public static bool IsPublic(IPAddress address) => PublicHostPolicy.PublicAddress(address);
 }

@@ -689,7 +689,7 @@ struct GPTLiveControllerTests {
         talk.exchangeLive = { _, sdp, history in
             box.exchanged.append(sdp)
             seeds.append(history.array?.count ?? 0)
-            if seeds.count == 1 { throw VoiceFailure(reason: "GPT-Live session creation failed (400)", detail: nil) }
+            if seeds.count == 1 { throw VoiceFailure(reason: "context_length_exceeded", detail: "HTTP 502") }
             return "v=0\r\nanswer"
         }
         let chat = FakeTalkChat()
@@ -781,6 +781,26 @@ struct GPTLiveControllerTests {
         FixtureTalkCapture.script = TalkFixtureStep.parse("hold")
         FixtureTalkCapture.permission = "granted"
         FixtureTalkCapture.startDelay = 0.02
+    }
+
+    @Test func authenticationNeverRetriesEvenWithLongHistory() async {
+        let (talk, box) = make(exchange: .failure(VoiceFailure(reason: "Unauthorized", detail: "HTTP 401")))
+        standardMicrophone()
+        let chat = FakeTalkChat()
+        chat.history = (0..<45).map { (false, "turn \($0)") }
+        talk.setFront(chat, onScreen: true)
+        talk.start(in: chat, name: "Ivy")
+        #expect(await waitUntil { !box.exchanged.isEmpty && talk.debugSnapshot["engine"] as? String == "chained" })
+        #expect(box.exchanged.count == 1)
+        await talk.resetForTests()
+    }
+
+    @Test func onlyRecognizedContextFailuresRetry() {
+        #expect(TalkController.rejectsSeed(LiveVoiceError.refused(status: 413, detail: "Payload too large")))
+        #expect(TalkController.rejectsSeed(VoiceFailure(reason: "History too long", detail: "HTTP 400")))
+        #expect(!TalkController.rejectsSeed(VoiceFailure(reason: "Bad offer", detail: "HTTP 400")))
+        #expect(!TalkController.rejectsSeed(VoiceFailure(reason: "History too long", detail: "HTTP 429")))
+        #expect(!TalkController.rejectsSeed(URLError(.notConnectedToInternet)))
     }
 
     @Test func aRefusedSessionFallsBackToTheStandardEngine() async throws {

@@ -20,10 +20,11 @@ public static partial class PublicHostPolicy
     {
         if (url is null || !url.IsAbsoluteUri || !string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase)
             || url.UserInfo.Length > 0) return false;
-        var host = url.IdnHost.ToLowerInvariant();
+        var host = url.IdnHost.TrimEnd('.').ToLowerInvariant();
         if (host.Length == 0 || !host.Contains('.') || host.Contains(':') || url.HostNameType == UriHostNameType.IPv6) return false;
         if (LocalSuffixes.Any(s => host.EndsWith(s, StringComparison.Ordinal))) return false;
         var labels = host.Split('.');
+        if (labels.Any(l => l.Length == 0)) return false;
         // A numeric last label is an address, never a name (127.1, 0x7f.1, 10.0.1): only a plain dotted quad is read.
         if (!NumericLabel().IsMatch(labels[^1])) return true;
         var octets = labels
@@ -32,8 +33,19 @@ public static partial class PublicHostPolicy
         return labels.Length == 4 && octets.Length == 4 && PublicAddress(octets);
     }
 
+    /// True if `host` is a non-local, multi-label DNS name (not single-label, not `.local`/`.localhost`/`.internal`/`.home.arpa`/`.ts.net`).
+    public static bool IsPublicHostName(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        var trimmed = host.TrimEnd('.').ToLowerInvariant();
+        if (trimmed.Length == 0 || !trimmed.Contains('.') || trimmed.Contains(':')) return false;
+        if (LocalSuffixes.Any(s => trimmed.EndsWith(s, StringComparison.Ordinal))) return false;
+        return !trimmed.Split('.').Any(l => l.Length == 0);
+    }
+
     /// A globally routable address (4 or 16 bytes): never loopback, private, CGNAT/Tailscale, link-local, ULA, multicast,
-    /// documentation or reserved space. IPv4-mapped, NAT64 and 6to4 addresses are judged by their IPv4.
+    /// NAT64 (`64:ff9b::/96` and `64:ff9b:1::/48`), 6to4 (`2002::/16`), Teredo (`2001::/32`), IPv4-compatible (`::a.b.c.d`),
+    /// documentation or reserved space. IPv4-mapped (`::ffff:a.b.c.d`) addresses are judged by their IPv4.
     public static bool PublicAddress(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length == 4)
@@ -45,17 +57,116 @@ public static partial class PublicHostPolicy
         }
         if (bytes.Length != 16) return false;
         var v4 = bytes[12..];
-        if (!bytes[..10].ContainsAnyExcept((byte)0) && ((bytes[10] == 0xff && bytes[11] == 0xff) || (bytes[10] == 0 && bytes[11] == 0)))
-            return (bytes[10] == 0xff || v4[0] != 0) && PublicAddress(v4);   // ::ffff:a.b.c.d and ::a.b.c.d; :: and ::1 aren't
-        if (bytes[..12].SequenceEqual(new byte[] { 0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 })) return PublicAddress(v4);   // NAT64
-        if (bytes[0] == 0x20 && bytes[1] == 0x02) return PublicAddress(bytes[2..6]);   // 6to4
+        // IPv4-mapped IPv6 (::ffff:a.b.c.d): judge by embedded IPv4.
+        if (!bytes[..10].ContainsAnyExcept((byte)0) && bytes[10] == 0xff && bytes[11] == 0xff)
+            return PublicAddress(v4);
+        // Unspecified (::), loopback (::1), and deprecated IPv4-compatible IPv6 (::a.b.c.d, ::/96).
+        if (!bytes[..12].ContainsAnyExcept((byte)0)) return false;
+        // RFC 2765 IPv4-translated (::ffff:0:0:0/96).
+        if (!bytes[..8].ContainsAnyExcept((byte)0) && bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)
+            return false;
+        // NAT64 well-known prefix (64:ff9b::/96) and local-use NAT64 prefix (64:ff9b:1::/48).
+        if (bytes[0] == 0 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b)
+        {
+            if (!bytes[4..12].ContainsAnyExcept((byte)0)) return false;
+            if (bytes[4] == 0 && bytes[5] == 0x01) return false;
+        }
+        // 6to4 (2002::/16) and Teredo (2001::/32).
+        if (bytes[0] == 0x20 && bytes[1] == 0x02) return false;
+        if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00) return false;
         var (x, y) = (bytes[0], bytes[1]);
         return !((x & 0xfe) == 0xfc || (x == 0xfe && (y & 0x80) == 0x80) || x == 0xff
                  || (x == 0x20 && y == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8)
+                 || (x == 0x20 && y == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x02 && bytes[4] == 0x00 && bytes[5] == 0x00)
                  || (x == 0x01 && y == 0 && !bytes[2..8].ContainsAnyExcept((byte)0)));
     }
 
     public static bool PublicAddress(IPAddress address) => PublicAddress(address.GetAddressBytes());
+
+    /// Shared hardened `SocketsHttpHandler` for fetching untrusted public HTTPS resources: disables proxy and redirects,
+    /// strips cookies/credentials, resolves DNS once inside `ConnectCallback`, validates EVERY returned IP with
+    /// `PublicAddress`, and opens the TCP socket directly to the validated IP addresses (eliminating DNS rebinding TOCTOU).
+    public static SocketsHttpHandler CreatePublicSocketsHandler(
+        TimeSpan? connectTimeout = null,
+        int? maxConnectionsPerServer = null,
+        Func<string, Exception>? onRefused = null) =>
+        CreatePublicSocketsHandler(connectTimeout, maxConnectionsPerServer, resolve: null, connect: null, onRefused: onRefused);
+
+    internal static SocketsHttpHandler CreatePublicSocketsHandler(
+        TimeSpan? connectTimeout,
+        int? maxConnectionsPerServer,
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolve,
+        Func<IPAddress[], int, CancellationToken, ValueTask<Stream>>? connect,
+        Func<string, Exception>? onRefused)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            Credentials = null,
+            PreAuthenticate = false,
+            ConnectTimeout = connectTimeout ?? TimeSpan.FromSeconds(15),
+        };
+        if (maxConnectionsPerServer is { } max)
+            handler.MaxConnectionsPerServer = max;
+        handler.ConnectCallback = (context, ct) => ConnectPublicAsync(context, ct, resolve, connect, onRefused);
+        return handler;
+    }
+
+    internal static async ValueTask<Stream> ConnectPublicAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken ct,
+        Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null,
+        Func<IPAddress[], int, CancellationToken, ValueTask<Stream>>? connect = null,
+        Func<string, Exception>? onRefused = null)
+    {
+        Exception Refused(string reason) => onRefused?.Invoke(reason) ?? new HttpRequestException(reason);
+
+        var rawHost = context.DnsEndPoint.Host;
+        var trimmed = rawHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant();
+        if (trimmed.Length == 0)
+            throw Refused("not a public host");
+
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(trimmed, out var literal))
+        {
+            addresses = [literal];
+        }
+        else
+        {
+            if (!IsPublicHostName(trimmed))
+                throw Refused("not a public host");
+            try
+            {
+                addresses = resolve != null
+                    ? await resolve(trimmed, ct).ConfigureAwait(false)
+                    : await Dns.GetHostAddressesAsync(trimmed, ct).ConfigureAwait(false);
+            }
+            catch (SocketException)
+            {
+                throw Refused("host could not be resolved");
+            }
+        }
+
+        if (addresses.Length == 0 || !addresses.All(PublicAddress))
+            throw Refused("peer is not public");
+
+        if (connect != null)
+            return await connect(addresses, context.DnsEndPoint.Port, ct).ConfigureAwait(false);
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(addresses, context.DnsEndPoint.Port, ct).ConfigureAwait(false);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 
     /// A public https URL whose host resolves, on this PC, only to public addresses (a LAN or split-horizon name is never
     /// fetched).

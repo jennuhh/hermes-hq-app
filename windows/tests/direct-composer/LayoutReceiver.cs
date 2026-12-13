@@ -143,12 +143,13 @@ class Context(TextBox editor)
     public List<Func<KeyRoutedEventArgs, bool>> ComposerKeys = [];
     public Action<string?> SetModelChip = _ => throw new Exception("not wired");
     public Action? SendHandler => null;
+    public Action Submit => () => throw new Exception("submit");
 }
 class Drawer { public bool IsOpen => false; public object? Marked => null; public void Move(int _) => throw new Exception(); public void Close() => throw new Exception(); }
 class Memo { public bool HasDraft => false; public bool PrimarySend() => throw new Exception(); }
 class Session { public Task StopAsync() => throw new Exception("stop"); }
 class ViewModel { public bool Busy => false; public Session Session => new(); }
-class Chat { public object? Options; public bool QueuesNextSend { get => false; set => throw new Exception(); } public Chat Queue => this; public void Send(string _, bool queue) => throw new Exception("queue"); }
+class Chat { public object? Options; public Chat Queue => this; public void WithAlternateSend(Action send) => throw new Exception("queue"); }
 static class ComposerText { public static string SendText(string s) => s.Trim(); }
 
 partial class Row

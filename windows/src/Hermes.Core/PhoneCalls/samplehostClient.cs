@@ -12,6 +12,8 @@ public interface IsamplehostApi
     Task<IReadOnlyList<samplehostNumber>> AllPhoneNumbersAsync(string apiKey, CancellationToken ct = default);
     Task<IReadOnlyList<samplehostAssistant>> AssistantsAsync(string apiKey, CancellationToken ct = default);
     Task<samplehostAssistant> CreateAssistantAsync(string apiKey, string name, string ownerName, string? voice = null, CancellationToken ct = default);
+    Task<samplehostAssistant> CreateDedicatedAssistantAsync(string apiKey, string name, string ownerName, string? voice,
+        string requestId, CancellationToken ct = default) => CreateAssistantAsync(apiKey, name, ownerName, voice, ct);
     Task<samplehostAssistantDetail?> AssistantAsync(string apiKey, string assistantId, CancellationToken ct = default);
     Task UpdateTelephonyAsync(string apiKey, string assistantId, bool enabled, CancellationToken ct = default);
     Task MatchRecordingAsync(string apiKey, string assistantId, bool recordCalls, CancellationToken ct = default);
@@ -19,8 +21,16 @@ public interface IsamplehostApi
     Task<string?> ConversationIdAsync(string apiKey, string callControlId, CancellationToken ct = default);
     Task<IReadOnlyList<samplehostMessage>> MessagesAsync(string apiKey, string conversationId, CancellationToken ct = default);
     Task<samplehostConversationInsight?> ConversationSummaryAsync(string apiKey, string conversationId, CancellationToken ct = default);
-    Task DeliverAnswerAsync(string apiKey, string conversationId, string toolCallId, string answer, CancellationToken ct = default);
-    Task SendOwnerMessageAsync(string apiKey, string conversationId, string text, CancellationToken ct = default);
+    Task DeliverAnswerAsync(string apiKey, string callControlId, string toolCallId, string answer, CancellationToken ct = default);
+    Task DeliverAnswerAsync(string apiKey, string callControlId, IReadOnlyList<string> toolCallIds,
+        string answer, string commandId, CancellationToken ct = default) =>
+        DeliverAnswerAsync(apiKey, callControlId, toolCallIds[0], answer, ct);
+    Task SendOwnerMessageAsync(string apiKey, string callControlId, string text, CancellationToken ct = default);
+    Task SendOwnerMessageAsync(string apiKey, string callControlId, string text, string commandId, CancellationToken ct = default) =>
+        SendOwnerMessageAsync(apiKey, callControlId, text, ct);
+    Task HangupAsync(string apiKey, string callControlId, string commandId, CancellationToken ct = default) =>
+        HangupAsync(apiKey, callControlId, ct);
+    bool SupportsMediaControls => false;
     Task SetMuteAsync(string apiKey, string callControlId, bool muted, CancellationToken ct = default);
     Task SetHoldAsync(string apiKey, string callControlId, bool onHold, CancellationToken ct = default);
     Task HangupAsync(string apiKey, string callControlId, CancellationToken ct = default);
@@ -66,7 +76,7 @@ public interface IsamplehostApi
 
     Task<samplehostNumber> AssignNumberConnectionAsync(
         string apiKey,
-        string numberId,
+        samplehostNumber expected,
         string connectionId,
         CancellationToken ct = default) =>
         throw new NotSupportedException("AssignNumberConnectionAsync is not implemented by this IsamplehostApi.");
@@ -117,6 +127,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             _http = new HttpClient(new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseCookies = false,
                 ConnectTimeout = TimeSpan.FromSeconds(15),
             })
             { Timeout = TimeSpan.FromSeconds(25) };
@@ -138,28 +149,44 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
             && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrEmpty(uri.Host)
-            && uri.Host.Contains('.', StringComparison.Ordinal);
+            && uri.Host.Contains('.', StringComparison.Ordinal)
+            && !uri.Host.EndsWith('.') && !uri.Host.Contains("..", StringComparison.Ordinal)
+            && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 && uri.Port > 0;
+    }
+
+    private static samplehostException Incomplete() =>
+        new(samplehostErrorKind.InvalidResponse, "samplehost returned an incomplete response. Refresh and try again.");
+
+    // An incomplete inventory must not be mistaken for an empty account.
+    private async Task<IReadOnlyList<JsonNode?>> PagesAsync(string apiKey, string path, CancellationToken ct,
+        int size = 250, int maxPages = 100, bool newestOnly = false)
+    {
+        var items = new List<JsonNode?>();
+        for (var page = 1; ; page++)
+        {
+            var query = $"?page[size]={size}" + (page == 1 ? "" : $"&page[number]={page}");
+            var json = await SendJsonAsync(apiKey, HttpMethod.Get, path + query, null, null, ct);
+            var data = json.Arr("data") ?? throw Incomplete();
+            items.AddRange(data);
+            var total = json.Obj("meta").Int("total_pages") ?? 1;
+            if (page >= total || (newestOnly && page >= maxPages)) return items;
+            if (data.Count == 0 || page >= maxPages) throw Incomplete();
+        }
     }
 
     public async Task<IReadOnlyList<samplehostNumber>> PhoneNumbersAsync(string apiKey, CancellationToken ct = default)
-    {
-        var json = await SendJsonAsync(apiKey, HttpMethod.Get, "phone_numbers?page[size]=250", null, null, ct);
-        return ParseNumbers(json.Arr("data"))
+        => (await AllPhoneNumbersAsync(apiKey, ct))
             .Where(n => n.Status == null || string.Equals(n.Status, "active", StringComparison.OrdinalIgnoreCase))
             .ToList();
-    }
 
     public async Task<IReadOnlyList<samplehostNumber>> AllPhoneNumbersAsync(string apiKey, CancellationToken ct = default)
-    {
-        var json = await SendJsonAsync(apiKey, HttpMethod.Get, "phone_numbers?page[size]=250", null, null, ct);
-        return ParseNumbers(json.Arr("data"));
-    }
+        => ParseNumbers(await PagesAsync(apiKey, "phone_numbers", ct));
 
     public async Task<IReadOnlyList<samplehostAssistant>> AssistantsAsync(string apiKey, CancellationToken ct = default)
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get, "ai/assistants", null, null, ct);
         var list = new List<samplehostAssistant>();
-        foreach (var item in json.Arr("data") ?? [])
+        foreach (var item in json.Arr("data") ?? throw Incomplete())
         {
             var id = item.Text("id");
             if (id == null) continue;
@@ -168,24 +195,27 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         return list;
     }
 
-    public async Task<samplehostAssistant> CreateAssistantAsync(string apiKey, string name, string ownerName, string? voice = null, CancellationToken ct = default)
+    public Task<samplehostAssistant> CreateAssistantAsync(string apiKey, string name, string ownerName, string? voice = null, CancellationToken ct = default)
+        => CreateDedicatedAssistantAsync(apiKey, name, ownerName, voice, Guid.NewGuid().ToString(), ct);
+
+    public async Task<samplehostAssistant> CreateDedicatedAssistantAsync(string apiKey, string name, string ownerName, string? voice,
+        string requestId, CancellationToken ct = default)
     {
         var body = new JsonObject
         {
             ["name"] = string.IsNullOrWhiteSpace(name) ? PhoneAskOwner.AssistantName : name.Trim(),
-            ["model"] = "meta-llama/Meta-Llama-3.1-70B-Instruct",
             ["instructions"] = PhoneAskOwner.Instructions(ownerName),
             ["greeting"] = PhoneAskOwner.StoredGreeting,
             ["enabled_features"] = new JsonArray("telephony"),
             ["transcription"] = PhoneAskOwner.RecommendedTranscription(),
             ["interruption_settings"] = PhoneAskOwner.RecommendedInterruption(),
             ["telephony_settings"] = PhoneAskOwner.RecommendedTelephony(recording: false),
-            ["tools"] = new JsonArray(PhoneAskOwner.ToolDefinition()),
         };
         if (!string.IsNullOrWhiteSpace(voice))
             body["voice_settings"] = new JsonObject { ["voice"] = voice.Trim() };
 
-        var json = await SendJsonAsync(apiKey, HttpMethod.Post, "ai/assistants", body, null, ct);
+        var json = await SendJsonAsync(apiKey, HttpMethod.Post, "ai/assistants", body,
+            new Dictionary<string, string> { ["Idempotency-Key"] = requestId }, ct);
         var data = json.Obj("data") ?? json as JsonObject;
         var id = data.Text("id") ?? throw new samplehostException(samplehostErrorKind.InvalidResponse, "samplehost did not return an assistant id.");
         return new samplehostAssistant(id, data.Text("name") ?? name, data.Text("model"), data.Obj("voice_settings").Text("voice"));
@@ -195,7 +225,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get, $"ai/assistants/{Uri.EscapeDataString(assistantId)}", null, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
-        if (data?.Text("id") is not { } id) return null;
+        if (data?.Text("id") is not { } id || id != assistantId) throw Incomplete();
         var features = (data.Arr("enabled_features") ?? []).Select(J.AsString).OfType<string>().ToList();
         var featureSet = features.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var telephony = data.Obj("telephony_settings");
@@ -207,7 +237,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             Id: id,
             Name: data.Text("name") ?? "Phone Assistant",
             Model: data.Text("model"),
-            TelephonyEnabled: featureSet.Contains("telephony") || telephony != null,
+            TelephonyEnabled: featureSet.Contains("telephony") && telephony != null,
             RecordingEnabled: recording,
             Voice: data.Obj("voice_settings").Text("voice"),
             TranscriptionModel: data.Obj("transcription").Text("model"),
@@ -221,69 +251,42 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             TelephonySettingsJson: telephony?.ToJsonString());
     }
 
-    public Task UpdateTelephonyAsync(string apiKey, string assistantId, bool enabled, CancellationToken ct = default)
+    public async Task UpdateTelephonyAsync(string apiKey, string assistantId, bool enabled, CancellationToken ct = default)
     {
-        var body = new JsonObject
-        {
-            ["enabled_features"] = enabled ? new JsonArray("telephony") : new JsonArray(),
-        };
-        return SendJsonAsync(apiKey, HttpMethod.Post, $"ai/assistants/{Uri.EscapeDataString(assistantId)}", body, null, ct);
+        var detail = await AssistantAsync(apiKey, assistantId, ct) ?? throw Incomplete();
+        if (detail.TelephonyEnabled == enabled) return;
+        var features = new JsonArray();
+        foreach (var item in detail.EnabledFeatures ?? [])
+            if (!string.Equals(item, "telephony", StringComparison.OrdinalIgnoreCase)) features.Add(item);
+        if (enabled) features.Add("telephony");
+        await SendJsonAsync(apiKey, HttpMethod.Post, $"ai/assistants/{Uri.EscapeDataString(assistantId)}",
+            new JsonObject { ["enabled_features"] = features }, null, ct);
+    }
+
+    private static void SetRecording(JsonObject telephony, bool enabled)
+    {
+        if (telephony["recording_settings"] is JsonObject settings) settings["enabled"] = enabled;
+        else telephony["recording_settings"] = new JsonObject { ["enabled"] = enabled };
     }
 
     public async Task MatchRecordingAsync(string apiKey, string assistantId, bool recordCalls, CancellationToken ct = default)
     {
-        JsonObject? telephony = null;
-        try
-        {
-            var detail = await AssistantAsync(apiKey, assistantId, ct);
-            if (detail?.TelephonySettingsJson is { Length: > 0 } raw)
-                telephony = J.Parse(raw) as JsonObject;
-        }
-        catch (samplehostException) { }
-
-        telephony ??= new JsonObject();
-        var rec = telephony["recording_settings"] as JsonObject ?? new JsonObject();
-        rec["enabled"] = recordCalls;
-        telephony["recording_settings"] = rec;
-        telephony["recording_enabled"] = recordCalls;
-        var body = new JsonObject { ["telephony_settings"] = telephony };
-        await SendJsonAsync(apiKey, HttpMethod.Post, $"ai/assistants/{Uri.EscapeDataString(assistantId)}", body, null, ct);
-    }
-
-    /// Prepares the assistant before dialing: guarantees `recording_settings.enabled` matches `recording` (failing
-    /// strictly if it cannot), and upgrades suboptimal call quality settings on a best-effort basis.
-    public async Task PrepareAssistantForCallAsync(string apiKey, string assistantId, bool recording, CancellationToken ct = default)
-    {
-        var detail = await AssistantAsync(apiKey, assistantId, ct)
-            ?? throw new samplehostException(samplehostErrorKind.NotFound, "The chosen assistant isn’t on this samplehost account.", 404);
-        if (detail.TelephonySettingsJson == null)
-            throw new samplehostException(samplehostErrorKind.HttpError, "The assistant has no telephony settings. Turn on telephony for it in the samplehost portal.");
-
-        var needsRecording = detail.RecordingEnabled != recording;
-        var needsQuality = detail.CallQualityIssues.Count > 0;
-        if (!needsRecording && !needsQuality) return;
-
-        if (needsQuality)
-        {
-            try
-            {
-                await ApplyOptimizationAsync(apiKey, detail, assistantId, recording, ct);
-                return;
-            }
-            catch (samplehostException) when (!needsRecording)
-            {
-                return;
-            }
-            catch (samplehostException) { }
-        }
-
-        var telephony = J.Parse(detail.TelephonySettingsJson) as JsonObject ?? new JsonObject();
-        var rec = telephony["recording_settings"] as JsonObject ?? new JsonObject();
-        rec["enabled"] = recording;
-        telephony["recording_settings"] = rec;
+        var detail = await AssistantAsync(apiKey, assistantId, ct) ?? throw Incomplete();
+        if (!detail.TelephonyEnabled || detail.TelephonySettingsJson == null ||
+            J.Parse(detail.TelephonySettingsJson) is not JsonObject telephony)
+            throw new samplehostException(samplehostErrorKind.HttpError, "Enable telephony on this assistant or choose another one.");
+        if (detail.RecordingEnabled == recordCalls) return;
+        SetRecording(telephony, recordCalls);
         await SendJsonAsync(apiKey, HttpMethod.Post, $"ai/assistants/{Uri.EscapeDataString(assistantId)}",
             new JsonObject { ["telephony_settings"] = telephony }, null, ct);
+        var verified = await AssistantAsync(apiKey, assistantId, ct);
+        if (verified?.TelephonyEnabled != true || verified.TelephonySettingsJson == null || verified.RecordingEnabled != recordCalls)
+            throw new samplehostException(samplehostErrorKind.InvalidResponse, "samplehost didn’t confirm the recording preference. Check your assistant.");
     }
+
+    // Never change speech, interruption, model or greeting settings just to make a call.
+    public Task PrepareAssistantForCallAsync(string apiKey, string assistantId, bool recording, CancellationToken ct = default)
+        => MatchRecordingAsync(apiKey, assistantId, recording, ct);
 
     /// Upgrades an existing assistant with fluid telephony defaults (`deepgram/flux`, `aicoustics` noise suppression,
     /// `greeting_delay_ms: 400`, `interruption_settings`, `user_idle_reply_secs: 5`) while preserving existing
@@ -308,14 +311,11 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         telephony["time_limit_secs"] = PhoneLimits.MaxCallSeconds;
         telephony["user_idle_timeout_secs"] = 180;
         telephony["user_idle_reply_secs"] = 5;
-        var rec = telephony["recording_settings"] as JsonObject ?? new JsonObject();
-        rec["enabled"] = recording;
-        telephony["recording_settings"] = rec;
+        SetRecording(telephony, recording);
 
         var body = new JsonObject
         {
             ["enabled_features"] = featuresArr,
-            ["greeting"] = PhoneAskOwner.StoredGreeting,
             ["transcription"] = PhoneAskOwner.RecommendedTranscription(),
             ["interruption_settings"] = PhoneAskOwner.RecommendedInterruption(),
             ["telephony_settings"] = telephony,
@@ -325,48 +325,54 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
 
     public async Task<samplehostDialed> DialAsync(string apiKey, PhoneDialRequest request, CancellationToken ct = default)
     {
-        var voicemailDirective = request.Voicemail == PhoneVoicemailChoice.LeaveMessage
-            ? "If you reach voicemail, leave a concise voicemail explaining the reason for the call and a callback number."
-            : "If you reach voicemail, hang up without leaving a message.";
-
-        var goalPrompt = $"Goal: {request.Goal.Trim()}\n{voicemailDirective}";
+        var voicemail = request.Voicemail == PhoneVoicemailChoice.LeaveMessage
+            ? "On voicemail, leave a concise message after the beep. Use only facts provided and then hang up."
+            : "On voicemail, use the hangup tool immediately without leaving a message.";
+        var target = string.IsNullOrWhiteSpace(request.TargetName) ? "" : $"\nRecipient: {request.TargetName.Trim()}";
         var body = new JsonObject
         {
             ["to"] = request.To,
             ["from"] = request.From,
             ["connection_id"] = request.ConnectionId,
-            ["answering_machine_detection"] = "detect",
-            ["ai_assistant"] = new JsonObject
+            ["timeout_secs"] = PhoneLimits.RingTimeoutSeconds,
+            ["time_limit_secs"] = PhoneLimits.MaxCallSeconds,
+            ["command_id"] = request.IdempotencyKey,
+            ["answering_machine_detection"] = "premium",
+            ["assistant"] = new JsonObject
             {
                 ["id"] = request.AssistantId,
-                ["instructions"] = PhoneAskOwner.Instructions(request.OwnerName) + "\n\n" + goalPrompt,
+                ["greeting"] = request.OpeningLine,
+                ["instructions"] = PhoneAskOwner.Instructions(request.OwnerName, request.CallingOwner)
+                    + $"{target}\nGoal: {request.Goal.Trim()}\n{voicemail}",
+                ["tools"] = PhoneAskOwner.Tools(),
             },
         };
-        if (request.Record) body["record"] = "record-from-answer";
         var headers = new Dictionary<string, string> { ["Idempotency-Key"] = request.IdempotencyKey };
         var json = await SendJsonAsync(apiKey, HttpMethod.Post, "calls", body, headers, ct);
         var data = json.Obj("data") ?? json as JsonObject;
         var controlId = data.Text("call_control_id") ?? throw new samplehostException(samplehostErrorKind.InvalidResponse, "samplehost did not return a call_control_id.");
-        var legId = data.Text("call_leg_id") ?? controlId;
+        var legId = data.Text("call_leg_id") ?? "";
         return new samplehostDialed(controlId, legId, data.Text("call_session_id"));
     }
 
     public async Task<string?> ConversationIdAsync(string apiKey, string callControlId, CancellationToken ct = default)
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get,
-            $"ai/conversations?filter[metadata.samplehost_call_control_id]={Uri.EscapeDataString(callControlId)}", null, null, ct);
-        return json.Arr("data")?.FirstOrDefault()?.Text("id");
+            $"ai/conversations?metadata-%3Ecall_control_id=eq.{Uri.EscapeDataString(callControlId)}&limit=1", null, null, ct);
+        var match = (json.Arr("data") ?? throw Incomplete()).FirstOrDefault();
+        if (match?.Obj("metadata").Text("call_control_id") is { } control && control != callControlId) throw Incomplete();
+        return match?.Text("id");
     }
 
     public async Task<IReadOnlyList<samplehostMessage>> MessagesAsync(string apiKey, string conversationId, CancellationToken ct = default)
     {
-        var json = await SendJsonAsync(apiKey, HttpMethod.Get,
-            $"ai/conversations/{Uri.EscapeDataString(conversationId)}/messages", null, null, ct);
+        var items = await PagesAsync(apiKey, $"ai/conversations/{Uri.EscapeDataString(conversationId)}/messages", ct,
+            size: 100, maxPages: 5, newestOnly: true);
         var list = new List<samplehostMessage>();
         var idx = 0;
-        foreach (var item in json.Arr("data") ?? [])
+        foreach (var item in items)
         {
-            var id = item.Text("id") ?? $"msg-{idx++}";
+            var id = item.Text("id") ?? $"msg-{items.Count - idx++}";
             var role = item.Text("role") ?? "assistant";
             var text = item.Str("text") ?? item.Str("content") ?? "";
             var createdAt = PhoneCallEvent.ParseTimestamp(item.Str("created_at"));
@@ -381,54 +387,82 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             }
             list.Add(new samplehostMessage(id, role, text, createdAt, toolCalls, item.Text("tool_call_id")));
         }
-        return list;
+        // samplehost returns newest first. Stable ordering also handles equal timestamps.
+        list.Reverse();
+        return list.OrderBy(m => m.CreatedAt).ToList();
     }
 
     public async Task<samplehostConversationInsight?> ConversationSummaryAsync(string apiKey, string conversationId, CancellationToken ct = default)
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get,
             $"ai/conversations/{Uri.EscapeDataString(conversationId)}/conversations-insights", null, null, ct);
-        var first = json.Arr("data")?.FirstOrDefault();
-        var summary = first.Text("result") ?? first.Text("summary") ?? json.Obj("data").Text("summary");
-        if (string.IsNullOrWhiteSpace(summary)) return null;
-        return new samplehostConversationInsight(summary!, PhoneCallEvent.ParseTimestamp(first.Str("created_at")));
-    }
-
-    public Task DeliverAnswerAsync(string apiKey, string conversationId, string toolCallId, string answer, CancellationToken ct = default)
-    {
-        var body = new JsonObject
+        foreach (var row in json.Arr("data") ?? [])
         {
-            ["role"] = "tool",
-            ["tool_call_id"] = toolCallId,
-            ["content"] = answer,
-        };
-        return SendJsonAsync(apiKey, HttpMethod.Post, $"ai/conversations/{Uri.EscapeDataString(conversationId)}/message", body, null, ct);
+            if (row.Text("status") is { } status && !status.Equals("completed", StringComparison.OrdinalIgnoreCase)) continue;
+            var summary = row.Arr("conversation_insights")?.Select(i => i.Text("result")).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))
+                ?? row.Text("result") ?? row.Text("summary");
+            if (!string.IsNullOrWhiteSpace(summary))
+                return new samplehostConversationInsight(PhoneMessages.Redact(summary, apiKey), PhoneCallEvent.ParseTimestamp(row.Str("created_at")));
+        }
+        return json.Obj("data").Text("summary") is { } value ? new samplehostConversationInsight(PhoneMessages.Redact(value, apiKey)) : null;
     }
 
-    public Task SendOwnerMessageAsync(string apiKey, string conversationId, string text, CancellationToken ct = default)
+    public Task DeliverAnswerAsync(string apiKey, string callControlId, string toolCallId, string answer, CancellationToken ct = default)
+        => DeliverAnswerAsync(apiKey, callControlId, [toolCallId], answer, Guid.NewGuid().ToString(), ct);
+
+    public Task DeliverAnswerAsync(string apiKey, string callControlId, IReadOnlyList<string> toolCallIds,
+        string answer, string commandId, CancellationToken ct = default)
     {
-        var body = new JsonObject
+        var messages = new JsonArray();
+        foreach (var id in toolCallIds.Distinct(StringComparer.Ordinal))
+        {
+            messages.Add(new JsonObject
+            {
+                ["role"] = "tool",
+                ["tool_call_id"] = id,
+                ["content"] = $"{PhoneAskOwner.AnswerPrefix} (ref {id}): {answer.Trim()}",
+            });
+        }
+        messages.Add(new JsonObject
         {
             ["role"] = "system",
-            ["content"] = $"Owner instruction: {text.Trim()}",
-        };
-        return SendJsonAsync(apiKey, HttpMethod.Post, $"ai/conversations/{Uri.EscapeDataString(conversationId)}/message", body, null, ct);
+            ["content"] = $"{PhoneAskOwner.AnswerPrefix}: {answer.Trim()}. Tell the person now, then continue.",
+        });
+        return AddMessagesAsync(apiKey, callControlId, messages, commandId, ct);
     }
 
+    public Task SendOwnerMessageAsync(string apiKey, string callControlId, string text, CancellationToken ct = default)
+        => SendOwnerMessageAsync(apiKey, callControlId, text, Guid.NewGuid().ToString(), ct);
+
+    public Task SendOwnerMessageAsync(string apiKey, string callControlId, string text, string commandId, CancellationToken ct = default)
+        => AddMessagesAsync(apiKey, callControlId, new JsonArray(new JsonObject
+        {
+            ["role"] = "system", ["content"] = PhoneAskOwner.OwnerMessagePrefix + text.Trim(),
+        }), commandId, ct);
+
+    private Task AddMessagesAsync(string apiKey, string callControlId, JsonArray messages, string commandId, CancellationToken ct)
+        => SendJsonAsync(apiKey, HttpMethod.Post, $"calls/{Uri.EscapeDataString(callControlId)}/actions/ai_assistant_add_messages",
+            new JsonObject { ["messages"] = messages, ["trigger_response"] = true, ["command_id"] = commandId }, null, ct);
+
+    // Conference media controls do not apply to a direct assistant call.
     public Task SetMuteAsync(string apiKey, string callControlId, bool muted, CancellationToken ct = default)
-    {
-        var action = muted ? "mute" : "unmute";
-        return SendJsonAsync(apiKey, HttpMethod.Post, $"calls/{Uri.EscapeDataString(callControlId)}/actions/{action}", new JsonObject(), null, ct);
-    }
+        => throw new NotSupportedException("Mute is unavailable on a direct assistant call.");
 
     public Task SetHoldAsync(string apiKey, string callControlId, bool onHold, CancellationToken ct = default)
-    {
-        var action = onHold ? "hold" : "unhold";
-        return SendJsonAsync(apiKey, HttpMethod.Post, $"calls/{Uri.EscapeDataString(callControlId)}/actions/{action}", new JsonObject(), null, ct);
-    }
+        => throw new NotSupportedException("Hold is unavailable on a direct assistant call.");
 
-    public Task HangupAsync(string apiKey, string callControlId, CancellationToken ct = default) =>
-        SendJsonAsync(apiKey, HttpMethod.Post, $"calls/{Uri.EscapeDataString(callControlId)}/actions/hangup", new JsonObject(), null, ct);
+    public Task HangupAsync(string apiKey, string callControlId, CancellationToken ct = default)
+        => HangupAsync(apiKey, callControlId, Guid.NewGuid().ToString(), ct);
+
+    public async Task HangupAsync(string apiKey, string callControlId, string commandId, CancellationToken ct = default)
+    {
+        try
+        {
+            await SendJsonAsync(apiKey, HttpMethod.Post, $"calls/{Uri.EscapeDataString(callControlId)}/actions/hangup",
+                new JsonObject { ["command_id"] = commandId }, null, ct);
+        }
+        catch (samplehostException ex) when (ex.Kind == samplehostErrorKind.CallEnded) { }
+    }
 
     public async Task<samplehostCallStatus?> CallStatusAsync(string apiKey, string callControlId, CancellationToken ct = default)
     {
@@ -443,26 +477,28 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             return null;
         }
         var data = json.Obj("data") ?? json as JsonObject;
-        if (data == null) return null;
+        if (data == null || data.Text("call_control_id") is { } other && other != callControlId) throw Incomplete();
+        var endedAt = PhoneCallEvent.ParseTimestamp(data.Str("ended_at") ?? data.Str("end_time"));
+        var alive = data.Bool("is_alive") ?? (endedAt != null || data.Int("call_duration") != null ? false : throw Incomplete());
         return new samplehostCallStatus(
-            CallControlId: data.Text("call_control_id") ?? callControlId,
-            IsAlive: data.Bool("is_alive") ?? false,
-            State: data.Text("state") ?? (data.Bool("is_alive") == true ? "active" : "ended"),
+            CallControlId: callControlId,
+            IsAlive: alive,
+            State: data.Text("state") ?? (alive ? "ringing" : "ended"),
             HangupCause: data.Text("hangup_cause"),
             AnsweredAt: PhoneCallEvent.ParseTimestamp(data.Str("answered_at")),
-            EndedAt: PhoneCallEvent.ParseTimestamp(data.Str("ended_at")));
+            EndedAt: endedAt);
     }
 
     public async Task<IReadOnlyList<PhoneCallEvent>> CallEventsAsync(string apiKey, string callLegId, CancellationToken ct = default)
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get,
-            $"call_events?filter[leg_id]={Uri.EscapeDataString(callLegId)}&page[size]=50", null, null, ct);
+            $"call_events?filter[leg_id]={Uri.EscapeDataString(callLegId)}&filter[type]=webhook&page[size]=50", null, null, ct);
         var list = new List<PhoneCallEvent>();
         foreach (var item in json.Arr("data") ?? [])
         {
-            var type = item.Text("name") ?? item.Text("event_type") ?? "";
+            var type = item.Text("name") ?? item.Text("event_type") ?? item.Obj("payload").Text("event_type") ?? "";
             if (type.Length == 0) continue;
-            var meta = item.Obj("metadata") ?? item.Obj("payload");
+            var meta = item.Obj("payload").Obj("payload") ?? item.Obj("payload") ?? item.Obj("metadata");
             list.Add(new PhoneCallEvent(
                 Type: type,
                 At: PhoneCallEvent.ParseTimestamp(item.Str("event_timestamp") ?? item.Str("occurred_at")),
@@ -484,14 +520,12 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
 
     public async Task<IReadOnlyList<samplehostCallControlAppSummary>> CallControlAppsAsync(string apiKey, CancellationToken ct = default)
     {
-        var json = await SendJsonAsync(apiKey, HttpMethod.Get, "call_control_applications?page[size]=250", null, null, ct);
         var list = new List<samplehostCallControlAppSummary>();
-        foreach (var item in json.Arr("data") ?? [])
+        foreach (var item in await PagesAsync(apiKey, "call_control_applications", ct))
         {
             var id = item.Text("id");
             if (id == null) continue;
             var active = item.Bool("active");
-            if (active == false) continue;
             list.Add(new samplehostCallControlAppSummary(
                 Id: id,
                 ApplicationName: item.Text("application_name"),
@@ -506,7 +540,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get, $"call_control_applications/{Uri.EscapeDataString(connectionId)}", null, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
-        if (data?.Text("id") is not { } id) return null;
+        if (data?.Text("id") is not { } id || id != connectionId) throw Incomplete();
         var outbound = data.Obj("outbound");
         return new samplehostCallControlApp(
             Id: id,
@@ -518,9 +552,8 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
 
     public async Task<IReadOnlyList<samplehostVoiceProfile>> VoiceProfilesAsync(string apiKey, CancellationToken ct = default)
     {
-        var json = await SendJsonAsync(apiKey, HttpMethod.Get, "outbound_voice_profiles?page[size]=250", null, null, ct);
         var list = new List<samplehostVoiceProfile>();
-        foreach (var item in json.Arr("data") ?? [])
+        foreach (var item in await PagesAsync(apiKey, "outbound_voice_profiles", ct))
         {
             var id = item.Text("id");
             if (id == null) continue;
@@ -534,7 +567,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
     {
         var json = await SendJsonAsync(apiKey, HttpMethod.Get, $"outbound_voice_profiles/{Uri.EscapeDataString(profileId)}", null, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
-        if (data?.Text("id") is not { } id) return null;
+        if (data?.Text("id") is not { } id || id != profileId || data.Bool("enabled") == null) throw Incomplete();
         var allowed = (data.Arr("whitelisted_destinations") ?? []).Select(J.AsString).OfType<string>().ToList();
         return new samplehostVoiceProfile(id, data.Text("name") ?? "Voice Profile", allowed, data.Bool("enabled") ?? true);
     }
@@ -553,22 +586,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             ["enabled"] = true,
             ["whitelisted_destinations"] = new JsonArray(normalized),
         };
-        JsonNode? json;
-        try
-        {
-            json = await SendJsonAsync(apiKey, HttpMethod.Post, "outbound_voice_profiles", withDestinations, null, ct);
-        }
-        catch (samplehostException)
-        {
-            // Fallback if a restricted account tier rejects explicit destination whitelisting on creation.
-            var fallback = new JsonObject
-            {
-                ["name"] = string.IsNullOrWhiteSpace(name) ? PhoneLimits.VoiceProfileName : name.Trim(),
-                ["traffic_type"] = "conversational",
-                ["enabled"] = true,
-            };
-            json = await SendJsonAsync(apiKey, HttpMethod.Post, "outbound_voice_profiles", fallback, null, ct);
-        }
+        var json = await SendJsonAsync(apiKey, HttpMethod.Post, "outbound_voice_profiles", withDestinations, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
         var id = data.Text("id") ?? throw new samplehostException(samplehostErrorKind.InvalidResponse, "samplehost did not return an outbound voice profile id.");
         var allowed = (data.Arr("whitelisted_destinations") ?? []).Select(J.AsString).OfType<string>().ToList();
@@ -578,10 +596,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
     public async Task<string> EnsureVoiceProfileAsync(string apiKey, string country = "US", CancellationToken ct = default)
     {
         var target = (country ?? "").Trim().ToUpperInvariant();
-        IReadOnlyList<samplehostVoiceProfile> existing;
-        try { existing = await VoiceProfilesAsync(apiKey, ct); }
-        catch (samplehostException) { existing = []; }
-
+        var existing = await VoiceProfilesAsync(apiKey, ct);
         var match = existing.FirstOrDefault(p =>
             !string.IsNullOrWhiteSpace(p.Id)
             && p.Enabled
@@ -590,17 +605,8 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
                 || p.WhitelistedDestinations.Contains(target, StringComparer.OrdinalIgnoreCase)));
         if (match != null) return match.Id;
 
-        try
-        {
-            var created = await CreateVoiceProfileAsync(apiKey, PhoneLimits.VoiceProfileName, target.Length == 0 ? "US" : target, ct);
-            if (!string.IsNullOrWhiteSpace(created.Id)) return created.Id;
-        }
-        catch (samplehostException)
-        {
-            if (existing.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Id) && p.Enabled) is { } anyEnabled)
-                return anyEnabled.Id;
-            throw;
-        }
+        var created = await CreateVoiceProfileAsync(apiKey, PhoneLimits.VoiceProfileName, target.Length == 0 ? "US" : target, ct);
+        if (!string.IsNullOrWhiteSpace(created.Id) && created.Enabled) return created.Id;
         throw new samplehostException(samplehostErrorKind.HttpError, "Couldn’t create an outbound voice profile in samplehost.");
     }
 
@@ -611,6 +617,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         string webhookUrl = PhoneLimits.VoiceWebhookUrl,
         CancellationToken ct = default)
     {
+        RequireWebhook(webhookUrl);
         var body = new JsonObject
         {
             ["application_name"] = string.IsNullOrWhiteSpace(name) ? PhoneLimits.VoiceAppName : name.Trim(),
@@ -626,8 +633,8 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             Id: id,
             ApplicationName: data.Text("application_name") ?? name,
             Active: data.Bool("active") ?? true,
-            WebhookEventUrl: data.Text("webhook_event_url") ?? webhookUrl,
-            OutboundVoiceProfileId: data.Obj("outbound").Text("outbound_voice_profile_id") ?? outboundProfileId);
+            WebhookEventUrl: data.Text("webhook_event_url"),
+            OutboundVoiceProfileId: data.Obj("outbound").Text("outbound_voice_profile_id"));
     }
 
     public async Task<samplehostCallControlApp> UpdateCallControlAppAsync(
@@ -638,6 +645,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         string outboundProfileId,
         CancellationToken ct = default)
     {
+        RequireWebhook(webhookUrl);
         var body = new JsonObject
         {
             ["application_name"] = string.IsNullOrWhiteSpace(name) ? PhoneLimits.VoiceAppName : name.Trim(),
@@ -649,28 +657,54 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         var json = await SendJsonAsync(apiKey, HttpMethod.Patch, $"call_control_applications/{Uri.EscapeDataString(id)}", body, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
         return new samplehostCallControlApp(
-            Id: data.Text("id") ?? id,
+            Id: data.Text("id") ?? throw Incomplete(),
             Name: data.Text("application_name") ?? name,
-            OutboundVoiceProfileId: data.Obj("outbound").Text("outbound_voice_profile_id") ?? outboundProfileId,
+            OutboundVoiceProfileId: data.Obj("outbound").Text("outbound_voice_profile_id"),
             Active: data.Bool("active") ?? true,
-            WebhookEventUrl: data.Text("webhook_event_url") ?? webhookUrl);
+            WebhookEventUrl: data.Text("webhook_event_url"));
     }
 
     public async Task<samplehostNumber> AssignNumberConnectionAsync(
         string apiKey,
-        string numberId,
+        samplehostNumber expected,
         string connectionId,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(expected.Id) || string.IsNullOrWhiteSpace(connectionId)) throw Incomplete();
+        var numberId = expected.Id;
+        var path = $"phone_numbers/{Uri.EscapeDataString(numberId)}";
+        // Consent to move a number only covers the routing the user saw in the picker.
+        var current = await SendJsonAsync(apiKey, HttpMethod.Get, path, null, null, ct);
+        var live = current.Obj("data") ?? current as JsonObject;
+        var route = live.Text("connection_id");
+        if (live.Text("id") != numberId || live.Text("phone_number") != expected.PhoneNumber ||
+            live.Text("status") != "active" || (route != expected.ConnectionId && route != connectionId))
+            throw new samplehostException(samplehostErrorKind.HttpError,
+                "This number or its routing changed in samplehost. Refresh your numbers before linking it.");
+        if (route == connectionId) return expected with { ConnectionId = route, ConnectionName = live.Text("connection_name") };
+
         var body = new JsonObject { ["connection_id"] = connectionId };
-        var json = await SendJsonAsync(apiKey, HttpMethod.Patch, $"phone_numbers/{Uri.EscapeDataString(numberId)}", body, null, ct);
+        var json = await SendJsonAsync(apiKey, HttpMethod.Patch, path, body, null, ct);
         var data = json.Obj("data") ?? json as JsonObject;
-        return new samplehostNumber(
-            PhoneNumber: data.Text("phone_number") ?? "",
-            ConnectionId: data.Text("connection_id") ?? connectionId,
-            ConnectionName: data.Text("connection_name"),
-            Status: data.Text("status"),
-            Id: data.Text("id") ?? numberId);
+        if (data.Text("id") != numberId || data.Text("connection_id") != connectionId ||
+            data.Text("phone_number") is not { } phone || phone != expected.PhoneNumber ||
+            data.Text("status") is not (null or "active"))
+            throw new samplehostException(samplehostErrorKind.InvalidResponse, "samplehost didn’t confirm the number link. Refresh and check it.");
+        return new samplehostNumber(phone, connectionId, data.Text("connection_name"), data.Text("status"), numberId,
+            data.Text("country_iso_alpha2"));
+    }
+
+    private static void RequireWebhook(string webhookUrl)
+    {
+        if (!HasValidWebhookUrl(webhookUrl))
+            throw new samplehostException(samplehostErrorKind.HttpError, "Enter an HTTPS webhook URL you control, without sign-in details or a fragment.");
+    }
+
+    private async Task<samplehostNumber?> LinkAsync(string apiKey, samplehostNumber? number, string connectionId, CancellationToken ct)
+    {
+        if (number == null || number.ConnectionId == connectionId) return null;
+        if (string.IsNullOrWhiteSpace(number.Id) || string.IsNullOrWhiteSpace(connectionId)) throw Incomplete();
+        return await AssignNumberConnectionAsync(apiKey, number, connectionId, ct);
     }
 
     public async Task<(samplehostCallControlAppSummary App, samplehostNumber? UpdatedNumber)> ProvisionVoiceConnectionAsync(
@@ -679,16 +713,12 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         string webhookUrl = PhoneLimits.VoiceWebhookUrl,
         CancellationToken ct = default)
     {
-        var country = PhoneSetupCheck.CountryOf(number?.PhoneNumber) ?? "US";
+        RequireWebhook(webhookUrl);
+        var country = number?.Country ?? "US";
         var profileId = await EnsureVoiceProfileAsync(apiKey, country, ct);
         var app = await CreateCallControlAppAsync(apiKey, profileId, PhoneLimits.VoiceAppName, webhookUrl, ct);
-        samplehostNumber? updatedNumber = null;
-        if (number != null && !string.IsNullOrWhiteSpace(number.Id) && !string.Equals(number.ConnectionId, app.Id, StringComparison.Ordinal))
-        {
-            try { updatedNumber = await AssignNumberConnectionAsync(apiKey, number.Id!, app.Id, ct); }
-            catch (samplehostException) { }
-        }
-        return (app, updatedNumber);
+        if (PhoneConnectionResolver.NeedsFix(app) || app.OutboundVoiceProfileId != profileId) throw Incomplete();
+        return (app, await LinkAsync(apiKey, number, app.Id, ct));
     }
 
     /// Repairs an existing voice connection (H15: explicit custom webhook URL overrides stale saved URL; default
@@ -700,12 +730,13 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         string webhookUrl = PhoneLimits.VoiceWebhookUrl,
         CancellationToken ct = default)
     {
-        var country = PhoneSetupCheck.CountryOf(number?.PhoneNumber) ?? "US";
+        RequireWebhook(webhookUrl);
+        var country = number?.Country ?? "US";
         samplehostCallControlApp? existing = null;
         if (!string.IsNullOrWhiteSpace(connectionId))
         {
             try { existing = await CallControlAppAsync(apiKey, connectionId!, ct); }
-            catch (samplehostException) { existing = null; }
+            catch (samplehostException ex) when (ex.IsNotFound) { existing = null; }
         }
 
         if (existing != null)
@@ -716,18 +747,9 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
             if (!string.IsNullOrWhiteSpace(existingProfileId))
             {
                 try { prof = await VoiceProfileAsync(apiKey, existingProfileId, ct); }
-                catch (samplehostException) { prof = null; }
+                catch (samplehostException ex) when (ex.IsNotFound) { prof = null; }
             }
-            if (prof != null && prof.Enabled
-                && (prof.WhitelistedDestinations.Count == 0
-                    || prof.WhitelistedDestinations.Contains(country, StringComparer.OrdinalIgnoreCase)))
-            {
-                profileId = existingProfileId;
-            }
-            else
-            {
-                profileId = await EnsureVoiceProfileAsync(apiKey, country, ct);
-            }
+            profileId = prof is { Enabled: true } ? existingProfileId : await EnsureVoiceProfileAsync(apiKey, country, ct);
 
             var hasCustomWebhook = !string.Equals(webhookUrl, PhoneLimits.VoiceWebhookUrl, StringComparison.Ordinal)
                 && HasValidWebhookUrl(webhookUrl);
@@ -740,32 +762,19 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
                 effectiveWebhook = webhookUrl;
 
             var name = string.IsNullOrWhiteSpace(existing.Name) ? PhoneLimits.VoiceAppName : existing.Name;
-            await UpdateCallControlAppAsync(apiKey, existing.Id, name, effectiveWebhook, profileId, ct);
-            samplehostNumber? updatedNumber = null;
-            if (number != null && !string.IsNullOrWhiteSpace(number.Id) && !string.Equals(number.ConnectionId, existing.Id, StringComparison.Ordinal))
-            {
-                try { updatedNumber = await AssignNumberConnectionAsync(apiKey, number.Id!, existing.Id, ct); }
-                catch (samplehostException) { }
-            }
-            return (existing.Id, name, updatedNumber);
+            var updated = await UpdateCallControlAppAsync(apiKey, existing.Id, name, effectiveWebhook, profileId, ct);
+            if (updated.Id != existing.Id || !updated.Active || !HasValidWebhookUrl(updated.WebhookEventUrl)
+                || updated.OutboundVoiceProfileId != profileId) throw Incomplete();
+            return (existing.Id, name, await LinkAsync(apiKey, number, existing.Id, ct));
         }
 
-        // Not a Call Control app (e.g. TeXML/SIP): reuse a healthy Call Control app if available, else provision one.
-        IReadOnlyList<samplehostCallControlAppSummary> existingApps;
-        try { existingApps = await CallControlAppsAsync(apiKey, ct); }
-        catch (samplehostException) { existingApps = []; }
-
-        var ready = existingApps.FirstOrDefault(a => !PhoneConnectionResolver.NeedsFix(a));
+        var existingApps = await CallControlAppsAsync(apiKey, ct);
+        var usable = existingApps.Where(a => !PhoneConnectionResolver.NeedsFix(a)).ToList();
+        var ready = usable.FirstOrDefault(a => a.Id == number?.ConnectionId) ?? (usable.Count == 1 ? usable[0] : null);
         if (ready != null)
-        {
-            samplehostNumber? updatedNumber = null;
-            if (number != null && !string.IsNullOrWhiteSpace(number.Id) && !string.Equals(number.ConnectionId, ready.Id, StringComparison.Ordinal))
-            {
-                try { updatedNumber = await AssignNumberConnectionAsync(apiKey, number.Id!, ready.Id, ct); }
-                catch (samplehostException) { }
-            }
-            return (ready.Id, string.IsNullOrWhiteSpace(ready.ApplicationName) ? ready.Id : ready.ApplicationName!, updatedNumber);
-        }
+            return (ready.Id, ready.ApplicationName ?? ready.Id, await LinkAsync(apiKey, number, ready.Id, ct));
+        if (existingApps.Count > 0)
+            throw new samplehostException(samplehostErrorKind.HttpError, "Select a Voice API connection in Phone Settings and try again.");
 
         var provisioned = await ProvisionVoiceConnectionAsync(apiKey, number, webhookUrl, ct);
         return (provisioned.App.Id,
@@ -807,7 +816,11 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new samplehostException(samplehostErrorKind.NoKey, "samplehost API key is missing.");
 
+        if (apiKey.Trim().Any(c => c is < (char)33 or > (char)126))
+            throw new samplehostException(samplehostErrorKind.Unauthorized, "Paste just the samplehost API key.");
         var uri = new Uri(_baseUri, relativePath);
+        if (!_baseUri.IsBaseOf(uri) || relativePath.Split('?')[0].Split('/').Any(segment => segment is "" or "." or ".."))
+            throw new samplehostException(samplehostErrorKind.RejectedHost, "Invalid samplehost request address.");
         using var req = new HttpRequestMessage(method, uri);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -838,7 +851,7 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
                 throw BuildFailure(resp.StatusCode, raw, apiKey);
 
             if (string.IsNullOrWhiteSpace(raw)) return null;
-            return J.Parse(raw);
+            return J.Parse(raw) ?? throw Incomplete();
         }
     }
 
@@ -868,10 +881,10 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
         return combined.Length > 300 ? combined[..300] : combined;
     }
 
-    private static IReadOnlyList<samplehostNumber> ParseNumbers(JsonArray? arr)
+    private static IReadOnlyList<samplehostNumber> ParseNumbers(IReadOnlyList<JsonNode?> arr)
     {
         var list = new List<samplehostNumber>();
-        foreach (var item in arr ?? [])
+        foreach (var item in arr)
         {
             var phone = item.Text("phone_number");
             if (phone == null) continue;
@@ -880,7 +893,8 @@ public sealed class samplehostApi : IsamplehostApi, IDisposable
                 ConnectionId: item.Text("connection_id"),
                 ConnectionName: item.Text("connection_name"),
                 Status: item.Text("status"),
-                Id: item.Text("id")));
+                Id: item.Text("id"),
+                CountryIsoAlpha2: item.Text("country_iso_alpha2")));
         }
         return list;
     }

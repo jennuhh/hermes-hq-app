@@ -33,7 +33,7 @@ nonisolated struct PhoneHistoryStore: Sendable {
 
     /// Writes the newest `maxCalls` calls, each with at most `maxLines` lines (the end of the call is kept). The file
     /// is readable once the phone was unlocked after a restart and is left out of backups.
-    func save(_ calls: [PhoneCallRecord], for accountID: String) {
+    @discardableResult func save(_ calls: [PhoneCallRecord], for accountID: String) -> Bool {
         let kept = Array(calls.sorted { $0.placedAt < $1.placedAt }.suffix(Self.maxCalls)).map { call -> PhoneCallRecord in
             var trimmed = call
             if trimmed.lines.count > Self.maxLines { trimmed.lines = Array(trimmed.lines.suffix(Self.maxLines)) }
@@ -49,13 +49,19 @@ nonisolated struct PhoneHistoryStore: Sendable {
             let data = try JSONEncoder.phone.encode(Saved(calls: kept))
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             try? url.setResourceValues(values)
+            return true
         } catch {
             AppLog.note("phone", "history not saved")
+            return false
         }
     }
 
-    func delete(for accountID: String) {
-        try? FileManager.default.removeItem(at: file(for: accountID))
+    @discardableResult func delete(for accountID: String) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: file(for: accountID))
+            return true
+        } catch CocoaError.fileNoSuchFile { return true }
+        catch { return false }
     }
 
     /// Every account's history (DEBUG `-HQDebugResetAccounts`).

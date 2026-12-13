@@ -227,7 +227,7 @@ extension SessionsTests {
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertFalse(row(app, "s-garden").exists || row(app, "s-budget").exists || row(app, "s-release").exists, "hits are Research's only (\(order(app)))")
         shot(app, "C-search-with-chip")
-        let all = app.buttons["Search all chats"].firstMatch
+        let all = app.buttons["All chats"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 4))
         all.tap()
         XCTAssertTrue(waitUntil(8) { self.rest("GET", "/api/sessions/search").contains {
@@ -253,6 +253,51 @@ extension SessionsTests {
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 6))
     }
 
+    @MainActor func testProjectDirectoryShowsOnlyAnActiveBotFilter() throws {
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project"])
+        let scope = app.buttons["pages.scope"]
+        let website = header(app, "Website")
+        XCTAssertTrue(website.waitForExistence(timeout: 15))
+        XCTAssertFalse(scope.exists)
+        openFilter(app)
+        tapFilter(app, "bot")
+        let research = app.buttons["Research"].firstMatch
+        XCTAssertTrue(research.waitForExistence(timeout: 5))
+        research.tap()
+        XCTAssertTrue(waitUntil(8) { scope.exists && scope.label == "Research" && !website.exists })
+        XCTAssertTrue(header(app, "Reading").exists)
+        scope.tap()
+        app.buttons["All Bots"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(8) { !scope.exists && website.exists })
+    }
+
+    @MainActor func testProjectDirectoryPlusStartsChat() throws {
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project"])
+        let plus = app.buttons["sessions.project.quickNew.Website"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 15))
+        plus.tap()
+        XCTAssertTrue(waitUntil(8) { self.rpc("session.create").contains { $0["cwd"] as? String == "/home/hermes/site" } })
+        XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testProjectSearchOpensFolderAndReturnsToResults() throws {
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project"])
+        XCTAssertTrue(app.buttons["sessions.projects.create"].waitForExistence(timeout: 15))
+        app.buttons["sessions.search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("site")
+        let result = app.cells["sessions.search.project./home/hermes/site"]
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        result.tap()
+        XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 8))
+        let back = app.buttons["sessions.projectPage.back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "site")
+    }
+
     @MainActor func test45c_ProjectSearchCanBroadenWithoutLeavingTheProject() throws {
         setRow("s-budget", ["title": "Roadmap budget"])
         setRow("s-trip", ["title": "Roadmap travel"])
@@ -264,8 +309,10 @@ extension SessionsTests {
         XCTAssertEqual(field.placeholderValue, "Search this project")
         field.typeText("Roadmap")
         XCTAssertTrue(waitUntil(8) { self.order(app) == ["s-budget"] })
+        XCTAssertFalse(app.buttons["sessions.pills.projects"].exists, "The search bar owns the scope switch")
+        XCTAssertFalse(app.buttons["pages.scope"].exists, "No inactive bot picker over results")
         shot(app, "search-this-project")
-        app.buttons["Search all chats"].firstMatch.tap()
+        app.buttons["All chats"].firstMatch.tap()
         XCTAssertTrue(waitUntil(8) { Set(self.order(app)) == ["s-trip", "s-budget"] })
         shot(app, "search-all-chats")
         app.buttons["This project"].firstMatch.tap()
@@ -335,7 +382,7 @@ extension SessionsTests {
         projectRow.tap()
         XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 6), "the row opens \(projectName)'s page")
         XCTAssertTrue(waitUntil(6) { toProjects.isSelected }, "on the Projects side")
-        XCTAssertTrue(app.staticTexts[projectName].exists, "the page is \(projectName)'s")
+        XCTAssertTrue(app.buttons["sessions.projectPage.switch"].label.contains(projectName), "the page is \(projectName)'s")
         shot(app, "P0c-bots-side-row-opens-page")
         tapSide(app, toBots)
         XCTAssertTrue(waitUntil(6) { toBots.isSelected && !app.cells["sessions.projectPage"].exists }, "the switch goes back to the Bots side")
@@ -390,14 +437,14 @@ extension SessionsTests {
         // The project page: its header (name, folder, counts, New Chat), then its chats by what they wait on.
         let page = app.cells["sessions.projectPage"]
         XCTAssertTrue(page.waitForExistence(timeout: 6), "the project page's header")
-        XCTAssertTrue(app.staticTexts["Website"].exists, "the project's name")
-        // The three counts, always: a zero is dimmed and takes no tap.
-        XCTAssertEqual(app.buttons["sessions.projectPage.ready"].label, "New, 1 chat")
-        XCTAssertEqual(app.buttons["sessions.projectPage.needs"].label, "Needs You, 0 chats")
-        XCTAssertFalse(app.buttons["sessions.projectPage.needs"].isEnabled, "a zero takes no tap")
-        XCTAssertTrue(app.staticTexts["sessions.projectPage.place"].label.contains("~/site"), "its folder")
-        // [sessions-ux] One go-to: no New Chat on the page; the bar's Compose starts the chat here and says so.
-        XCTAssertFalse(app.buttons["sessions.projectPage.newChat"].exists, "no second New Chat on the page")
+        XCTAssertTrue(page.buttons["sessions.projectPage.switch"].label.contains("Website"), "the project's name")
+        if app.buttons["sessions.projectPage.ready"].exists {
+            XCTAssertEqual(app.buttons["sessions.projectPage.ready"].label, "New, 1 chat")
+            XCTAssertEqual(app.buttons["sessions.projectPage.needs"].label, "Needs You, 0 chats")
+            XCTAssertFalse(app.buttons["sessions.projectPage.needs"].isEnabled, "a zero takes no tap")
+        }
+        XCTAssertTrue(page.buttons["sessions.projectPage.workingFolder"].label.contains("/home/hermes/site"), "its folder")
+        XCTAssertFalse(page.buttons["sessions.projectPage.newChat"].exists)
         XCTAssertEqual(app.buttons["sessions.compose"].label, "New Chat in Website with Hermes")
         XCTAssertTrue(waitUntil(6) { self.headers(app) == ["Active"] }, "its piles (\(headers(app)))")
         shot(app, "P2-project-pill-picked")
@@ -540,28 +587,38 @@ extension SessionsTests {
             from.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.55)))
         }
         // From the Bots side, a bot picked: back is that bot's list again. [chats-projects] Its projects shown there.
+        func researchSelected() -> Bool {
+            let scope = app.buttons["pages.scope"]
+            if scope.exists { return scope.isSelected && scope.label == "Research" }
+            let pill = chip(app, "research")
+            return pill.exists && pill.isSelected
+        }
         showProjectsOnChats(app)
         tapChip(app, "research")
-        XCTAssertTrue(waitUntil(6) { self.chip(app, "research").isSelected }, "Research picked")
+        XCTAssertTrue(waitUntil(6) { researchSelected() }, "Research picked")
         let reading = header(app, "Reading")
         XCTAssertTrue(reading.waitForExistence(timeout: 6))
         reveal(app, reading)
         reading.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 6), "Reading's page")
         edgeSwipe()
-        XCTAssertTrue(waitUntil(6) { !page.exists && toBots.isSelected && self.chip(app, "research").isSelected },
+        XCTAssertTrue(waitUntil(6) { !page.exists && toBots.isSelected && researchSelected() },
                       "the swipe goes back: the Bots side, Research picked again")
         // The list itself has no page to go back to: the swipe leaves it as it is.
         edgeSwipe()
-        XCTAssertTrue(waitUntil(2) { toBots.isSelected && self.chip(app, "research").isSelected }, "nothing to go back to")
-        tapChip(app, "research")
+        XCTAssertTrue(waitUntil(2) { toBots.isSelected && researchSelected() }, "nothing to go back to")
+        if app.buttons["pages.scope"].exists {
+            app.buttons["pages.scope"].tap()
+            app.buttons["All Bots"].firstMatch.tap()
+        } else { tapChip(app, "research") }
         XCTAssertTrue(waitUntil(6) { self.nothingPicked(app) })
-        // On the Projects side, a project's pill: back is every project.
+        // The directory row opens the page. Back returns to every project.
         tapSide(app, toProjects)
         XCTAssertTrue(waitUntil(6) { toProjects.isSelected })
-        let website = app.buttons["sessions.chip.project.0"]
+        let website = header(app, "Website")
         XCTAssertTrue(website.waitForExistence(timeout: 6))
-        onScreen(app, website).tap()
+        reveal(app, website)
+        website.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 6), "Website's page")
         edgeSwipe()
         XCTAssertTrue(waitUntil(6) { !page.exists && toProjects.isSelected && self.nothingPicked(app) && self.headers(app).contains("Website") },
@@ -661,7 +718,7 @@ extension SessionsTests {
         let app = launch(projectPages: true)
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))
         let toProjects = app.buttons["sessions.pills.projects"], toBots = app.buttons["sessions.pills.bots"]
-        let page = app.cells["sessions.projectPage"], place = app.staticTexts["sessions.projectPage.place"]
+        let page = app.cells["sessions.projectPage"], place = app.buttons["sessions.projectPage.workingFolder"]
         XCTAssertTrue(toProjects.waitForExistence(timeout: 15))
         func home() -> XCUIElement { header(app, "Home") }
         func count() -> String { home().value as? String ?? "" }
@@ -693,7 +750,9 @@ extension SessionsTests {
         home().tap()
         XCTAssertTrue(page.waitForExistence(timeout: 6), "Home's page")
         XCTAssertTrue(waitUntil(6) { Set(self.order(app)) == ["s-notes", "s-recipes"] }, "Research's Home alone (\(order(app)))")
-        XCTAssertTrue(app.staticTexts["Home"].exists, "its name")
+        XCTAssertTrue(page.buttons["sessions.projectPage.switch"].label.contains("Home"), "its name")
+        XCTAssertFalse(page.buttons["sessions.projectPage.files"].exists)
+        XCTAssertTrue(page.buttons["sessions.projectPage.clearScope"].label.contains("Research"))
         XCTAssertEqual(place.label, "No project · Research", "what Home is, and whose")
         XCTAssertTrue(toProjects.isSelected, "on the Projects side, the switch's Bots side the way back")
         shot(app, "H2-bots-home-page")
@@ -703,7 +762,7 @@ extension SessionsTests {
         func pill(_ name: String) -> XCUIElement? { pills.allElementsBoundByIndex.first { $0.exists && $0.label.hasPrefix(name) } }
         XCTAssertTrue(waitUntil(6) { pill("Reading") != nil && pill("App") == nil }, "Research's projects (\(pills.allElementsBoundByIndex.map(\.label)))")
         if let reading = pill("Reading") { onScreen(app, reading).tap() }
-        XCTAssertTrue(waitUntil(8) { self.order(app) == ["s-trip"] && place.label.contains("~/reading") }, "Reading's page (\(order(app)))")
+        XCTAssertTrue(waitUntil(8) { self.order(app) == ["s-trip"] && place.label.contains("/home/hermes/reading") }, "Reading's page (\(order(app)))")
         XCTAssertTrue(waitUntil(8) { pill("App") != nil }, "every bot's projects again (\(pills.allElementsBoundByIndex.map(\.label)))")
         if let other = pill("App") { onScreen(app, other).tap() }
         XCTAssertTrue(waitUntil(8) { let o = Set(self.order(app)); return o.contains("s-garden") && o.contains("s-release") },

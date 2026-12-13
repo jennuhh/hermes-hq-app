@@ -740,6 +740,26 @@ import UIKit
     }
 }
 
+@MainActor @Suite struct FavoritesViewControllerTests {
+    @Test func sidebarGridInstallsRefreshForCurrentPlatform() throws {
+        func descendants(_ view: UIView) -> [UIView] {
+            view.subviews + view.subviews.flatMap { descendants($0) }
+        }
+
+        let page = QuickActionsViewController(inSheet: false)
+        page.loadViewIfNeeded()
+        let grid = try #require(descendants(page.view).first { $0.accessibilityIdentifier == "quick-actions.grid" } as? UICollectionView)
+        let refresh = try #require(grid.hqKeyRefresh)
+        #expect(refresh.allControlEvents.contains(.valueChanged))
+        #if targetEnvironment(macCatalyst)
+        #expect(grid.refreshControl == nil)
+        #expect(refresh.superview == nil)
+        #else
+        #expect(grid.refreshControl === refresh)
+        #endif
+    }
+}
+
 @MainActor @Suite struct FavoritesSyncTests {
     @Test func firstContactReplacesUneditedStarterAndRebaseMergesThreeWay() {
         let box = IntentsDefaults()

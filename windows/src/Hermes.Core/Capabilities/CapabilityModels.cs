@@ -380,7 +380,7 @@ public sealed record PluginInfo(string Name, string? Key, string Version, string
     public bool IsKanban => Name == "kanban";
     public bool CanUninstall => Source is "user" or "git";
     /// The name as Marketplace shows it ("Weather Now" for weather-now).
-    public string Title => DisplayName.Title(Name);
+    public string Title => Name == GBrainHome.PluginName ? "GBrain" : DisplayName.Title(Name);
 
     public string? SourceWords => Source switch
     {
@@ -440,6 +440,39 @@ public sealed record PluginCheckRow(
     }
 }
 
+/// [v1.0.2] Explicit host capability consent passed on `plugins.manage { action: "install" }` (`PluginCapabilityConsent`).
+public sealed record PluginCapabilityConsent(string Sha, string Hash)
+{
+    public JsonObject ToJson() => new() { ["sha"] = Sha, ["hash"] = Hash };
+}
+
+/// [v1.0.2] Host capability disclosure returned by `plugins.manage { action: "inspect" | "install" }` (`PluginCapabilityDisclosure`).
+public sealed record PluginCapabilityDisclosure(
+    IReadOnlyList<string> Declared,
+    string Hash,
+    IReadOnlyDictionary<string, string> Descriptions)
+{
+    public bool IsEmpty => Declared.Count == 0;
+
+    public IReadOnlyList<string> SummaryLines() =>
+        [.. Declared.Select(cap => Descriptions.TryGetValue(cap, out var desc) && !string.IsNullOrWhiteSpace(desc) ? $"{cap}: {desc.Trim()}" : cap)];
+
+    public static PluginCapabilityDisclosure? Read(JsonNode? node)
+    {
+        if (node is not JsonObject obj) return null;
+        var declared = (obj.Arr("declared") ?? []).Select(J.AsString).Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToList();
+        var hash = obj.Text("hash") ?? "";
+        var descriptions = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (obj.Obj("descriptions") is { } dObj)
+        {
+            foreach (var (key, val) in dObj)
+                if (J.AsString(val)?.Trim() is { Length: > 0 } desc) descriptions[key] = desc;
+        }
+        if (declared.Count == 0 && hash.Length == 0 && descriptions.Count == 0) return null;
+        return new PluginCapabilityDisclosure(declared, hash, descriptions);
+    }
+}
+
 /// One `plugins.manage` call. Which params each action takes is fixed here so a wrong combination cannot be built.
 public abstract record PluginAction
 {
@@ -447,9 +480,15 @@ public abstract record PluginAction
     /// `Force`: apply it though Hermes's security scan said "caution".
     public sealed record Update(string Name, bool Accept, bool Force = false) : PluginAction;
     public sealed record Remove(string Name) : PluginAction;
-    public sealed record Install(string Identifier, bool Force, bool Enable, string? Ref) : PluginAction;
+    /// [v1.0.2] Pre-install inspection returning commit `sha` and `capabilities`.
+    public sealed record Inspect(string Identifier, string? Ref = null) : PluginAction;
+    /// [v1.0.2] Pre-install catalog inspection returning commit `sha` and `capabilities`.
+    public sealed record InspectCatalog(string Name) : PluginAction;
+    public sealed record Install(string Identifier, bool Force, bool Enable, string? Ref,
+        string? InspectedSha = null, PluginCapabilityConsent? CapabilityConsent = null) : PluginAction;
     /// A Hermes catalog plugin by its catalog name: Hermes installs the commit Nous reviewed.
-    public sealed record InstallCatalog(string Name, bool Enable) : PluginAction;
+    public sealed record InstallCatalog(string Name, bool Enable,
+        string? InspectedSha = null, PluginCapabilityConsent? CapabilityConsent = null) : PluginAction;
     public sealed record Settings(string Key, JsonObject Values) : PluginAction;
     /// [v1.0.0] Checks installed plugins for updates / compatibility (`plugins.manage { action: "check" }`).
     public sealed record Check : PluginAction;
@@ -466,11 +505,24 @@ public abstract record PluginAction
                 if (u.Force) o["force"] = true;
                 break;
             case Remove r: o["action"] = "remove"; o["name"] = r.Name; break;
+            case Inspect ins:
+                o["action"] = "inspect"; o["identifier"] = ins.Identifier;
+                if (!string.IsNullOrEmpty(ins.Ref)) o["ref"] = ins.Ref;
+                break;
+            case InspectCatalog ic:
+                o["action"] = "inspect"; o["catalog_name"] = ic.Name;
+                break;
             case Install i:
                 o["action"] = "install"; o["identifier"] = i.Identifier; o["force"] = i.Force; o["enable"] = i.Enable;
                 if (!string.IsNullOrEmpty(i.Ref)) o["ref"] = i.Ref;
+                if (!string.IsNullOrEmpty(i.InspectedSha)) o["inspected_sha"] = i.InspectedSha;
+                if (i.CapabilityConsent is { Sha.Length: > 0, Hash.Length: > 0 } consent) o["capability_consent"] = consent.ToJson();
                 break;
-            case InstallCatalog c: o["action"] = "install"; o["catalog_name"] = c.Name; o["enable"] = c.Enable; break;
+            case InstallCatalog c:
+                o["action"] = "install"; o["catalog_name"] = c.Name; o["enable"] = c.Enable;
+                if (!string.IsNullOrEmpty(c.InspectedSha)) o["inspected_sha"] = c.InspectedSha;
+                if (c.CapabilityConsent is { Sha.Length: > 0, Hash.Length: > 0 } catConsent) o["capability_consent"] = catConsent.ToJson();
+                break;
             case Settings s: o["action"] = "settings"; o["key"] = s.Key; o["values"] = s.Values.DeepClone(); break;
             case Check: o["action"] = "check"; break;
         }
@@ -481,6 +533,7 @@ public abstract record PluginAction
     {
         Update => TimeSpan.FromSeconds(180),
         Install or InstallCatalog => TimeSpan.FromSeconds(120),
+        Inspect or InspectCatalog => TimeSpan.FromSeconds(60),
         _ => TimeSpan.FromSeconds(60),
     };
 }
@@ -492,6 +545,16 @@ public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, b
     public bool NeedsRestart => RestartRequired && !GatewayReloaded;
     /// [v1.0.0] Per-plugin check rows returned by `plugins.manage { action: "check" }`.
     public IReadOnlyList<PluginCheckRow> CheckResults { get; init; } = [];
+    /// [v1.0.2] Commit SHA returned by `inspect` / `install` / `update`.
+    public string? Sha { get; init; }
+    /// [v1.0.2] Declared host capabilities returned by `inspect` / `install`.
+    public PluginCapabilityDisclosure? Capabilities { get; init; }
+    /// [v1.0.2] Structured error detail when `Ok` is false.
+    public string? Error { get; init; }
+
+    /// [v1.0.2] Builds a `PluginCapabilityConsent` binding this inspected/returned SHA and capability hash.
+    public PluginCapabilityConsent? CapabilityConsent =>
+        !string.IsNullOrEmpty(Sha) && Capabilities is { Hash.Length: > 0 } cap ? new PluginCapabilityConsent(Sha, cap.Hash) : null;
 
     private static List<string> Strings(JsonNode? v, string key) => [.. (v.Arr(key) ?? []).Select(J.AsString).OfType<string>()];
 
@@ -507,6 +570,9 @@ public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, b
         }).OfType<string>()])
     {
         CheckResults = [.. (v.Arr("check_results") ?? []).Select(PluginCheckRow.Read).OfType<PluginCheckRow>()],
+        Sha = v.Text("sha"),
+        Capabilities = PluginCapabilityDisclosure.Read(v.Get("capabilities")),
+        Error = v.Text("error"),
     };
 }
 

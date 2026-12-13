@@ -5,14 +5,14 @@ using HermesHQ.Features.Sessions;
 using HermesHQ.Pages;
 using HermesHQ.Shell;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 
 namespace HermesHQ.Services;
 
-/// [WIN-SESSIONS-WORKING-CHIP] sessions-working-chip: the row under Sessions' bar (Chats | Projects, All Bots, the New and
-/// Working counts) laid out as the Mac's `macRow` (93f984bb1 App/Sessions/SessionsHeaderView.swift, Hermes.Core
-/// SessionsHeaderRow), on the synthetic sessions stand-in (ci/fixtures/sessions-gateway.py, its `live` mode naming Trip
+/// [WIN-SESSIONS-WORKING-CHIP] sessions-working-chip: the row under Sessions' bar (Chats | Projects, All Bots and status
+/// counts), on the synthetic sessions stand-in (ci/fixtures/sessions-gateway.py, its `live` mode naming Trip
 /// to Lisbon working in session.active_list). Every check reads the drawn row:
 ///   sessions-working-chip         the list at its usual 360: "● 1 working" (or "● 1" where its words don't fit) stands
 ///                                 whole inside the list's right edge, the menu and the counts at the right.
@@ -78,6 +78,14 @@ internal static partial class ProofWalks
     /// (the pane's 8 padding and its 1 line), with the switch and the menu inside the left one.
     private static string? ChipWhole(SessionsPage page, Grid pane)
     {
+        foreach (var (id, title) in new[] { ("bots", "Chats"), ("projects", "Projects") })
+        {
+            if (FindIn(page, "sessions.pills." + id) is not Button { IsTabStop: true, IsEnabled: true } button
+                || AutomationProperties.GetName(button) != title)
+                return $"{title} must be a named, keyboard-accessible choice";
+            if ((AutomationProperties.GetItemStatus(button) == "Selected") != (id == "bots"))
+                return $"{title} reports the wrong selection";
+        }
         if (WorkingChip(page) is not { ActualWidth: > 0 } chip) return "no Working count is drawn";
         var words = ChipWords(page);
         if (words != SessionsHeaderRow.CountText(SessionStatusChip.Working, 1, words: true) && words != SessionsHeaderRow.CountText(SessionStatusChip.Working, 1, words: false))

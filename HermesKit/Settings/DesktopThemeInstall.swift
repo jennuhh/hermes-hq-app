@@ -91,10 +91,9 @@ nonisolated enum DesktopThemeInstall {
         return "Adds two themes to the Hermes desktop app\(place): Hermes HQ, this app’s look, and Nous High Contrast."
     }
 
-    /// Saved computers this phone is signed in to: the one in use first, then the saved order
-    /// (desktop-theme-row.tsx:86-90).
+    /// Only signed-in Hermes gateways can install the desktop plugin. Keep the one in use first.
     static func targets(_ rows: [GatewayAccountRow]) -> [GatewayAccountRow] {
-        let signedIn = rows.filter(\.hasSession)
+        let signedIn = rows.filter { $0.hasSession && !$0.account.isOpenClaw }
         return signedIn.filter(\.isCurrent) + signedIn.filter { !$0.isCurrent }
     }
 }

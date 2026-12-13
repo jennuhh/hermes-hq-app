@@ -137,6 +137,12 @@ internal static class UiTree
 
 internal static class WebViewEnv
 {
+    /// Distinct WebView2 profile names per surface so untrusted surfaces never share cookies/storage (WUW-06).
+    public const string ArtifactsProfile = "artifacts";
+    public const string TilesProfile = "tiles";
+    public const string PluginsProfile = "plugins";
+    public const string PreviewProfile = "preview";
+
     private static Task<CoreWebView2Environment>? _environment;
 
     /// Shared WebView2 environment in the app's writable data folder (never caches a faulted or canceled Task).
@@ -155,5 +161,21 @@ internal static class WebViewEnv
             if (ReferenceEquals(_environment, task)) _environment = null;
             throw;
         }
+    }
+
+    /// Creates controller options isolating the surface into its own named (and optionally InPrivate) WebView2 profile.
+    public static CoreWebView2ControllerOptions CreateSurfaceOptions(CoreWebView2Environment env, string profileName, bool inPrivate = false)
+    {
+        var options = env.CreateCoreWebView2ControllerOptions();
+        options.ProfileName = profileName;
+        options.IsInPrivateModeEnabled = inPrivate;
+        return options;
+    }
+
+    /// Creates a `403 Forbidden` empty WebView2 resource response for blocked subresource/egress requests.
+    public static CoreWebView2WebResourceResponse BlockedResponse(CoreWebView2 core)
+    {
+        var stream = new MemoryStream([], writable: false).AsRandomAccessStream();
+        return core.Environment.CreateWebResourceResponse(stream, 403, "Forbidden", "Cache-Control: no-store");
     }
 }

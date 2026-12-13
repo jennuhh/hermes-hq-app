@@ -42,6 +42,16 @@ public static class MathEngine
     /// CSharpMath sets a font size as pixels at 96 per inch (an em is 4/3 of it); SwiftMath sets it in points. A size
     /// in points is handed over three quarters as big, so a formula measures in points as the Mac's does.
     public const double PointScale = 0.75;
+    /// Maximum rendered bitmap pixel dimension on either axis.
+    public const int MaxBitmapDimension = 4096;
+    /// Maximum rendered BGRA bitmap byte budget (checked against `RowBytes * Height`).
+    public const long MaxBitmapBytes = 64L * 1024 * 1024;
+    /// Maximum direct LaTeX input length (matches `MathTypeset.Fit`).
+    public const int MaxInputLength = 2_000;
+    /// Maximum expanded LaTeX length produced by `InCSharpMathWords`.
+    internal const int MaxExpandedLength = 16_384;
+    /// Maximum recursion depth for macro expansion, display reach traversal, and `AsSwiftMath`.
+    public const int MaxRecursionDepth = 32;
 
     /// Hermes.Core's measuring, done by the real typesetter: hand it to `MathTypeset.Fit`.
     public static readonly MathMeasure Measurer = Measure;
@@ -68,16 +78,27 @@ public static class MathEngine
         ArgumentNullException.ThrowIfNull(fit);
         if (!(scale > 0) || !double.IsFinite(scale)) throw new ArgumentOutOfRangeException(nameof(scale));
         var bounds = fit.Bounds;
+        if (!double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) || !double.IsFinite(bounds.Y)
+            || bounds.Width <= 0 || bounds.Height <= 0)
+            return null;
         // The Mac draws at (pad, floor) in a context whose y grows upward from the bottom: from the top, that is the
         // height less the floor, the ascent plus the pad rounded up.
         var baseline = bounds.Height + bounds.Y;
-        var width = Math.Max(1, (int)Math.Ceiling(bounds.Width * scale));
-        var height = Math.Max(1, (int)Math.Ceiling(bounds.Height * scale));
+        var scaledW = Math.Ceiling(bounds.Width * scale);
+        var scaledH = Math.Ceiling(bounds.Height * scale);
+        if (!double.IsFinite(scaledW) || !double.IsFinite(scaledH)
+            || scaledW > MaxBitmapDimension || scaledH > MaxBitmapDimension)
+            return null;
+        var width = Math.Max(1, (int)scaledW);
+        var height = Math.Max(1, (int)scaledH);
+        if ((long)width * height * 4L > MaxBitmapBytes) return null;
         lock (Gate)
         {
             if (Line(fit.Latex, fit.Size, fit.Block) is not { } line) return null;
             var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var bitmap = new SKBitmap(info);
+            var byteCount = checked((long)bitmap.RowBytes * height);
+            if (byteCount <= 0 || byteCount > MaxBitmapBytes || byteCount > int.MaxValue) return null;
             using (var canvas = new SKCanvas(bitmap))
             {
                 canvas.Clear(SKColors.Transparent);
@@ -86,7 +107,7 @@ public static class MathEngine
                 MathPainter.DrawDisplay(painter, line.Display, canvas, new System.Drawing.PointF((float)(MathFit.Pad + line.Overhang), (float)baseline));
                 canvas.Flush();
             }
-            var bytes = new byte[bitmap.RowBytes * height];
+            var bytes = new byte[(int)byteCount];
             System.Runtime.InteropServices.Marshal.Copy(bitmap.GetPixels(), bytes, 0, bytes.Length);
             return new MathPicture(width, height, bitmap.RowBytes, bytes, scale, baseline * scale);
         }
@@ -105,9 +126,10 @@ public static class MathEngine
     // cell's first relation is set after (aligned's "&= b", a case's "x ≥ 0"), so a table's width falls short of its
     // ink by up to a thick space; and an accent over a first letter (\hat{y}) starts left of the line. The parts
     // don't. A list's parts are placed from its own position; every other display places its parts in its parent's.
-    private static (double Left, double Right) Reach(CSharpMath.Display.IDisplay<Fonts, Glyph>? display, double origin)
+    private static (double Left, double Right) Reach(CSharpMath.Display.IDisplay<Fonts, Glyph>? display, double origin, int depth = 0)
     {
         if (display == null) return (double.PositiveInfinity, double.NegativeInfinity);
+        if (depth > MaxRecursionDepth) throw new InvalidOperationException("LaTeX display depth exceeded.");
         var left = origin + display.Position.X;
         var right = left + display.Width;
         IEnumerable<(CSharpMath.Display.IDisplay<Fonts, Glyph>? Part, double Origin)> parts = display switch
@@ -125,7 +147,7 @@ public static class MathEngine
         };
         foreach (var (part, at) in parts)
         {
-            var reach = Reach(part, at);
+            var reach = Reach(part, at, depth + 1);
             left = Math.Min(left, reach.Left);
             right = Math.Max(right, reach.Right);
         }
@@ -136,13 +158,14 @@ public static class MathEngine
     // style. A formula the typesetter can't lay out (it throws) can't be set either.
     private static Set? Line(string latex, double size, bool block)
     {
+        if (string.IsNullOrEmpty(latex) || latex.Length > MaxInputLength) return null;
         if (!(size > 0) || !double.IsFinite(size)) return null;
         try
         {
             var (list, error) = LaTeXParser.MathListFromLaTeX(InCSharpMathWords(latex));
             if (error != null || list == null) return null;
             var style = block ? LineStyle.Display : LineStyle.Text;
-            AsSwiftMath(list, style);
+            AsSwiftMath(list, style, 0);
             var fonts = new Fonts(Fonts.GlobalTypefaces, (float)(size * PointScale));
             var line = Typesetter.CreateLine(list, fonts, TypesettingContext.Instance, style);
             if (!(line.Width > 0) || !float.IsFinite(line.Width) || !float.IsFinite(line.Ascent) || !float.IsFinite(line.Descent))
@@ -161,13 +184,21 @@ public static class MathEngine
     /// SwiftMath's meaning (MTMathListBuilder.swift / MTMathAtomFactory.swift at 93f984bb1):
     /// `\boldsymbol` is bold italic, CSharpMath's `\bm`; `\pmod{n}` is "(mod n)" with 6mu after "mod" (no space before,
     /// as SwiftMath); `\substack{a \\ b}` stacks its rows (one row is just itself). Anything else is left as written.
-    internal static string InCSharpMathWords(string latex)
+    internal static string InCSharpMathWords(string latex) => InCSharpMathWords(latex, 0);
+
+    private static string InCSharpMathWords(string latex, int depth)
     {
+        if (latex.Length > MaxInputLength)
+            throw new InvalidOperationException("LaTeX input exceeds maximum length.");
+        if (depth > MaxRecursionDepth)
+            throw new InvalidOperationException("LaTeX macro nesting depth exceeded.");
         if (!latex.Contains('\\', StringComparison.Ordinal)) return latex;
         var out_ = new System.Text.StringBuilder(latex.Length + 16);
         var i = 0;
         while (i < latex.Length)
         {
+            if (out_.Length > MaxExpandedLength)
+                throw new InvalidOperationException("Expanded LaTeX exceeds maximum length.");
             if (latex[i] == '\\' && Command(latex, i) is { } name)
             {
                 var after = i + 1 + name.Length;
@@ -178,11 +209,11 @@ public static class MathEngine
                         i = after;
                         continue;
                     case "pmod" when Argument(latex, after) is { } mod:
-                        out_.Append("\\left(\\operatorname{mod}\\,\\,{").Append(InCSharpMathWords(mod.Body)).Append("}\\right)");
+                        out_.Append("\\left(\\operatorname{mod}\\,\\,{").Append(InCSharpMathWords(mod.Body, depth + 1)).Append("}\\right)");
                         i = mod.End;
                         continue;
                     case "substack" when Argument(latex, after) is { } stack:
-                        var rows = stack.Body.Split("\\\\").Select(r => "{" + InCSharpMathWords(r.Trim()) + "}").ToList();
+                        var rows = stack.Body.Split("\\\\").Select(r => "{" + InCSharpMathWords(r.Trim(), depth + 1) + "}").ToList();
                         // \atop stacks two rows without a rule; more rows stack pairwise.
                         var stacked = rows[0];
                         foreach (var row in rows.Skip(1)) stacked = "{" + stacked + " \\atop " + row + "}";
@@ -203,6 +234,8 @@ public static class MathEngine
             out_.Append(latex[i]);
             i++;
         }
+        if (out_.Length > MaxExpandedLength)
+            throw new InvalidOperationException("Expanded LaTeX exceeds maximum length.");
         return out_.ToString();
     }
 
@@ -235,8 +268,10 @@ public static class MathEngine
     //  • `makeLargeOp`, in text style, takes the operator's larger glyph and sets its limits above and below, as
     //    display style does (TeX puts the limits beside a small operator).
     // Each is a style change at the start of the list it applies to, the way `\displaystyle` is written in TeX.
-    private static void AsSwiftMath(MathList list, LineStyle style)
+    private static void AsSwiftMath(MathList list, LineStyle style, int depth = 0)
     {
+        if (depth > MaxRecursionDepth)
+            throw new InvalidOperationException("LaTeX nesting depth exceeded.");
         for (var i = 0; i < list.Count; i++)
         {
             var atom = list[i];
@@ -248,8 +283,8 @@ public static class MathEngine
                 case CSharpMath.Atom.Atoms.Fraction fraction:
                     fraction.Numerator.Insert(0, new CSharpMath.Atom.Atoms.Style(style));
                     fraction.Denominator.Insert(0, new CSharpMath.Atom.Atoms.Style(style));
-                    AsSwiftMath(fraction.Numerator, style);
-                    AsSwiftMath(fraction.Denominator, style);
+                    AsSwiftMath(fraction.Numerator, style, depth + 1);
+                    AsSwiftMath(fraction.Denominator, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.LargeOperator when style == LineStyle.Text:
                     list.Insert(i, new CSharpMath.Atom.Atoms.Style(LineStyle.Display));
@@ -257,37 +292,37 @@ public static class MathEngine
                     i += 2;
                     break;
                 case CSharpMath.Atom.Atoms.Radical radical:
-                    AsSwiftMath(radical.Radicand, style);
-                    if (radical.Degree != null) AsSwiftMath(radical.Degree, LineStyle.ScriptScript);
+                    AsSwiftMath(radical.Radicand, style, depth + 1);
+                    if (radical.Degree != null) AsSwiftMath(radical.Degree, LineStyle.ScriptScript, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Inner inner:
-                    AsSwiftMath(inner.InnerList, style);
+                    AsSwiftMath(inner.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Overline over:
-                    AsSwiftMath(over.InnerList, style);
+                    AsSwiftMath(over.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Underline under:
-                    AsSwiftMath(under.InnerList, style);
+                    AsSwiftMath(under.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Accent accent:
-                    AsSwiftMath(accent.InnerList, style);
+                    AsSwiftMath(accent.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Colored colored:
-                    AsSwiftMath(colored.InnerList, style);
+                    AsSwiftMath(colored.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.ColorBox box:
-                    AsSwiftMath(box.InnerList, style);
+                    AsSwiftMath(box.InnerList, style, depth + 1);
                     break;
                 case CSharpMath.Atom.Atoms.Table table:
                     foreach (var row in table.Cells)
                         foreach (var cell in row)
-                            AsSwiftMath(cell, style);
+                            AsSwiftMath(cell, style, depth + 1);
                     break;
             }
             // Scripts are a style smaller, as in TeX and SwiftMath alike.
             var script = style <= LineStyle.Text ? LineStyle.Script : LineStyle.ScriptScript;
-            if (atom.Superscript.Count > 0) AsSwiftMath(atom.Superscript, script);
-            if (atom.Subscript.Count > 0) AsSwiftMath(atom.Subscript, script);
+            if (atom.Superscript.Count > 0) AsSwiftMath(atom.Superscript, script, depth + 1);
+            if (atom.Subscript.Count > 0) AsSwiftMath(atom.Subscript, script, depth + 1);
         }
     }
 }

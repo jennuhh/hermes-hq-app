@@ -418,9 +418,11 @@ extension CapabilitiesStore {
                 }
                 do {
                     let value = try await self.client.call("plugins.manage", ["action": "list", "profile": .string(profile)], timeout: .seconds(30))
-                    let list = (value["plugins"]?.array ?? []).compactMap(PluginInfo.read)
+                    // A missing list is not evidence that the bot has no plugins. Do not offer installation on a bad reply.
+                    guard let rows = value["plugins"]?.array else { throw URLError(.cannotParseResponse) }
+                    let list = rows.compactMap(PluginInfo.read)
                     self.pluginListTimedOutAt = nil
-                    if value["plugins"]?.array != nil, self.pluginListGeneration[profile, default: 0] == generation {
+                    if self.pluginListGeneration[profile, default: 0] == generation {
                         self.recentPluginLists[profile] = (self.pluginListNow(), list)
                         self.pluginLists.store(list, account: self.client.account, profile: profile)
                         // [plugin-updates] Every list read says which of the bot's plugins have an update (none to make on a
@@ -475,6 +477,28 @@ extension CapabilitiesStore {
             return (value["check_results"]?.array ?? []).compactMap(PluginCheckRow.read)
         } catch let error as RPCError where error.code == -32601 || error.code == 4000 {
             return []
+        }
+    }
+
+    /// [v1.0.2] Read-only pre-install inspection (`plugins.manage { action: "inspect" }`), returning commit `sha` and
+    /// declared `capabilities` (`PluginCapabilityDisclosure`) without mutating installed plugins. Returns `nil` when
+    /// an older gateway lacks `inspect` (RPC -32601 / 4000).
+    func inspectPlugin(identifier: String, ref: String? = nil, profile: String) async throws -> PluginResult? {
+        do {
+            let action = PluginAction.inspect(identifier: identifier, ref: ref)
+            return PluginResult.read(try await client.call("plugins.manage", action.params(profile: profile), timeout: action.timeout))
+        } catch let error as RPCError where error.code == -32601 || error.code == 4000 {
+            return nil
+        }
+    }
+
+    /// [v1.0.2] Read-only pre-install inspection for a curated catalog plugin (`catalog_name`).
+    func inspectCatalogPlugin(name: String, profile: String) async throws -> PluginResult? {
+        do {
+            let action = PluginAction.inspectCatalog(name: name)
+            return PluginResult.read(try await client.call("plugins.manage", action.params(profile: profile), timeout: action.timeout))
+        } catch let error as RPCError where error.code == -32601 || error.code == 4000 {
+            return nil
         }
     }
 }

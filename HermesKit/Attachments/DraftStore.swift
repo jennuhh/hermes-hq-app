@@ -22,6 +22,9 @@ nonisolated final class DraftStore: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [String: StoredDraft]?
     private var generation = 0
+    private var changes: [String: @Sendable () -> StoredDraft?] = [:]
+    // Only touched by the serial writer. The live center also retains drafts outside the disk limit.
+    private var snapshot: [String: StoredDraft] = [:]
 
     init(accountId: String, base: URL? = nil) {
         let support = base ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -60,11 +63,30 @@ nonisolated final class DraftStore: @unchecked Sendable {
     /// Saves `chats` (the newest 50 by `updatedAt`) 0.5 s after the last call.
     func save(_ chats: [String: StoredDraft]) {
         lock.lock()
-        pending = Self.trimmed(chats)
+        changes.removeAll()
+        pending = chats
         generation += 1
         let mine = generation
         lock.unlock()
         queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.write(ifGeneration: mine) }
+    }
+
+    func seed(_ chats: [String: StoredDraft]) {
+        queue.async { self.snapshot = chats }
+    }
+
+    /// An edit replaces only its scope's materializer. Resolve tray IDs and trim on the serial writer.
+    func change(_ scope: String, make: @escaping @Sendable () -> StoredDraft?) {
+        lock.lock()
+        changes[scope] = make
+        generation += 1
+        let mine = generation
+        lock.unlock()
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.write(ifGeneration: mine) }
+    }
+
+    func flushSoon() {
+        queue.async { self.write(ifGeneration: nil) }
     }
 
     /// Writes what is pending now (background / tests).
@@ -75,9 +97,13 @@ nonisolated final class DraftStore: @unchecked Sendable {
     func remove() {
         lock.lock()
         pending = nil
+        changes.removeAll()
         generation += 1
         lock.unlock()
-        queue.async { [file] in try? FileManager.default.removeItem(at: file) }
+        queue.async {
+            self.snapshot = [:]
+            try? FileManager.default.removeItem(at: self.file)
+        }
     }
 
     static func trimmed(_ chats: [String: StoredDraft]) -> [String: StoredDraft] {
@@ -90,11 +116,25 @@ nonisolated final class DraftStore: @unchecked Sendable {
     private func write(ifGeneration wanted: Int?) {
         lock.lock()
         if let wanted, wanted != generation { lock.unlock(); return }
-        guard let chats = pending else { lock.unlock(); return }
+        guard pending != nil || !changes.isEmpty else { lock.unlock(); return }
+        let replacement = pending
+        let dirty = changes
         pending = nil
+        changes = [:]
         lock.unlock()
+        if let replacement { snapshot = replacement }
+        for (scope, make) in dirty { snapshot[scope] = make() }
+        let chats = Self.trimmed(snapshot)
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var folder = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: folder,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
             if chats.isEmpty {
                 try? FileManager.default.removeItem(at: file)
                 return

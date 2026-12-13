@@ -113,6 +113,26 @@ final class ComposerUITests: IPadTestCase {
         XCTAssertEqual(texts(account), ["hold this reply"], "nothing else was sent")
     }
 
+    @MainActor func testSlashQueueDuringReply() throws {
+        let (account, app) = try start()
+        try holdNextReply(account)
+        typeAndReturn(app, "Check the draft")
+        XCTAssertTrue(IPad.waitUntil(timeout: 10) { self.texts(account) == ["Check the draft"] })
+
+        IPad.focusField(app).typeText("/queue List the changes")
+        IPad.send(app)
+        XCTAssertTrue(headerShows(app, "Queued · Sends After This Reply", spoken: "1 message queued, sends after this reply"))
+        XCTAssertTrue(app.buttons["composer.stop"].exists)
+        XCTAssertEqual(texts(account), ["Check the draft"])
+        for method in ["slash.exec", "command.dispatch", "session.redirect", "session.interrupt"] {
+            XCTAssertTrue(calls(account, method).isEmpty, "Unexpected \(method)")
+        }
+
+        try account.control("/__fixture/finish", ["profile": "default"])
+        XCTAssertTrue(IPad.waitUntil(timeout: 15) { self.texts(account) == ["Check the draft", "List the changes"] })
+        XCTAssertTrue(IPad.waitUntil(timeout: 5) { !app.staticTexts["chat.queue.header"].exists })
+    }
+
     // MARK: L385, L388, L464 · Stop pauses the queue; Resume sends it in order
 
     @MainActor func test1_StopPausesTheQueueAndResumeSendsItInOrder() throws {

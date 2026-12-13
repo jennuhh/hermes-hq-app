@@ -42,33 +42,73 @@ extension AppModel {
         } : nil)
     }
 
-    /// The chat screen's browser pieces: one unified Browser (Watch Browser docked beside chat on Mac, full-screen on
-    /// iPhone/iPad), the live activity card on the shelf, and silent `desktop_preview` handling if a bot pushes one.
+    /// Browser is a local, collaborative preview. Watch Browser is the separate browser on the bot's computer.
     func installBrowser(on screen: ChatViewController, menus: ChatMenus) {
-        previewTabs?.register(screen)   // [preview-tab] silent support when a bot explicitly invokes `desktop_preview`
+        guard account?.isOpenClaw != true else { return }
+        if let previewTabs {
+            previewTabs.register(screen)
+            screen.onOpenPreviewSuggestion = { [weak previewTabs, weak screen] target in
+                guard let screen else { return }
+                previewTabs?.openSuggestion(target, on: screen)
+            }
+            #if targetEnvironment(macCatalyst)
+            screen.onNewBrowserTab = { [weak previewTabs, weak screen] in
+                guard let screen else { return }
+                previewTabs?.newTab(on: screen)
+            }
+            screen.isInAppBrowserOpen = { [weak previewTabs, weak screen] in
+                guard let screen else { return false }
+                return previewTabs?.isOpen(for: screen) == true
+            }
+            screen.onToggleInAppBrowser = { [weak previewTabs, weak screen] in
+                guard let screen else { return }
+                previewTabs?.toggleBrowser(for: screen)
+            }
+            #endif
+        }
+        if browser != nil {
+            screen.onWatchAgentBrowser = { [weak self, weak screen] in
+                guard let self, let screen else { return }
+                #if targetEnvironment(macCatalyst)
+                if let inspector = MacInspector.beside(screen), inspector.shownBrowser is BrowserViewerController {
+                    if inspector.isShowingBrowser { inspector.closeBrowser() }
+                    else { inspector.selectDynamicTab(.browser) }
+                    return
+                }
+                #endif
+                self.openBrowser(self.browserScope(for: screen.session), from: screen)
+            }
+            if screen.onToggleInAppBrowser == nil {
+                screen.onToggleInAppBrowser = screen.onWatchAgentBrowser
+                screen.isInAppBrowserOpen = { [weak screen] in
+                    guard let screen else { return false }
+                    return BrowserViewerController.isWatching(profile: screen.session.profile.isEmpty ? "default" : screen.session.profile)
+                }
+            }
+        }
+        menus.slotItems[.browser] = { [weak screen, weak menus] in
+            guard let screen else { return [] }
+            var items: [UIMenuElement] = []
+            #if targetEnvironment(macCatalyst)
+            if screen.onNewBrowserTab != nil, let toggle = screen.onToggleInAppBrowser {
+                let action = UIAction(title: screen.isInAppBrowserOpen?() == true ? "Hide Browser" : "Browser",
+                                      image: UIImage(systemName: "globe")) { _ in toggle() }
+                action.accessibilityIdentifier = "chat.more.preview"
+                items.append(action)
+            }
+            #endif
+            if let watch = screen.onWatchAgentBrowser {
+                let rule = BrowserMenuRule.chatItem(offline: menus?.offline ?? false)
+                let item = UIAction(title: DeviceWord.isMac ? "Watch Browser" : BrowserMenuRule.title,
+                                    subtitle: rule.subtitle, image: UIImage(systemName: "safari"),
+                                    attributes: rule.disabled ? .disabled : []) { _ in watch() }
+                if rule.disabled { item.accessibilityHint = "Offline" }
+                item.accessibilityIdentifier = "chat.more.browser"
+                items.append(item)
+            }
+            return items
+        }
         guard let browser else { return }
-        screen.isInAppBrowserOpen = { [weak screen] in
-            guard let screen else { return false }
-            #if targetEnvironment(macCatalyst)
-            if let inspector = MacInspector.beside(screen), inspector.isVisible, inspector.shownBrowser != nil {
-                return true
-            }
-            #endif
-            let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
-            return BrowserViewerController.isWatching(profile: profile)
-        }
-        screen.onToggleInAppBrowser = { [weak self, weak screen] in
-            guard let self, let screen else { return }
-            #if targetEnvironment(macCatalyst)
-            if let inspector = MacInspector.beside(screen), inspector.isVisible, inspector.shownBrowser != nil {
-                inspector.closeBrowser()
-                screen.refreshInAppBrowserButton()
-                return
-            }
-            #endif
-            self.openBrowser(self.browserScope(for: screen.session), from: screen)
-            screen.refreshInAppBrowserButton()
-        }
         let model = screen.session
         let fallback = browserScope(for: model)
         // [presence] An ask notice about this bot is old news once its chat (and the card saying the same) is up.
@@ -78,34 +118,6 @@ extension AppModel {
             return self.browserScope(for: model)
         }) { [weak self] scope, presenter in
             self?.openBrowser(scope, from: presenter)
-        }
-        menus.slotItems[.browser] = { [weak self, weak screen, weak menus] in
-            guard let self, let screen, self.account?.isOpenClaw != true else { return [] }
-            // [presence] Greyed with "Offline" under it while the link is not ready (spec 3x-presence §9); the menu is
-            // built again on every open, so the state is fresh.
-            let rule = BrowserMenuRule.chatItem(offline: menus?.offline ?? false)
-            #if targetEnvironment(macCatalyst)
-            let docked = MacInspector.beside(screen).map { $0.isVisible && $0.shownBrowser != nil } ?? false
-            let title = docked ? "Hide Browser" : "Browser"
-            #else
-            let title = BrowserMenuRule.title
-            #endif
-            let watch = UIAction(title: title, subtitle: rule.subtitle, image: UIImage(systemName: "globe"),
-                                 attributes: rule.disabled ? .disabled : []) { [weak self, weak screen] _ in
-                guard let self, let screen else { return }
-                #if targetEnvironment(macCatalyst)
-                if let inspector = MacInspector.beside(screen), inspector.isVisible, inspector.shownBrowser != nil {
-                    inspector.closeBrowser()
-                    screen.refreshInAppBrowserButton()
-                    return
-                }
-                #endif
-                self.openBrowser(self.browserScope(for: screen.session), from: screen)
-                screen.refreshInAppBrowserButton()
-            }
-            if rule.disabled { watch.accessibilityHint = "Offline" }
-            watch.accessibilityIdentifier = "chat.more.browser"
-            return [watch]
         }
     }
 

@@ -4,19 +4,168 @@ import XCTest
 /// Keep Chats in This Project, Pins Stay in Project, Move Quiet Chats to Done, Notifications, the model and reasoning
 /// its new chats start with, its icon and colour, and (a coding project) Show Branch on Rows.
 extension SessionsTests {
+    /// Run with HQN_SESSIONS_SEED=folders on the phone or in iPad split view.
+    @MainActor func testProjectDirectoryTour() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["HQN_SESSIONS_SEED"] == "folders")
+        let presets = """
+        [
+            {"key":"/home/hermes/Books/field-guide","symbol":"book.fill","color":4,"favorite":true,"bot":"default"},
+            {"key":"/home/hermes/Apps/relay","symbol":"iphone","color":8,"favorite":true,"bot":"otto"},
+            {"key":"/home/hermes/Studio/audio","symbol":"waveform","color":9,"bot":"wren"},
+            {"key":"/home/hermes/Studio/website","symbol":"globe","color":6,"bot":"otto"},
+            {"key":"/home/hermes/Personal/website","symbol":"leaf.fill","color":1,"bot":"default"}
+        ]
+        """
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsRunning", "audio,index"],
+                         environment: ["HQN_PROJECT_PRESETS": presets, "HQN_SIGNIN_URL": account.url,
+                                       "HQN_SIGNIN_USERNAME": account.username, "HQN_SIGNIN_PASSWORD": account.password])
+        let guide = header(app, "Field Guide")
+        XCTAssertTrue(guide.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["sessions.project.quickNew.Field Guide"].waitForExistence(timeout: 6))
+        XCTAssertTrue(waitUntil(10) { (guide.value as? String)?.contains("Needs you") == true })
+        shot(app, "directory")
+        guide.tap()
+        let page = app.cells["sessions.projectPage"]
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        let question = row(app, "cover")
+        let map = row(app, "map")
+        XCTAssertTrue(question.waitForExistence(timeout: 6))
+        let status = page.buttons.matching(NSPredicate(format: "identifier == 'sessions.projectPage.place' OR label == 'Filter chats by status'")).firstMatch
+        XCTAssertTrue(waitUntil(8) { status.exists && (status.value as? String) == "5 open chats" })
+        XCTAssertEqual(status.label, "Filter chats by status")
+        XCTAssertTrue(app.buttons["sessions.compose"].isHittable)
+        XCTAssertFalse(page.buttons["sessions.projectPage.newChat"].exists)
+        XCTAssertFalse(page.buttons["sessions.projectPage.files"].exists)
+        shot(app, "field-guide")
+
+        status.tap()
+        let working = app.buttons.matching(NSPredicate(format: "identifier == 'sessions.projectPage.working' OR label == 'Working (1)'")).firstMatch
+        XCTAssertTrue(working.waitForExistence(timeout: 5))
+        shot(app, "status-menu")
+        working.tap()
+        XCTAssertTrue(waitUntil(8) {
+            status.exists && (status.value as? String) == "Working (1)" && self.order(app) == ["index"]
+        }, "The working chat is the only result in Field Guide")
+        shot(app, "working")
+        status.tap()
+        let clear = app.buttons["Show All Chats"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertTrue(waitUntil(8) { status.exists && (status.value as? String) == "5 open chats" && question.exists })
+        XCTAssertEqual(order(app).first, "cover", "The cover decision is first again")
+        if !map.exists || !map.isHittable { reveal(app, map) }
+        XCTAssertTrue(map.isHittable)
+        map.tap()
+        XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 10))
+        shot(app, "trail-map")
+        if !page.exists || !page.isHittable {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        let more = page.buttons["sessions.projectPage.more"]
+        XCTAssertTrue(waitUntil(6) { more.isHittable })
+        more.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'sessions.projectPage.files' OR label == 'Files'")).firstMatch.waitForExistence(timeout: 5))
+        shot(app, "project-actions")
+    }
+
+    @MainActor func testPhoneProjectTitleSwitchesProjects() throws {
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsProject", "/home/hermes/site"])
+        let page = app.cells["sessions.projectPage"]
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        shot(app, "ProjectTitle")
+        let title = page.buttons["sessions.projectPage.switch"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(title.label.contains("Website"))
+        let count = page.descendants(matching: .any)["sessions.projectPage.place"].firstMatch
+        XCTAssertTrue(waitUntil(6) {
+            count.exists && (count.elementType == .staticText ? count.label : count.value as? String) == "1 open chat"
+        })
+        XCTAssertTrue(page.buttons["sessions.projectPage.workingFolder"].label.contains("/home/hermes/site"))
+        title.tap()
+        shot(app, "TitleMenu")
+        let other = app.buttons["App"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        other.tap()
+        XCTAssertTrue(waitUntil(6) { title.exists && title.label.contains("App") })
+        shot(app, "SwitchedProject")
+    }
+
+    /// The page starts in the working folder. Details and Files return here, a favorite can be
+    /// toggled in place, and picking a bot starts one chat in this same folder.
+    @MainActor func testPhoneProjectPageActions() throws {
+        let app = launch(projectPages: true, extra: ["-HQDebugSessionsGroupBy", "project", "-HQDebugSessionsProject", "/home/hermes/site"])
+        let page = app.cells["sessions.projectPage"]
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        let start = app.buttons["sessions.compose"]
+        let more = page.buttons["sessions.projectPage.more"]
+        XCTAssertTrue(waitUntil(8) { start.exists && start.isEnabled && start.label.contains("Website") && start.label.contains("Hermes") })
+        XCTAssertTrue(start.isHittable)
+        XCTAssertTrue(app.buttons["sessions.search"].isHittable)
+        XCTAssertFalse(page.buttons["sessions.projectPage.search"].exists)
+        XCTAssertFalse(page.buttons["sessions.projectPage.newChat"].exists)
+        XCTAssertFalse(page.buttons["sessions.projectPage.files"].exists)
+        let favorite = page.buttons["sessions.projectPage.favorite"]
+        let before = favorite.label
+        favorite.tap()
+        XCTAssertTrue(waitUntil(5) { favorite.exists && favorite.label != before })
+        favorite.tap()
+        XCTAssertTrue(waitUntil(5) { favorite.exists && favorite.label == before })
+
+        let folder = page.buttons["sessions.projectPage.workingFolder"]
+        XCTAssertTrue(folder.label.contains("/home/hermes/site"))
+        folder.tap()
+        let details = app.descendants(matching: .any)["sessions.projectPage.folderDetails"].firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 6))
+        app.buttons["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(6) { !details.exists && more.isHittable })
+        more.tap()
+        let files = app.buttons.matching(NSPredicate(format: "identifier == 'sessions.projectPage.files' OR label == 'Files'")).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        shot(app, "website-actions")
+        files.tap()
+        XCTAssertTrue(app.cells["workspace.entry.index.html"].waitForExistence(timeout: 8), "Files opens Website")
+        app.buttons["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(6) { start.isHittable && !app.tables["workspace.files"].exists })
+        start.tap()
+        XCTAssertTrue(waitUntil(10) {
+            self.rpc("session.create").contains { $0["cwd"] as? String == "/home/hermes/site" && $0["profile"] as? String == "default" }
+        })
+        XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+
+        more.tap()
+        let choose = app.buttons["New Chat With…"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        choose.tap()
+        let research = app.buttons["choose-bot-research"]
+        XCTAssertTrue(research.waitForExistence(timeout: 5))
+        research.tap()
+        XCTAssertTrue(waitUntil(10) {
+            self.rpc("session.create").contains { $0["cwd"] as? String == "/home/hermes/site" && $0["profile"] as? String == "research" }
+        })
+        XCTAssertTrue(app.tables["chat.table"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        XCTAssertTrue(folder.label.contains("/home/hermes/site"))
+    }
+
     // MARK: Helpers
 
-    /// Website's pill moves when reading its last unread chat changes the rail order.
+    /// Follow the directory row by name, independent of favorite order and unread activity.
     @MainActor func openWebsitePage(_ app: XCUIApplication) {
         let toProjects = app.buttons["sessions.pills.projects"]
         XCTAssertTrue(toProjects.waitForExistence(timeout: 15))
         tapSide(app, toProjects)
-        let website = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.chip.project.' AND label BEGINSWITH 'Website project'")).firstMatch
+        let website = header(app, "Website")
         XCTAssertTrue(website.waitForExistence(timeout: 6))
-        onScreen(app, website).tap()
+        reveal(app, website)
+        website.tap()
         let page = app.cells["sessions.projectPage"]
         XCTAssertTrue(page.waitForExistence(timeout: 6))
-        XCTAssertTrue(page.staticTexts["Website"].waitForExistence(timeout: 6), "Website's page, not just its pill")
+        let title = page.buttons["sessions.projectPage.switch"]
+        XCTAssertTrue(waitUntil(6) { title.exists && title.label.contains("Website") },
+                      "Website's project page opens")
     }
 
     /// ⋯ › Project Settings… on the page shown.
@@ -341,7 +490,7 @@ extension SessionsTests {
 
     /// With nothing chosen a project's New Chat sends `session.create` as before (no model, provider or reasoning).
     /// Project Settings › New Chats lists the default bot's models by provider (a provider not signed in is left out);
-    /// with a model and High chosen, Compose's `session.create` carries the model, its provider and the level.
+    /// with a model and High chosen, New Chat's `session.create` carries the model, its provider and the level.
     @MainActor func test40o_ProjectNewChatModel() throws {
         let app = launch(projectPages: true)
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))

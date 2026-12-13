@@ -53,7 +53,7 @@ struct BotListTests {
     }
 
     @Test func secondLineRanking() {
-        #expect(BotList.secondLine(bot("a", working: true, preview: "hi")) == ("Working…", .tint))
+        #expect(BotList.secondLine(bot("a", working: true, preview: "hi")) == ("Working…", .secondary))
         #expect(BotList.secondLine(bot("a", preview: "  hi  ")).text == "hi")
         #expect(BotList.secondLine(bot("a", preview: " ", role: "Bookings")).text == "Bookings")
         #expect(BotList.secondLine(bot("a")).text == "No messages yet")

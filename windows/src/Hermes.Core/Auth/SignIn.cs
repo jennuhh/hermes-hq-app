@@ -79,7 +79,7 @@ public sealed class SignIn(ITokenStore store, Func<HttpMessageHandler>? handlerF
 
             ct.ThrowIfCancellationRequested();
             var pkce = NousProtocol.NewPkce();
-            using var relay = new LoopbackRelay();
+            using var relay = new LoopbackRelay(pkce.State);
             var wait = relay.WaitAsync(ct);
             await openBrowser(NousProtocol.AuthorizeUrl(gw, pkce, relay.RedirectUri));
             LoopbackRelay.Callback cb;
@@ -87,7 +87,7 @@ public sealed class SignIn(ITokenStore store, Func<HttpMessageHandler>? handlerF
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             { throw new GatewayException("timeout", "Sign-in took too long. Try again."); }
             if (cb.Error == "cancelled") throw new GatewayException("nous-cancelled", "Sign-in was cancelled.");
-            if (cb.Code == null || !NousProtocol.SameState(cb.State, pkce.State))
+            if (cb.Code == null || !NousProtocol.SameState(cb.State, pkce.State) || !NousProtocol.SameIssuer(cb.Iss, gw))
                 throw new GatewayException("nous-failed", "Nous sign-in didn't finish. Try again.");
 
             ct.ThrowIfCancellationRequested();
@@ -126,7 +126,11 @@ public sealed class SignIn(ITokenStore store, Func<HttpMessageHandler>? handlerF
     /// with the saved gateway when there is one), or a store that can't be read right now (the offline screen).
     public abstract record RestoreState
     {
-        public sealed record SignedIn(GatewaySession Session) : RestoreState;
+        public sealed record SignedIn(GatewaySession Session) : RestoreState
+        {
+            // Consumed immediately by the hub, using the same read as Session.
+            internal SavedAccounts? Accounts { get; init; }
+        }
         public sealed record SignedOut(StoredAccount? Prefill, bool Ended) : RestoreState;
         public sealed record Unavailable(string Reason) : RestoreState;
     }
@@ -141,7 +145,7 @@ public sealed class SignIn(ITokenStore store, Func<HttpMessageHandler>? handlerF
         if (!SavedAccounts.TryFromJson(json, out var saved)) return new RestoreState.Unavailable("keychain-unreadable");
         if (saved.CurrentAccount is not { } account) return new RestoreState.SignedOut(null, false);
         if (!account.IsSignedIn) return new RestoreState.SignedOut(account, false);
-        try { return new RestoreState.SignedIn(Session(GatewayAddress.Validated(account.Url), account)); }
+        try { return new RestoreState.SignedIn(Session(GatewayAddress.Validated(account.Url), account)) { Accounts = saved }; }
         catch (GatewayException) { return new RestoreState.SignedOut(account, false); }
     }
 

@@ -319,7 +319,7 @@ public sealed partial class ChatSession
     }
 
     /// Stop came before a waiting send went out (`withdrawStoppedSend`): the bubble goes, the words come back, no card.
-    private void WithdrawStoppedSend(string localId, string draft, string text)
+    private void WithdrawStoppedSend(string localId, string? draft, string text)
     {
         lock (_lock)
         {
@@ -327,6 +327,6 @@ public sealed partial class ChatSession
             if (_turnPrompt == text) { _turnPrompt = null; _turnStarted = null; }
         }
         Changed?.Invoke();
-        DraftReturned?.Invoke(draft, StoppedBeforeSending);
+        if (draft != null) DraftReturned?.Invoke(draft, StoppedBeforeSending);
     }
 }

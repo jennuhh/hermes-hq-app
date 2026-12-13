@@ -52,10 +52,32 @@ nonisolated enum AddOnChanges {
         }
     }
 
+    private static let validPluginPattern = #"^[A-Za-z0-9._-]+$"#
+    private static let validRepoPattern = #"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"#
+
     /// GitHub's commit list for one add-on's folder, newest first (no sign-in: 60 reads an hour per address is plenty
     /// for a sheet opened by hand).
     static func url(plugin: String, repo: String = "mrcharlesiv/hermes-hq-plugins") -> URL? {
-        URL(string: "https://api.github.com/repos/\(repo)/commits?path=\(plugin)&per_page=60")
+        guard plugin.range(of: validPluginPattern, options: .regularExpression) != nil,
+              plugin != ".", plugin != "..",
+              repo.range(of: validRepoPattern, options: .regularExpression) != nil else {
+            return nil
+        }
+        let repoParts = repo.split(separator: "/", maxSplits: 1)
+        guard repoParts.count == 2,
+              repoParts[0] != ".", repoParts[0] != "..",
+              repoParts[1] != ".", repoParts[1] != ".." else {
+            return nil
+        }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.github.com"
+        components.path = "/repos/\(repoParts[0])/\(repoParts[1])/commits"
+        components.queryItems = [
+            URLQueryItem(name: "path", value: plugin),
+            URLQueryItem(name: "per_page", value: "60"),
+        ]
+        return components.url
     }
 
     // MARK: - Version parsing & semver comparison (including pre-releases like 0.4.0-beta.2)
@@ -376,6 +398,8 @@ nonisolated enum AddOnChanges {
             Change(version: "3.7.0", line: "Forwards browser alerts, prompts, and sign-in account choosers to your device"),
         ],
         ProactivityBeta.pluginName: [
+            Change(version: "0.8.0-beta.4", line: "Respects the GBrain opt-in for check-ins and recognizes more search results"),
+            Change(version: "0.8.0-beta.3", line: "Adds GBrain as an optional read-only source for check-ins"),
             Change(version: "0.4.0-beta.2", line: "Cleans up chat hand-off messages so dates are only stated once"),
             Change(version: "0.4.0-beta.1", line: "Posts proactive findings and morning briefs directly in the bot’s chat"),
             Change(version: "0.3.0-beta.3", line: "Automatically removes a suggestion when its open item is closed"),
@@ -386,6 +410,7 @@ nonisolated enum AddOnChanges {
             Change(version: "0.1.0-beta.1", line: "Introduces opt-in Proactivity (Beta) with open-loop tracking, daily briefs, and its own page"),
         ],
         PluginCatalogEntry.gbrainPluginName: [
+            Change(version: "0.1.0-beta.2", line: "Improves GBrain setup, search, the page reader and private fact saving"),
             Change(version: "0.1.0-beta.1", line: "Adds the GBrain page in Hermes HQ with hybrid search, page reader, backlinks, fact recall, and bot tools"),
         ],
     ]

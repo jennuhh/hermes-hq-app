@@ -407,7 +407,9 @@ nonisolated enum ConfigRenderer {
         }
         if key == "agent.tool_use_enforcement", options == nil { options = ["auto", "true", "false"] }
         guard var list = options else { return nil }
-        let current = ConfigText.text(value)
+        let current = key == "delegation.reasoning_effort"
+            ? DelegationMode.normalizedReasoningEffort(value)
+            : ConfigText.text(value)
         if !current.isEmpty, !list.contains(current) { list.append(current) }
         return list
     }
@@ -441,7 +443,7 @@ nonisolated enum ConfigRenderer {
             case "display.personality": return "None"
             case "memory.provider": return "Built-in Only"
             // Stress test 2026-10-28 #101 (both): named as the Model page names it (Settings › Model › Main Model).
-            case "delegation.reasoning_effort": return "Same as Main Model"
+            case "delegation.reasoning_effort": return "Main Model"
             case "timezone": return "System Default"
             default: return VoiceSettingsCatalog.emptyLabels[key] ?? "None"   // [talk]
             }
@@ -481,11 +483,37 @@ nonisolated enum ConfigRenderer {
         }
     }
 
+    /// Why a typed numeric config value is refused, or nil when valid.
+    static func numberProblem(key: String, value: Double) -> String? {
+        if let voiceRefusal = VoiceSettingsCatalog.numberProblem(key: key, value: value) {
+            return voiceRefusal
+        }
+        guard value.isFinite else { return "Type a number." }
+        let whole = value.rounded(.towardZero)
+        switch key {
+        case "delegation.max_iterations":
+            guard value == whole, value >= 1, value <= 1000 else { return "Type a whole number from 1 to 1,000." }
+            return nil
+        case "delegation.max_concurrent_children":
+            guard value == whole, value >= 1, value <= 50 else { return "Type a whole number from 1 to 50." }
+            return nil
+        case "delegation.child_timeout_seconds":
+            guard value == whole, value >= 1, value <= 86_400 else { return "Type a whole number from 1 to 86,400." }
+            return nil
+        default:
+            return nil
+        }
+    }
+
     /// The summary a page row shows for a value (pickers' labels, On/Off, counts).
     static func summary(_ field: ConfigFieldModel) -> String {
         switch field.control {
         case .toggle: return field.value?.bool == true ? "On" : "Off"
-        case .choice: return optionLabel(key: field.key, ConfigText.text(field.value))
+        case .choice:
+            let raw = field.key == "delegation.reasoning_effort"
+                ? DelegationMode.normalizedReasoningEffort(field.value)
+                : ConfigText.text(field.value)
+            return optionLabel(key: field.key, raw)
         case .list, .fallbackModels:
             // Mac polish #132: lower case, with what the list holds ("3 toolsets"), not "3 Items".
             let count = field.value?.array?.count ?? 0
@@ -498,6 +526,9 @@ nonisolated enum ConfigRenderer {
             // Mac UX stress test #59: a 0 that means "use what the model says" reads "Automatic", not "0".
             if ConfigCopy.zeroMeansAutomatic.contains(field.key), field.value?.double == 0 { return "Automatic" }
             if let unit = VoiceSettingsCatalog.units[field.key] { return "\(text) \(unit)" }
+            if field.key.hasPrefix("delegation."), field.control == .number, let number = field.value?.double {
+                return ConfigUnits.display(key: field.key, value: number)
+            }
             return text
         }
     }

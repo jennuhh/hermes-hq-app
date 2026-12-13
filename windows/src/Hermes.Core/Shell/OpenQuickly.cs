@@ -50,6 +50,7 @@ public static class OpenQuickly
     {
         MoreSearch.Kind.GoTo => "goTo",
         MoreSearch.Kind.Bots => "bots",
+        MoreSearch.Kind.Projects => "projects",
         MoreSearch.Kind.Sessions => "sessions",
         MoreSearch.Kind.Settings => "settings",
         _ => "actions",
@@ -87,6 +88,7 @@ public static class OpenQuickly
     public sealed record OpenChat(string Profile, string Id, string Title) : Target;
     /// A bot's chat, as its sidebar row opens it.
     public sealed record OpenBot(string Id) : Target;
+    public sealed record OpenProject(string Key) : Target;
     /// A page or Tool in the main window, with what it opens to.
     public sealed record OpenPlace(string Id, string? Argument = null) : Target;
     /// The separate Settings window; leave the main window's chat or page in place.
@@ -109,6 +111,8 @@ public static class OpenQuickly
                 return cut <= 0 ? null : new OpenChat(item.Id[..cut], item.Id[(cut + 1)..], item.Title);
             case MoreSearch.Kind.Bots:
                 return new OpenBot(item.Id);
+            case MoreSearch.Kind.Projects:
+                return new OpenProject(item.Id);
             case MoreSearch.Kind.GoTo:
                 return item.Id == "settings" ? new OpenSettings() : new OpenPlace(item.Id);
             case MoreSearch.Kind.Settings:

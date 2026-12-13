@@ -14,6 +14,11 @@ final class HistoryFlights {
         var account: String
         var profile: String
         var storedId: String
+        var limit: Int = 24
+        var offset: Int = 0
+        var order: String = "latest"
+        var beforeCursor: String? = nil
+        var inlineImages: Bool? = nil
     }
 
     private struct Flight {
@@ -73,6 +78,26 @@ final class HistoryFlights {
             landed(answer)
         }
         return true
+    }
+
+    /// A background pass can publish its task until its own cache write lands. A tap consumes the
+    /// registration, and awaiting task.value from the foreground escalates its priority.
+    func speculate(_ key: Key, make: () -> Task<Answer, any Error>) -> Task<Answer, any Error>? {
+        var launched: Task<Answer, any Error>?
+        start(key, {
+            let task = make()
+            launched = task
+            return task
+        }, landed: { _ in })
+        return launched
+    }
+
+    func ownsSpeculation(_ task: Task<Answer, any Error>, for key: Key) -> Bool {
+        flights[key]?.task == task
+    }
+
+    func finishSpeculation(_ task: Task<Answer, any Error>, for key: Key) {
+        if flights[key]?.task == task { flights[key] = nil }
     }
 
     /// Forget everything (account change, background, memory pressure).

@@ -50,13 +50,20 @@ import UniformTypeIdentifiers
             AppLog.trace("attach", "photos picker: nothing picked")
             return
         }
-        let sources = results.map { result -> PickedSource in
-            let movie = result.itemProvider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-            return .library(result.itemProvider, movie: movie)
-        }
+        let sources = results.map { Self.librarySource($0.itemProvider) }
         let movies = sources.filter { if case .library(_, true) = $0 { return true }; return false }.count
         AppLog.trace("attach", "photos picked: \(sources.count) (\(movies) video, \(sources.count - movies) image)")
         onPicked?(sources)
+    }
+
+    /// Keep the compact strip and the full picker on the same import path, even when
+    /// a video provider also advertises an image preview.
+    static func isMovie(_ provider: NSItemProvider) -> Bool {
+        provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+    }
+
+    static func librarySource(_ provider: NSItemProvider) -> PickedSource {
+        .library(provider, movie: isMovie(provider))
     }
 
     // MARK: Camera

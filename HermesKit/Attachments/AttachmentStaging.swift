@@ -62,8 +62,62 @@ nonisolated final class AttachmentStaging: Sendable {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
-    /// Deletes attachment `id`'s folder now.
+    // A tray removal revokes publication immediately. Only the last reader unlinks the file.
+    private struct Readers {
+        var count = 0
+        var removed = false
+    }
+    private let readers = Mutex<[String: Readers]>([:])
+
+    nonisolated final class Lease: Sendable {
+        private let owner: AttachmentStaging
+        private let id: String
+        private let ended = Mutex(false)
+
+        fileprivate init(_ owner: AttachmentStaging, id: String) {
+            self.owner = owner
+            self.id = id
+        }
+
+        var canPublish: Bool {
+            !ended.withLock { $0 } && owner.readers.withLock { $0[id]?.removed == false }
+        }
+
+        func end() {
+            let first = ended.withLock { done in defer { done = true }; return !done }
+            if first { owner.finishReading(id) }
+        }
+
+        deinit { end() }
+    }
+
+    func lease(_ id: String) -> Lease? {
+        readers.withLock { active in
+            guard active[id]?.removed != true else { return nil }
+            active[id, default: Readers()].count += 1
+            return Lease(self, id: id)
+        }
+    }
+
+    private func finishReading(_ id: String) {
+        let delete = readers.withLock { active in
+            active[id]?.count -= 1
+            guard active[id]?.count == 0 else { return false }
+            return active.removeValue(forKey: id)?.removed == true
+        }
+        if delete { unlink(id) }
+    }
+
     func remove(_ id: String) {
+        let delete = readers.withLock { active in
+            guard active[id] != nil else { return true }
+            active[id]?.removed = true
+            return false
+        }
+        if delete { unlink(id) }
+    }
+
+    private func unlink(_ id: String) {
         guard UUID(uuidString: id) != nil else { return }
         try? FileManager.default.removeItem(at: root.appending(path: id, directoryHint: .isDirectory))
     }
@@ -86,6 +140,13 @@ nonisolated final class AttachmentStaging: Sendable {
         }
     }
 
+    // Sign-out takes precedence over continued reads. Revoke before dispatching the purge.
+    func revokeReaders() {
+        readers.withLock { active in
+            for id in active.keys { active[id]?.removed = true }
+        }
+    }
+
     /// Everything under this account (sign-out).
     func removeAll() {
         try? FileManager.default.removeItem(at: root)
@@ -99,7 +160,7 @@ nonisolated final class AttachmentStaging: Sendable {
         var removed: [String] = []
         for folder in folders {
             let id = folder.lastPathComponent
-            guard UUID(uuidString: id) != nil, !referenced.contains(id) else { continue }
+            guard UUID(uuidString: id) != nil, !referenced.contains(id), readers.withLock({ $0[id] == nil }) else { continue }
             let values = try? folder.resourceValues(forKeys: Set(keys))
             guard values?.isDirectory == true else { continue }
             let stamp = [values?.creationDate, values?.contentModificationDate].compactMap { $0 }.max() ?? now
@@ -114,10 +175,11 @@ nonisolated final class AttachmentStaging: Sendable {
     /// Copies `source` into attachment `id`'s folder as `name` (a picked file, a video), refusing one over the limit
     /// before copying. The copy is protected `.completeUnlessOpen` (an upload keeps reading it after the phone locks).
     func copyIn(_ source: URL, id: String, name: String, limit: Int64 = AttachmentStaging.maxItemBytes) throws -> URL {
+        let safe = Self.safeName(name)
         let size = Int64((try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        guard size <= limit else { throw AttachmentPrepareError.tooLarge(name: name) }
+        guard size <= limit else { throw AttachmentPrepareError.tooLarge(name: safe) }
         let folder = try makeFolder(id)
-        let target = folder.appending(path: name)
+        let target = folder.appending(path: safe)
         do {
             try FileManager.default.copyItem(at: source, to: target)
             try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: target.path)
@@ -130,9 +192,10 @@ nonisolated final class AttachmentStaging: Sendable {
 
     /// Writes `data` as attachment `id`'s file `name`.
     func write(_ data: Data, id: String, name: String) throws -> URL {
-        guard Int64(data.count) <= Self.maxItemBytes else { throw AttachmentPrepareError.tooLarge(name: name) }
+        let safe = Self.safeName(name)
+        guard Int64(data.count) <= Self.maxItemBytes else { throw AttachmentPrepareError.tooLarge(name: safe) }
         let folder = try makeFolder(id)
-        let target = folder.appending(path: name)
+        let target = folder.appending(path: safe)
         do {
             try data.write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])
             return target

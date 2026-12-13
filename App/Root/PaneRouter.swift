@@ -144,8 +144,7 @@ final class PaneNavigationController: UINavigationController {
 }
 
 extension UIViewController {
-    /// Opens `screen` from a list: pushed on this list's stack in the phone layout, shown in the right pane in two
-    /// panes. A chat with nothing to paint yet is held until its first rows land (at most 0.35 s), as a push is.
+    /// Opens the detail immediately on the phone stack or in the right pane. Loading chats show their skeleton.
     func openDetail(_ screen: UIViewController, animated: Bool = true, done: @escaping () -> Void = {}) {
         guard let navigation = (self as? UINavigationController) ?? navigationController else { return done() }
         if screen is ChatViewController, animated {

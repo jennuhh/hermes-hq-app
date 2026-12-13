@@ -1,6 +1,6 @@
 // [cap-pages] More › Capabilities (owner 2026-11-03: one home per page; tabs only to flip between lists of one kind).
 // Four rows, Skills, Tools, Connectors and Plugins, each opening that list as its own page (`CapabilitiesViewController`)
-// with its own Bot row, search and ⋯. Settings › Bots & Tools › Capabilities opens this same page. A connector issue is
+// with its own Bot row, search and ⋯. Settings › Tools & Workspace › Capabilities opens this same page. A connector issue is
 // on its row ("1 Issue", red), and the row then opens Connectors for the bot of the newest one, scrolled to it (3x §8.5).
 
 import SwiftUI
@@ -8,9 +8,9 @@ import UIKit
 
 final class CapabilitiesHubController: UIHostingController<HQScaledRoot<CapabilitiesHubView>> {
     /// `settingsPage`: opened under Settings, so on the Mac its rows (and its pages' rows) are Settings' rows.
-    init(services: any AppServices, settingsPage: Bool = false, settingsModel: SettingsRootModel? = nil, reveal: String? = nil) {
+    init(services: any AppServices, settingsPage: Bool = false, reveal: String? = nil) {
         let router = SettingsRouter(services: services, navigation: nil)
-        super.init(rootView: HQScaledRoot(CapabilitiesHubView(services: services, router: router, settingsPage: settingsPage, settingsModel: settingsModel, reveal: reveal)))
+        super.init(rootView: HQScaledRoot(CapabilitiesHubView(services: services, router: router, settingsPage: settingsPage, reveal: reveal)))
         title = "Capabilities"
         navigationItem.largeTitleDisplayMode = .never
         view.accessibilityIdentifier = "capabilities.hub"
@@ -59,10 +59,16 @@ struct CapabilitiesHubView: View {
     let services: any AppServices
     let router: SettingsRouter
     var settingsPage = false
-    var settingsModel: SettingsRootModel? = nil
     var reveal: String? = nil
     @State private var revealed: String?
     @State private var didReveal = false
+    @State private var checkAutomatically = true
+
+    /// Also gates both search results so they never lead to a missing control.
+    static func canUpdatePlugins(_ app: AppModel?) -> Bool {
+        guard let app, let account = app.account, !account.isOpenClaw, !app.isReadOnlyGateway else { return false }
+        return app.settingsHub.capabilitiesStore?.readOnlyGateway != true
+    }
 
     static let footer = "Each bot has its own. Choose the bot at the top of each page."
     /// [composio-row] Under the Mac's Composio row: why it is apart from the four lists.
@@ -101,12 +107,9 @@ struct CapabilitiesHubView: View {
                         Text(Self.composioFooter)
                     } }
                 }
-                #if targetEnvironment(macCatalyst)
-                if settingsPage, let model = settingsModel, let app = services as? AppModel,
-                   services.account != nil, !(app.settingsHub.capabilitiesStore?.readOnlyGateway ?? false) {
-                    pluginUpdatesSection(model: model, app: app)
+                if let app = services as? AppModel, Self.canUpdatePlugins(app) {
+                    pluginUpdatesSection(app: app)
                 }
-                #endif
             }.hqMacSettingsRowInsets() }
             .hqMacForm(settings: settingsPage)   // [mac] as the lists: Settings' rows when opened there
             .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -124,14 +127,23 @@ struct CapabilitiesHubView: View {
         }
     }
 
-    #if targetEnvironment(macCatalyst)
     @ViewBuilder
-    private func pluginUpdatesSection(model: SettingsRootModel, app: AppModel) -> some View {
+    private func pluginUpdatesSection(app: AppModel) -> some View {
         let update = AddOnUpdate.shared
         let busy = update.busy && update.pluginRun
         Section {
-            Toggle(isOn: Binding(get: { model.autoPluginUpdateChecks }, set: { model.setAutoPluginUpdateChecks($0) })) {
+            Toggle(isOn: Binding(get: { checkAutomatically }, set: { on in
+                guard let account = app.account?.id else { return }
+                checkAutomatically = on
+                PluginUpdateReminder.setAutomatic(on, account: account)
+                if !on { PluginUpdateFlow.shared.cancelLaunchCheck() }
+                AppLog.note("settings", "automatic plugin update checks \(on ? "on" : "off")")
+            })) {
                 SettingsRowLabel(title: "Check Automatically", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .onAppear { checkAutomatically = PluginUpdateReminder.isAutomatic(account: app.account?.id) }
+            .onReceive(NotificationCenter.default.publisher(for: .hqGatewayDidSwitch)) { _ in
+                checkAutomatically = PluginUpdateReminder.isAutomatic(account: app.account?.id)
             }
             .accessibilityHint(PluginUpdateReminder.autoCheckFooter)
             .help(PluginUpdateReminder.autoCheckFooter)
@@ -159,5 +171,4 @@ struct CapabilitiesHubView: View {
             Text(PluginUpdateReminder.autoCheckFooter)
         } }
     }
-    #endif
 }

@@ -167,7 +167,13 @@ final class QuestionDictationView: UIView {
         self.field = field
         lastField = field
         AppLog.trace("questions", "dictating into the question card")
-        controller.start(in: chat, for: self) { [weak self, weak field] words in
+        let answer = field.text
+        let draft = DictationDraft(field.textView) { [weak self, weak field, weak chat] in
+            guard let self, let field, let chat else { return false }
+            return self.chat() === chat && field.isShowing && field.isEditable && field.text == answer && self.isOnScreen()
+        }
+        field.codeField?.addTarget(draft, action: #selector(DictationDraft.invalidate), for: .editingChanged)
+        controller.start(in: chat, for: self, draft: draft) { [weak self, weak field] words in
             guard let self, let field, field.window != nil, self.isOnScreen() else { return }
             field.insertDictation(words)
         }

@@ -14,8 +14,10 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     /// Tests and the DEBUG launch argument `-HQDebugPowerSaving YES|NO` set this; nil reads the phone.
     var override: Bool? { didSet { if oldValue != override { publish() } } }
     /// Tests may override thermal state independently to exercise `.fair` early-throttle paths.
-    var thermalOverride: ProcessInfo.ThermalState?
+    var thermalOverride: ProcessInfo.ThermalState? { didSet { if oldValue != thermalOverride { publish() } } }
     private(set) var saving = false
+    /// Serious or critical heat can suspend work indicators even when Low Power Mode already limits them.
+    private(set) var isHot = false
     /// Cached thermal state (updated on `thermalStateDidChangeNotification`) to avoid per-delta syscalls.
     private var cachedThermal: ProcessInfo.ThermalState = .nominal
 
@@ -53,6 +55,7 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     init(observing: Bool = false) {
         guard observing else { return }
         cachedThermal = ProcessInfo.processInfo.thermalState
+        isHot = Self.saving(lowPower: false, thermal: cachedThermal)
         saving = Self.read()
         // Both are posted off the main thread: hop before touching anything. [diagnostics] §11.1: and on becoming
         // active, as the web shell does: iOS does not always post the power notification to an app that was suspended
@@ -107,9 +110,13 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     private func publish() {
         if !observers.isEmpty { cachedThermal = ProcessInfo.processInfo.thermalState }
         let now = override ?? (observers.isEmpty ? false : Self.read())
-        guard now != saving else { return }
-        saving = now
-        for block in listeners.values { block() }
+        let hot = Self.saving(lowPower: false, thermal: thermalOverride ?? cachedThermal)
+        guard now != saving || hot != isHot else { return }
+        isHot = hot
+        if now != saving {
+            saving = now
+            for block in listeners.values { block() }
+        }
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
 }

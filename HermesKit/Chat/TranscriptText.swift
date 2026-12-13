@@ -136,12 +136,16 @@ nonisolated enum ChatTranscript {
     /// is empty; an error past 32,000,000 characters. Folded like history (spec 03 §6).
     @concurrent
     static func fetchAll(client: any GatewayClient, storedSessionId: String, profile: String?) async throws -> [ChatMessage] {
-        Hydration.fold(try await fetchAllRows(client: client, storedSessionId: storedSessionId, profile: profile)).messages
+        let rows = try await fetchAllRows(client: client, storedSessionId: storedSessionId, profile: profile)
+        return InlineMediaStore.$accountId.withValue(client.account.id) { Hydration.fold(rows).messages }
     }
 
     /// Every stored row as the gateway sent it, oldest first (Export JSON writes them as they are).
     @concurrent
     static func fetchAllRows(client: any GatewayClient, storedSessionId: String, profile: String?) async throws -> [JSONValue] {
+        if client.account.isOpenClaw {
+            return try await openClawRows(client: client, storedSessionId: storedSessionId, profile: profile)
+        }
         var rows: [JSONValue] = []
         var offset = 0
         var characters = 0
@@ -163,6 +167,32 @@ nonisolated enum ChatTranscript {
             offset += page.rows.count
         }
         return rows
+    }
+
+    /// OpenClaw offsets count raw records backwards from the newest end, even when a
+    /// byte-limited page projects only a few messages. Reverse the pages, never their rows.
+    static func openClawRows(client: any GatewayClient, storedSessionId: String, profile: String?) async throws -> [JSONValue] {
+        var pages: [[JSONValue]] = []
+        var seen = Set<Int>()
+        var offset = 0
+        var bytes = 0
+        while true {
+            try Task.checkCancellation()
+            let request = HistoryRequest(storedSessionId: storedSessionId, profile: profile, limit: pageLimit, offset: offset)
+            let (path, query) = request.core()
+            let data = try await client.rest("GET", path, query: query, body: nil)
+            bytes += data.count
+            if bytes > characterCap { throw MenusError(tooLong) }
+            let page = try HistoryAPI.decodePage(data, request: request)
+            pages.append(page.rows.filter { row in
+                guard let id = HistoryPage.rowId(row) else { return true }
+                return seen.insert(id).inserted
+            })
+            guard page.possiblyTruncated else { break }
+            guard page.nextOffset > offset else { throw MenusError("OpenClaw couldn’t load the rest of this chat.") }
+            offset = page.nextOffset
+        }
+        return pages.reversed().flatMap { $0 }
     }
 
     /// `text(...)` off the main actor.

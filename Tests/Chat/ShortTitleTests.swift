@@ -61,7 +61,7 @@ import Testing
         #expect(ShortTitle.isPlaceholder("MEDIA:\"/Users/me/.hermes/profiles/…", firstMessage: ""))
     }
 
-    /// The gateway sliced its model-only image wrapper into the instant name (hermes-hq 20261118_085950,
+    /// The gateway sliced its model-only image wrapper into the instant name (hermes-hq 20260101_090000,
     /// "[The user attached…" for "Fix this top bar…"); that name is provisional, so the app's own replaces it.
     @Test func anAttachmentWrapperNameIsAPlaceholder() {
         let first = "Fix this top bar. It shouldn’t take on ALL of the color like that."

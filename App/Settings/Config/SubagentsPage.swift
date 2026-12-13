@@ -16,6 +16,7 @@ final class SubagentsRoutingModel {
     private(set) var state: DelegationRoutingState?
     private(set) var loading = false
     private(set) var saving = false
+    private(set) var savingDefaultModel = false
     var loadError: String?
     var saveFailure: String?
     var saveDetail: String?
@@ -39,6 +40,7 @@ final class SubagentsRoutingModel {
     @ObservationIgnored let hostProfiles: [String]
     @ObservationIgnored let capabilities: CapabilitiesStore?
     @ObservationIgnored let services: (any AppServices)?
+    @ObservationIgnored private var inFlightLoad: Task<Void, Never>?
     @ObservationIgnored private var saveChain: Task<Void, Never>?
     @ObservationIgnored private var writeGeneration = 0
 
@@ -65,28 +67,39 @@ final class SubagentsRoutingModel {
     }
 
     func load(force: Bool = false) async {
-        if loading { return }
-        if !force, state != nil { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let loaded = try await store.api.delegationRouting()
-            state = loaded
-            loadError = nil
-        } catch let error as HTTPError where error.status == 404 {
-            // Older gateway without `/api/delegation/routing`: synthesize state from `/api/config`.
-            if store.config == nil { await store.load() }
-            state = DelegationRoutingState.fromConfig(store.config, hostProfiles: hostProfiles)
-            loadError = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            AppLog.note("settings", "delegation routing load failed: \(type(of: error))")
-            if state == nil, let config = store.config {
-                state = DelegationRoutingState.fromConfig(config, hostProfiles: hostProfiles)
-            }
-            loadError = SettingsErrorText.load(error)
+        if let existing = inFlightLoad {
+            await existing.value
+            if !force, state != nil { return }
         }
+        if !force, state != nil { return }
+        let task = Task { @MainActor in
+            loading = true
+            defer { loading = false }
+            do {
+                var loaded = try await store.api.delegationRouting()
+                if loaded.profiles.isEmpty, !hostProfiles.isEmpty {
+                    loaded.profiles = hostProfiles
+                }
+                state = loaded
+                loadError = nil
+            } catch let error as HTTPError where error.status == 404 {
+                // Older gateway without `/api/delegation/routing`: synthesize state from `/api/config`.
+                if store.config == nil { await store.load() }
+                state = DelegationRoutingState.fromConfig(store.config, hostProfiles: hostProfiles)
+                loadError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                AppLog.note("settings", "delegation routing load failed: \(type(of: error))")
+                if state == nil, let config = store.config {
+                    state = DelegationRoutingState.fromConfig(config, hostProfiles: hostProfiles)
+                }
+                loadError = SettingsErrorText.load(error)
+            }
+        }
+        inFlightLoad = task
+        await task.value
+        if inFlightLoad == task { inFlightLoad = nil }
     }
 
     func loadPluginState() async {
@@ -265,6 +278,7 @@ final class SubagentsRoutingModel {
         applyingPreset = name
         presetError = nil
         defer { presetBusy = false; applyingPreset = nil }
+        await saveChain?.value
         do {
             let updated = try await store.api.useDelegationPreset(name)
             presets = updated
@@ -289,6 +303,7 @@ final class SubagentsRoutingModel {
         presetBusy = true
         presetError = nil
         defer { presetBusy = false }
+        await saveChain?.value
         do {
             presets = try await store.api.saveDelegationPreset(name, overwrite: overwrite)
             return true
@@ -308,9 +323,14 @@ final class SubagentsRoutingModel {
         }
         let newName = DelegationPresetName.normalized(rawNewName)
         guard newName != oldName else { return true }
+        if presets?.names.contains(newName) == true {
+            presetError = "Another preset is already named “\(newName)”."
+            return false
+        }
         presetBusy = true
         presetError = nil
         defer { presetBusy = false }
+        await saveChain?.value
         do {
             presets = try await store.api.renameDelegationPreset(from: oldName, to: newName)
             return true
@@ -327,6 +347,7 @@ final class SubagentsRoutingModel {
         presetBusy = true
         presetError = nil
         defer { presetBusy = false }
+        await saveChain?.value
         do {
             presets = try await store.api.deleteDelegationPreset(name)
             return true
@@ -347,27 +368,46 @@ final class SubagentsRoutingModel {
             retrySave = nil
             return false
         }
-        let baseURL = store.value("delegation.base_url")?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let clearDirect = DelegationRoutingState.hasDirectEndpoint(in: store.config)
         let patch = DelegationRoutingState.configPatchForDefaultModel(
             provider: provider,
             model: model,
-            clearDirectEndpoint: !baseURL.isEmpty
+            clearDirectEndpoint: clearDirect
         )
         saveFailure = nil
         saveDetail = nil
         retrySave = nil
-        do {
-            try await store.write(patch)
-            return true
-        } catch {
-            AppLog.note("settings", "default subagent model save failed: \(type(of: error))")
-            let text = SettingsErrorText.save(error)
-            let raw = (error as? HTTPError).map { "HTTP \($0.status)" } ?? (error as? RPCError)?.message
-            saveFailure = text
-            saveDetail = raw == text ? nil : raw
-            retrySave = { [weak self] in Task { _ = await self?.setDefaultSubagentModel(provider: provider, model: model) } }
-            return false
+
+        writeGeneration &+= 1
+        let generation = writeGeneration
+        let previous = saveChain
+        saving = true
+        savingDefaultModel = true
+
+        var succeeded = false
+        let retryAction: () -> Void = { [weak self] in Task { _ = await self?.setDefaultSubagentModel(provider: provider, model: model) } }
+        let task = Task { @MainActor in
+            await previous?.value
+            do {
+                try await store.write(patch)
+                succeeded = true
+            } catch {
+                AppLog.note("settings", "default subagent model save failed: \(type(of: error))")
+                let text = SettingsErrorText.save(error)
+                let raw = (error as? HTTPError).map { "HTTP \($0.status)" } ?? (error as? RPCError)?.message
+                self.saveFailure = text
+                self.saveDetail = raw == text ? nil : raw
+                self.retrySave = retryAction
+            }
+            if self.writeGeneration == generation {
+                self.saving = false
+                self.savingDefaultModel = false
+                self.saveChain = nil
+            }
         }
+        saveChain = task
+        await task.value
+        return succeeded
     }
 
     // MARK: Backend & routes writes
@@ -394,56 +434,87 @@ final class SubagentsRoutingModel {
             fallbackPatch: DelegationRoutingState.configPatchForBackend(normalized),
             retry: { [weak self] in Task { await self?.chooseBackend(normalized) } }
         )
-        if ok, normalized == DelegationMode.modelMap, presets == nil {
+        if ok, normalized == DelegationMode.modelMap {
             await loadPresets()
         }
         return ok
     }
 
+    /// Synchronously applies `transform` to the latest optimistic `modelMap` on `@MainActor` in strict call order
+    /// and chains the network write behind any earlier save, preventing rapid same-tick UI edits from reordering or
+    /// clobbering one another.
     @discardableResult
-    func saveModelMap(_ next: DelegationModelMap) async -> Bool {
-        let ok = await writeThrough(
-            patch: { current in
-                var copy = current
+    func enqueueModelMap(_ transform: (DelegationModelMap) -> DelegationModelMap) -> Task<Bool, Never> {
+        guard let current = state?.modelMap else { return Task { false } }
+        let next = transform(current)
+        return enqueueWriteThrough(
+            patch: { state in
+                var copy = state
                 copy.modelMap = next
                 return copy
             },
             dedicated: { api in
                 let saved = try await api.saveDelegationModelRoutes(next)
-                return { current in
-                    var copy = current
+                return { state in
+                    var copy = state
                     copy.modelMap = saved
                     return copy
                 }
             },
             fallbackPatch: DelegationRoutingState.configPatchForModelMap(next),
-            retry: { [weak self] in Task { await self?.saveModelMap(next) } }
+            retry: { [weak self] in Task { _ = await self?.saveModelMap(next) } },
+            afterSuccess: { [weak self] in
+                if self?.presetsSupported == true {
+                    await self?.loadPresets()
+                }
+            }
         )
-        if ok, presetsSupported {
-            await loadPresets()
-        }
-        return ok
     }
 
     @discardableResult
-    func saveProfileRoutes(_ next: DelegationProfileRoutes) async -> Bool {
-        await writeThrough(
-            patch: { current in
-                var copy = current
+    func mutateModelMap(_ transform: (DelegationModelMap) -> DelegationModelMap) async -> Bool {
+        await enqueueModelMap(transform).value
+    }
+
+    @discardableResult
+    func saveModelMap(_ next: DelegationModelMap) async -> Bool {
+        await enqueueModelMap { _ in next }.value
+    }
+
+    /// Synchronously applies `transform` to the latest optimistic `profileRoutes` on `@MainActor` in strict call order
+    /// and chains the network write behind any earlier save, preventing blur-commit + toggle in the same click from
+    /// overwriting each other.
+    @discardableResult
+    func enqueueProfileRoutes(_ transform: (DelegationProfileRoutes) -> DelegationProfileRoutes) -> Task<Bool, Never> {
+        guard let current = state?.profileRoutes else { return Task { false } }
+        let next = transform(current)
+        return enqueueWriteThrough(
+            patch: { state in
+                var copy = state
                 copy.profileRoutes = next
                 return copy
             },
             dedicated: { api in
                 let saved = try await api.saveDelegationProfileRoutes(next)
-                return { current in
-                    var copy = current
+                return { state in
+                    var copy = state
                     copy.profileRoutes = saved
                     return copy
                 }
             },
             fallbackPatch: DelegationRoutingState.configPatchForProfileRoutes(next),
-            retry: { [weak self] in Task { await self?.saveProfileRoutes(next) } }
+            retry: { [weak self] in Task { _ = await self?.saveProfileRoutes(next) } }
         )
+    }
+
+    @discardableResult
+    func mutateProfileRoutes(_ transform: (DelegationProfileRoutes) -> DelegationProfileRoutes) async -> Bool {
+        await enqueueProfileRoutes(transform).value
+    }
+
+    @discardableResult
+    func saveProfileRoutes(_ next: DelegationProfileRoutes) async -> Bool {
+        await enqueueProfileRoutes { _ in next }.value
     }
 
     func dismissFailure() {
@@ -452,21 +523,22 @@ final class SubagentsRoutingModel {
         retrySave = nil
     }
 
-    /// Optimistically paints `patch`, serializes the write behind any earlier edit, and adopts the server's
-    /// answer only if no newer write superseded it. On failure, re-reads so the screen reflects the host.
-    private func writeThrough(
+    /// Optimistically paints `patch` synchronously, serializes the write behind any earlier edit, and adopts the server's
+    /// answer only if no newer write superseded it. On failure, re-reads only when no newer write is queued.
+    private func enqueueWriteThrough(
         patch: (DelegationRoutingState) -> DelegationRoutingState,
         dedicated: @escaping (GatewaySettingsAPI) async throws -> ((DelegationRoutingState) -> DelegationRoutingState),
         fallbackPatch: JSONValue,
-        retry: @escaping () -> Void
-    ) async -> Bool {
+        retry: @escaping () -> Void,
+        afterSuccess: (@MainActor () async -> Void)? = nil
+    ) -> Task<Bool, Never> {
         guard !readOnly else {
             saveFailure = BotWriteError.readOnlyReason
             saveDetail = nil
             retrySave = nil
-            return false
+            return Task { false }
         }
-        guard let current = state else { return false }
+        guard let current = state else { return Task { false } }
         let usesDedicated = current.usesDedicatedAPI
         state = patch(current)
         saveFailure = nil
@@ -478,9 +550,9 @@ final class SubagentsRoutingModel {
         let previous = saveChain
         saving = true
 
-        var succeeded = false
-        let task = Task { @MainActor in
+        let resultTask = Task<Bool, Never> { @MainActor in
             await previous?.value
+            var succeeded = false
             do {
                 if usesDedicated {
                     let apply = try await dedicated(store.api)
@@ -503,16 +575,30 @@ final class SubagentsRoutingModel {
                 self.saveFailure = text
                 self.saveDetail = raw == text ? nil : raw
                 self.retrySave = retry
-                await self.load(force: true)
+                if self.writeGeneration == generation {
+                    await self.load(force: true)
+                }
             }
             if self.writeGeneration == generation {
                 self.saving = false
                 self.saveChain = nil
             }
+            if succeeded, let afterSuccess {
+                await afterSuccess()
+            }
+            return succeeded
         }
-        saveChain = task
-        await task.value
-        return succeeded
+        saveChain = Task { _ = await resultTask.value }
+        return resultTask
+    }
+
+    private func writeThrough(
+        patch: (DelegationRoutingState) -> DelegationRoutingState,
+        dedicated: @escaping (GatewaySettingsAPI) async throws -> ((DelegationRoutingState) -> DelegationRoutingState),
+        fallbackPatch: JSONValue,
+        retry: @escaping () -> Void
+    ) async -> Bool {
+        await enqueueWriteThrough(patch: patch, dedicated: dedicated, fallbackPatch: fallbackPatch, retry: retry).value
     }
 }
 
@@ -527,6 +613,8 @@ struct SubagentsView: View {
     @State private var routing: SubagentsRoutingModel
     @State private var catalog: ModelCatalogModel
     @State private var hasLeft = false
+    /// Avoids firing a 5-endpoint refresh storm when returning from our own ModelChooser or RouteEditor push.
+    @State private var openedChildScreen = false
 
     // Confirmations & preset prompts
     @State private var routePendingDelete: DelegationModelRoute?
@@ -564,6 +652,7 @@ struct SubagentsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             List { Group {
+                SettingsBotSection(router: router)
                 ConfigFailureSection(store: store)
                 if let failure = routing.saveFailure {
                     SaveFailureSection(text: failure, detail: routing.saveDetail, retry: routing.retrySave,
@@ -588,9 +677,13 @@ struct SubagentsView: View {
                 if let page = delegationPage {
                     // `delegation.model` and `delegation.provider` are always rendered by either
                     // `defaultSubagentModelSection` (chooser) or `inactiveSubagentModelSection` (banner).
+                    // `showsFailure: false` avoids duplicating `ConfigFailureSection(store: store)` at the top.
+                    // `showsLoadState` always renders store load errors (never silently hides Subagent Defaults).
                     ConfigFieldsContent(page: page, store: store, router: router,
                                         excluding: DelegationMode.inactiveFields,
-                                        showsLoadState: state == nil)
+                                        showsLoadState: state != nil || store.phase != .loading,
+                                        showsFailure: false,
+                                        sectionHeader: "Subagent Defaults")
                 }
             }.hqMacSettingsRowInsets() }
             .settingsList().hqMacSettingsRows()
@@ -613,6 +706,10 @@ struct SubagentsView: View {
             .onAppear {
                 guard hasLeft else { return }
                 hasLeft = false
+                if openedChildScreen {
+                    openedChildScreen = false
+                    return
+                }
                 guard !routing.saving else { return }
                 Task { await refreshAll() }
             }
@@ -859,7 +956,7 @@ struct SubagentsView: View {
                             Haptics.play(.selection)
                             Task { _ = await routing.chooseBackend(DelegationMode.defaultMode) }
                         }
-                        .hqMacFormButton()
+                        .hqMacPushOnly()
                         .accessibilityIdentifier("subagents.backend.switch-default")
                     }
                     VStack(alignment: .leading, spacing: dp(8)) {
@@ -870,7 +967,7 @@ struct SubagentsView: View {
                             Haptics.play(.selection)
                             Task { _ = await routing.chooseBackend(DelegationMode.defaultMode) }
                         }
-                        .hqMacFormButton()
+                        .hqMacPushOnly()
                         .accessibilityIdentifier("subagents.backend.switch-default")
                     }
                 }
@@ -924,7 +1021,7 @@ struct SubagentsView: View {
                             Haptics.play(.selection)
                             Task { await refreshAll() }
                         }
-                        .hqMacFormButton()
+                        .hqMacPushOnly()
                         .disabled(routing.pluginBusy)
                         .accessibilityIdentifier("subagents.plugin.check-again")
                     }
@@ -936,7 +1033,7 @@ struct SubagentsView: View {
                             Haptics.play(.selection)
                             Task { await refreshAll() }
                         }
-                        .hqMacFormButton()
+                        .hqMacPushOnly()
                         .disabled(routing.pluginBusy)
                         .accessibilityIdentifier("subagents.plugin.check-again")
                     }
@@ -963,7 +1060,7 @@ struct SubagentsView: View {
                     Text(routing.pluginBusy ? "Installing…" : "Install Advanced Delegation")
                 }
             }
-            .hqMacFormButton()
+            .hqMacPushOnly()
             .disabled(routing.pluginBusy)
             .accessibilityIdentifier("subagents.plugin.install")
         case .disabled(let key) where routing.canManagePlugins:
@@ -976,7 +1073,7 @@ struct SubagentsView: View {
                     Text(routing.pluginBusy ? "Turning On…" : "Turn On Advanced Delegation")
                 }
             }
-            .hqMacFormButton()
+            .hqMacPushOnly()
             .disabled(routing.pluginBusy)
             .accessibilityIdentifier("subagents.plugin.enable")
         case .notLoaded where routing.canAskRestart:
@@ -989,7 +1086,7 @@ struct SubagentsView: View {
                     Text(routing.pluginBusy ? "Asking…" : "Ask \(routing.mainBotName) to Restart Hermes")
                 }
             }
-            .hqMacFormButton()
+            .hqMacPushOnly()
             .disabled(routing.pluginBusy)
             .accessibilityIdentifier("subagents.plugin.restart")
         default:
@@ -1003,21 +1100,23 @@ struct SubagentsView: View {
         let provider = store.value("delegation.provider")?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let model = store.value("delegation.model")?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let baseURL = store.value("delegation.base_url")?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasOverride = !model.isEmpty || !provider.isEmpty || !baseURL.isEmpty
+        let hasOverride = !model.isEmpty || !provider.isEmpty || DelegationRoutingState.hasDirectEndpoint(in: store.config)
         let summary: String = {
+            if routing.savingDefaultModel { return "Saving…" }
             if !model.isEmpty {
                 if !provider.isEmpty { return catalog.describe(provider: provider, model: model) }
                 if !baseURL.isEmpty { return "\(model) · \(URL(string: baseURL)?.host ?? baseURL)" }
                 return catalog.modelName("", model)
             }
             if !provider.isEmpty { return catalog.providerName(provider) }
+            if !baseURL.isEmpty { return URL(string: baseURL)?.host ?? baseURL }
             return "Main Model (Inherited)"
         }()
         return Section {
             ChooserRow(title: "Subagent Model", value: summary) {
-                openDefaultModelChooser(currentProvider: provider, currentModel: model)
+                openDefaultModelChooser(currentProvider: provider, currentModel: model, hasOverride: hasOverride)
             }
-            .disabled(routing.readOnly)
+            .disabled(routing.readOnly || routing.savingDefaultModel)
             .id(Self.defaultModelAnchor)
             .accessibilityIdentifier("subagents.default-model")
 
@@ -1026,7 +1125,8 @@ struct SubagentsView: View {
                     Haptics.play(.selection)
                     Task { _ = await routing.setDefaultSubagentModel(provider: "", model: "") }
                 }
-                .hqMacFormButton()
+                .disabled(routing.savingDefaultModel)
+                .hqMacPushButton(leading: true)
                 .accessibilityIdentifier("subagents.default-model.clear")
             }
         } header: { HQSectionLabel {
@@ -1040,13 +1140,20 @@ struct SubagentsView: View {
         } }
     }
 
-    private func openDefaultModelChooser(currentProvider: String, currentModel: String) {
+    private func openDefaultModelChooser(currentProvider: String, currentModel: String, hasOverride: Bool) {
+        openedChildScreen = true
         let view = ModelChooserView(
             catalog: catalog,
             title: "Subagent Model",
             currentProvider: currentProvider,
             currentModel: currentModel,
-            note: router.modelScope(bot: botName)
+            note: router.modelScope(bot: botName),
+            clearTitle: "Main Model (Inherited)",
+            clearSelected: !hasOverride,
+            onClear: {
+                router.closeChooser()
+                Task { _ = await routing.setDefaultSubagentModel(provider: "", model: "") }
+            }
         ) { provider, model in
             router.closeChooser()
             Task { _ = await routing.setDefaultSubagentModel(provider: provider, model: model) }
@@ -1079,11 +1186,10 @@ struct SubagentsView: View {
                         return
                     }
                     Haptics.play(.selection)
-                    var next = current
-                    for index in offsets.sorted(by: >) where next.options.indices.contains(index) {
-                        next = next.removing(named: next.options[index].name)
+                    let namesToDelete = offsets.compactMap { current.options.indices.contains($0) ? current.options[$0].name : nil }
+                    routing.enqueueModelMap { live in
+                        namesToDelete.reduce(live) { $0.removing(named: $1) }
                     }
-                    Task { _ = await routing.saveModelMap(next) }
                 }
                 defaultRouteRow(map)
             }
@@ -1092,7 +1198,7 @@ struct SubagentsView: View {
                     Button("Add Model Route…") {
                         openRouteEditor(route: nil, state: routing.state ?? state)
                     }
-                    .hqMacFormButton()
+                    .hqMacPushButton(leading: true)
                     .accessibilityIdentifier("subagents.model-routes.add")
                 } else {
                     Button { openRouteEditor(route: nil, state: routing.state ?? state) } label: {
@@ -1158,29 +1264,27 @@ struct SubagentsView: View {
                 }
                 if isDefault {
                     Button("Clear Default", systemImage: "star.slash") {
-                        let current = routing.state?.modelMap ?? map
-                        Task { _ = await routing.saveModelMap(current.withDefault(nil)) }
+                        routing.enqueueModelMap { $0.withDefault(nil) }
                     }
                 } else {
                     Button("Make Default", systemImage: "star") {
-                        let current = routing.state?.modelMap ?? map
-                        Task { _ = await routing.saveModelMap(current.withDefault(route.name)) }
+                        routing.enqueueModelMap { $0.withDefault(route.name) }
                     }
                 }
                 if index > 0 {
                     Button("Move Up", systemImage: "arrow.up") {
-                        let current = routing.state?.modelMap ?? map
-                        if let liveIdx = current.options.firstIndex(where: { $0.name == route.name }), liveIdx > 0 {
-                            Task { _ = await routing.saveModelMap(current.moving(from: liveIdx, to: liveIdx - 1)) }
+                        routing.enqueueModelMap { live in
+                            guard let liveIdx = live.options.firstIndex(where: { $0.name == route.name }), liveIdx > 0 else { return live }
+                            return live.moving(from: liveIdx, to: liveIdx - 1)
                         }
                     }
                 }
                 if index < map.options.count - 1 {
                     Button("Move Down", systemImage: "arrow.down") {
-                        let current = routing.state?.modelMap ?? map
-                        if let liveIdx = current.options.firstIndex(where: { $0.name == route.name }),
-                           liveIdx < current.options.count - 1 {
-                            Task { _ = await routing.saveModelMap(current.moving(from: liveIdx, to: liveIdx + 1)) }
+                        routing.enqueueModelMap { live in
+                            guard let liveIdx = live.options.firstIndex(where: { $0.name == route.name }),
+                                  liveIdx < live.options.count - 1 else { return live }
+                            return live.moving(from: liveIdx, to: liveIdx + 1)
                         }
                     }
                 }
@@ -1201,7 +1305,7 @@ struct SubagentsView: View {
                 let next = picked.isEmpty ? nil : picked
                 guard next != current.defaultRoute else { return }
                 Haptics.play(.selection)
-                Task { _ = await routing.saveModelMap(current.withDefault(next)) }
+                routing.enqueueModelMap { $0.withDefault(next) }
             }
         )
         if DeviceWord.isMac {
@@ -1224,13 +1328,12 @@ struct SubagentsView: View {
     }
 
     private func removeModelRoute(_ name: String) {
-        guard let current = routing.state?.modelMap else { return }
         Haptics.play(.selection)
-        let next = current.removing(named: name)
-        Task { _ = await routing.saveModelMap(next) }
+        routing.enqueueModelMap { $0.removing(named: name) }
     }
 
     private func openRouteEditor(route: DelegationModelRoute?, state: DelegationRoutingState) {
+        openedChildScreen = true
         let taken = state.modelMap.options.map(\.name).filter { $0 != route?.name }
         let title = route == nil ? "New Model Route" : "Edit Route"
         let editor = ModelRouteEditorView(
@@ -1244,13 +1347,11 @@ struct SubagentsView: View {
             botName: botName,
             saveError: { routing.saveFailure },
             onSave: { updated in
-                let current = routing.state?.modelMap ?? state.modelMap
-                return await routing.saveModelMap(current.upserting(updated, replacing: route?.name))
+                await routing.mutateModelMap { $0.upserting(updated, replacing: route?.name) }
             },
             onDelete: route.map { existing in
                 {
-                    let current = routing.state?.modelMap ?? state.modelMap
-                    return await routing.saveModelMap(current.removing(named: existing.name))
+                    await routing.mutateModelMap { $0.removing(named: existing.name) }
                 }
             }
         )
@@ -1335,7 +1436,7 @@ struct SubagentsView: View {
                         presetNameDraft = active ?? ""
                         showSavePreset = true
                     }
-                    .hqMacFormButton()
+                    .hqMacPushButton(leading: true)
                     .disabled(routing.presetBusy)
                     .accessibilityIdentifier("subagents.presets.save")
                 } else {
@@ -1375,30 +1476,29 @@ struct SubagentsView: View {
                     .accessibilityIdentifier("subagents.profile-routes.empty")
             } else {
                 ForEach(listed, id: \.name) { item in
+                    let botDisplay = router.services.bots.first { $0.id == item.name }?.name
+                    let subtitle = (botDisplay != nil && botDisplay?.caseInsensitiveCompare(item.name) != .orderedSame) ? botDisplay : nil
                     ProfileRouteRow(
                         name: item.name,
+                        displayName: subtitle,
                         missing: item.missing,
                         entry: routes.entry(item.name),
                         isDefault: routes.defaultProfile == item.name,
                         readOnly: routing.readOnly,
                         onToggle: { on in
-                            let current = routing.state?.profileRoutes ?? routes
                             Haptics.play(.selection)
-                            Task { _ = await routing.saveProfileRoutes(current.toggling(item.name, enabled: on)) }
+                            routing.enqueueProfileRoutes { $0.toggling(item.name, enabled: on) }
                         },
                         onDescribe: { text in
-                            let current = routing.state?.profileRoutes ?? routes
-                            Task { _ = await routing.saveProfileRoutes(current.describing(item.name, description: text)) }
+                            routing.enqueueProfileRoutes { $0.describing(item.name, description: text) }
                         },
                         onMakeDefault: {
-                            let current = routing.state?.profileRoutes ?? routes
                             Haptics.play(.selection)
-                            Task { _ = await routing.saveProfileRoutes(current.withDefault(item.name)) }
+                            routing.enqueueProfileRoutes { $0.withDefault(item.name) }
                         },
                         onClearDefault: {
-                            let current = routing.state?.profileRoutes ?? routes
                             Haptics.play(.selection)
-                            Task { _ = await routing.saveProfileRoutes(current.withDefault(nil)) }
+                            routing.enqueueProfileRoutes { $0.withDefault(nil) }
                         }
                     )
                 }
@@ -1422,7 +1522,7 @@ struct SubagentsView: View {
                 let next = picked.isEmpty ? nil : picked
                 guard next != current.defaultProfile else { return }
                 Haptics.play(.selection)
-                Task { _ = await routing.saveProfileRoutes(current.withDefault(next)) }
+                routing.enqueueProfileRoutes { $0.withDefault(next) }
             }
         )
         if DeviceWord.isMac {
@@ -1461,7 +1561,7 @@ struct SubagentsView: View {
                         Haptics.play(.selection)
                         Task { _ = await routing.chooseBackend(DelegationMode.defaultMode) }
                     }
-                    .hqMacFormButton()
+                    .hqMacPushOnly()
                     .accessibilityIdentifier("subagents.inactive-model.use-default")
                 }
             }
@@ -1477,6 +1577,7 @@ struct SubagentsView: View {
 
 private struct ProfileRouteRow: View {
     let name: String
+    var displayName: String? = nil
     let missing: Bool
     let entry: DelegationProfileRoute?
     let isDefault: Bool
@@ -1493,11 +1594,22 @@ private struct ProfileRouteRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            Toggle(isOn: Binding(get: { enabled }, set: { onToggle($0) })) {
+            Toggle(isOn: Binding(get: { enabled }, set: { on in
+                if !on {
+                    focused = false
+                    draft = ""
+                }
+                onToggle(on)
+            })) {
                 HStack(spacing: dp(6)) {
                     Text(missing ? "\(name) (missing)" : name)
                         .font(Font.hq(.body))
                         .foregroundStyle(missing ? Color.hqLabel2 : Color.hqLabel)
+                    if let displayName, !missing {
+                        Text(displayName)
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                    }
                     if isDefault {
                         Text("Default")
                             .font(Font.hq(.caption2, weight: .semibold))
@@ -1524,6 +1636,14 @@ private struct ProfileRouteRow: View {
         .hqRowPadding(4)
         .onAppear { draft = entry?.description ?? "" }
         .onDisappear { commit() }
+        .onChange(of: enabled) { _, now in
+            if !now {
+                focused = false
+                draft = ""
+            } else {
+                draft = entry?.description ?? ""
+            }
+        }
         .onChange(of: entry?.description ?? "") { _, now in if !focused { draft = now } }
         .contextMenu {
             if enabled, !readOnly {
@@ -1565,9 +1685,19 @@ struct ModelRouteEditorView: View {
     @State private var submitted = false
     @State private var saving = false
     @State private var failure: String?
+    @State private var fallbackNotice: String?
     @State private var showEndpoint = false
     @State private var selectedFallback: Int?
     @State private var confirmDelete = false
+
+    private static let identityAnchor = "route-editor.section.identity"
+    private static let modelAnchor = "route-editor.section.model"
+    private static let optionsAnchor = "route-editor.section.options"
+    private static let endpointAnchor = "route-editor.section.endpoint"
+
+    private var modelCapabilities: ModelCapabilities? {
+        catalog.capabilities(provider: draft.provider, model: draft.model)
+    }
 
     private var modelOffersDaybreak: Bool? {
         catalog.offersDaybreak(provider: draft.provider, model: draft.model)
@@ -1577,8 +1707,12 @@ struct ModelRouteEditorView: View {
         draft.validate(taken: taken, supportsDaybreak: supportsDaybreak, modelOffersDaybreak: modelOffersDaybreak)
     }
 
-    private var canSave: Bool {
-        !readOnly && !saving && problems.isEmpty
+    private var firstProblemAnchor: String? {
+        if problems[.name] != nil || problems[.description] != nil { return Self.identityAnchor }
+        if problems[.provider] != nil || problems[.model] != nil { return Self.modelAnchor }
+        if problems[.daybreak] != nil { return Self.optionsAnchor }
+        if problems[.baseURL] != nil { return Self.endpointAnchor }
+        return nil
     }
 
     private var showsDaybreak: Bool {
@@ -1603,78 +1737,86 @@ struct ModelRouteEditorView: View {
     }
 
     var body: some View {
-        List { Group {
-            if let failure {
-                SaveFailureSection(text: failure, detail: nil, retry: nil, dismiss: { self.failure = nil })
-            }
-            identitySection
-            modelSection
-            optionsSection
-            fallbacksSection
-            endpointSection
-            if route != nil, onDelete != nil, !readOnly {
-                Section {
-                    Button("Delete Route", role: .destructive) {
-                        confirmDelete = true
+        ScrollViewReader { proxy in
+            List { Group {
+                if let failure {
+                    SaveFailureSection(text: failure, detail: nil, retry: nil, dismiss: { self.failure = nil })
+                }
+                identitySection
+                modelSection
+                optionsSection
+                fallbacksSection
+                endpointSection
+                if route != nil, onDelete != nil, !readOnly {
+                    Section {
+                        Button("Delete Route", role: .destructive) {
+                            confirmDelete = true
+                        }
+                        .disabled(saving)
+                        .hqMacFormButton(destructive: true)
+                        .accessibilityIdentifier("subagents.route-editor.delete")
                     }
-                    .disabled(saving)
-                    .hqMacFormButton(destructive: true)
-                    .accessibilityIdentifier("subagents.route-editor.delete")
+                }
+            }.hqMacSettingsRowInsets() }
+            .settingsList().hqMacSettingsRows()
+            .scrollDismissesKeyboard(.interactively)
+            .saveFailureFeedback(failure)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving {
+                        ProgressView()
+                    } else if !readOnly {
+                        Button(route == nil ? "Add" : "Save") { submit(proxy: proxy) }
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .fontWeight(.semibold)
+                            .disabled(saving)
+                            .accessibilityIdentifier("subagents.route-editor.save")
+                    }
                 }
             }
-        }.hqMacSettingsRowInsets() }
-        .settingsList().hqMacSettingsRows()
-        .scrollDismissesKeyboard(.interactively)
-        .saveFailureFeedback(failure)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                if saving {
-                    ProgressView()
-                } else if !readOnly {
-                    Button(route == nil ? "Add" : "Save") { submit() }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                        .accessibilityIdentifier("subagents.route-editor.save")
+            .alert("Delete “\(route?.name ?? "")”?", isPresented: $confirmDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) { performDelete() }
+            } message: {
+                if isDefaultRoute {
+                    Text("This is your default route. Subagents without a route will fall back to your main model.")
+                } else {
+                    Text("Subagents will no longer be able to pick this route.")
                 }
             }
-        }
-        .alert("Delete “\(route?.name ?? "")”?", isPresented: $confirmDelete) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { performDelete() }
-        } message: {
-            if isDefaultRoute {
-                Text("This is your default route. Subagents without a route will fall back to your main model.")
-            } else {
-                Text("Subagents will no longer be able to pick this route.")
+            .onAppear {
+                guard !started else { return }
+                started = true
+                if let route {
+                    draft = DelegationModelRouteDraft(route: route)
+                    showEndpoint = !route.baseURL.isEmpty || !route.apiKey.isEmpty || !route.apiMode.isEmpty
+                }
             }
-        }
-        .onAppear {
-            guard !started else { return }
-            started = true
-            if let route {
-                draft = DelegationModelRouteDraft(route: route)
-                showEndpoint = !route.baseURL.isEmpty || !route.apiKey.isEmpty || !route.apiMode.isEmpty
+            .task {
+                if catalog.providers.isEmpty { await catalog.load() }
             }
+            .accessibilityIdentifier("subagents.route-editor")
         }
-        .task {
-            if catalog.providers.isEmpty { await catalog.load() }
-        }
-        .accessibilityIdentifier("subagents.route-editor")
     }
 
     // MARK: Editor sections
 
     private var identitySection: some View {
-        Section {
+        let liveNameError: DelegationModelRouteDraft.Problem? = {
+            guard let p = problems[.name] else { return nil }
+            if submitted { return p }
+            return p == .required ? nil : p
+        }()
+        return Section {
             fieldRow(label: "Name", placeholder: "e.g. fast, deep, local", text: $draft.name,
                      monospaced: true, capitalize: false, id: "subagents.route-editor.name")
+                .id(Self.identityAnchor)
             fieldRow(label: "Description", placeholder: "What tasks should use this route", text: $draft.description,
                      monospaced: false, capitalize: true, id: "subagents.route-editor.description")
         } header: { HQSectionLabel {
             Text("Route")
         } } footer: { HQSectionFooter {
-            if submitted, let p = problems[.name] {
+            if let p = liveNameError {
                 Text(p.message(for: .name)).foregroundStyle(Color.hqRed)
             } else if submitted, let p = problems[.description] {
                 Text(p.message(for: .description)).foregroundStyle(Color.hqRed)
@@ -1699,6 +1841,7 @@ struct ModelRouteEditorView: View {
                 openModelChooser()
             }
             .disabled(readOnly)
+            .id(Self.modelAnchor)
             .accessibilityIdentifier("subagents.route-editor.model-chooser")
 
             if showEndpoint || (draft.provider.isEmpty && !draft.model.isEmpty) {
@@ -1717,23 +1860,26 @@ struct ModelRouteEditorView: View {
     }
 
     private var optionsSection: some View {
-        Section {
-            let effortBinding = Binding<String>(
-                get: { draft.reasoningEffort },
-                set: { draft.reasoningEffort = $0 }
-            )
-            let tierOptions = [""] + DelegationMode.serviceTiers
-            let tierBinding = Binding<String>(
-                get: { draft.serviceTier },
-                set: { draft.serviceTier = $0 }
-            )
+        let caps = modelCapabilities
+        let effortOptions = DelegationMode.reasoningEffortOptions(for: caps, current: draft.reasoningEffort)
+        let tierOptions = DelegationMode.serviceTierOptions(for: caps, current: draft.serviceTier)
+        let effortBinding = Binding<String>(
+            get: { draft.reasoningEffort },
+            set: { draft.reasoningEffort = $0 }
+        )
+        let tierBinding = Binding<String>(
+            get: { draft.serviceTier },
+            set: { draft.serviceTier = $0 }
+        )
+        return Section {
             if DeviceWord.isMac {
                 MacFormRow(label: "Reasoning Effort") {
-                    MacPopUp(label: "Reasoning Effort", selection: effortBinding, options: DelegationMode.reasoningEfforts) {
+                    MacPopUp(label: "Reasoning Effort", selection: effortBinding, options: effortOptions) {
                         DelegationMode.reasoningEffortLabel($0)
                     }
                     .disabled(readOnly)
                 }
+                .id(Self.optionsAnchor)
                 .accessibilityIdentifier("subagents.route-editor.reasoning")
                 MacFormRow(label: "Speed Tier") {
                     MacPopUp(label: "Speed Tier", selection: tierBinding, options: tierOptions) {
@@ -1744,11 +1890,12 @@ struct ModelRouteEditorView: View {
                 .accessibilityIdentifier("subagents.route-editor.tier")
             } else {
                 Picker("Reasoning Effort", selection: effortBinding) {
-                    ForEach(DelegationMode.reasoningEfforts, id: \.self) { effort in
+                    ForEach(effortOptions, id: \.self) { effort in
                         Text(DelegationMode.reasoningEffortLabel(effort)).tag(effort)
                     }
                 }
                 .disabled(readOnly)
+                .id(Self.optionsAnchor)
                 .accessibilityIdentifier("subagents.route-editor.reasoning")
                 Picker("Speed Tier", selection: tierBinding) {
                     ForEach(tierOptions, id: \.self) { tier in
@@ -1772,6 +1919,8 @@ struct ModelRouteEditorView: View {
         } } footer: { HQSectionFooter {
             if let p = problems[.daybreak] {
                 Text(p.message(for: .daybreak)).foregroundStyle(Color.hqRed)
+            } else if caps?.reasoning == false {
+                Text("This model doesn’t report reasoning effort support. Normal turns Fast off for this route.")
             } else {
                 Text("Normal turns Fast off for this route. Fast and Ultrafast only apply on models that offer them.")
             }
@@ -1785,9 +1934,12 @@ struct ModelRouteEditorView: View {
                     Text("\(index + 1).").foregroundStyle(Color.hqLabel2).monospacedDigit()
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(catalog.modelName(entry.provider, entry.model)).foregroundStyle(Color.hqLabel)
-                        Text(entry.provider.isEmpty ? entry.baseURL : catalog.providerName(entry.provider))
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
+                        let sub = entry.provider.isEmpty ? entry.baseURL : catalog.providerName(entry.provider)
+                        if !sub.isEmpty {
+                            Text(sub)
+                                .font(Font.hq(.footnote))
+                                .foregroundStyle(Color.hqLabel2)
+                        }
                     }
                 }
                 .hqRowPadding(4)
@@ -1808,6 +1960,16 @@ struct ModelRouteEditorView: View {
             .onDelete { offsets in
                 guard !readOnly else { return }
                 draft.fallbackProviders.remove(atOffsets: offsets)
+                fallbackNotice = nil
+                if let selected = selectedFallback {
+                    selectedFallback = draft.fallbackProviders.isEmpty ? nil : min(selected, draft.fallbackProviders.count - 1)
+                }
+            }
+            .onMove { from, to in
+                guard !readOnly else { return }
+                Haptics.play(.selection)
+                draft.fallbackProviders.move(fromOffsets: from, toOffset: to)
+                selectedFallback = nil
             }
             if draft.fallbackProviders.isEmpty {
                 SwitchRow(
@@ -1844,8 +2006,10 @@ struct ModelRouteEditorView: View {
         } header: { HQSectionLabel {
             Text("Fallback Providers")
         } } footer: { HQSectionFooter {
-            if !draft.fallbackProviders.isEmpty {
-                Text("Tried in order if this route’s primary model fails.")
+            if let fallbackNotice {
+                Text(fallbackNotice).foregroundStyle(Color.hqOrange)
+            } else if !draft.fallbackProviders.isEmpty {
+                Text("Tried in order if this route’s primary model fails. \(DeviceWord.hold) a fallback to reorder or remove it.")
             } else if draft.disableFallbacks {
                 Text("This route won’t fall back to other models if its primary model fails.")
             } else {
@@ -1855,10 +2019,12 @@ struct ModelRouteEditorView: View {
     }
 
     private var endpointSection: some View {
-        Section {
+        let hasBaseURL = !draft.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Section {
             if showEndpoint {
                 fieldRow(label: "Base URL", placeholder: "http://localhost:8080/v1", text: $draft.baseURL,
                          monospaced: true, capitalize: false, keyboard: .URL, id: "subagents.route-editor.base-url")
+                    .id(Self.endpointAnchor)
                 if DeviceWord.isMac {
                     MacFormRow(label: "API Key") {
                         TextField("Optional", text: $draft.apiKey)
@@ -1901,27 +2067,44 @@ struct ModelRouteEditorView: View {
                     .disabled(readOnly)
                     .accessibilityIdentifier("subagents.route-editor.api-mode")
                 }
-                if !draft.provider.isEmpty, !draft.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !readOnly {
+                if !draft.provider.isEmpty, hasBaseURL, !readOnly {
                     Button("Clear Provider (Use Direct Endpoint Only)") {
                         Haptics.play(.selection)
                         draft.provider = ""
                         draft.daybreak = false
                     }
-                    .hqMacFormButton()
+                    .hqMacPushButton(leading: true)
                     .accessibilityIdentifier("subagents.route-editor.clear-provider")
+                    Button("Clear Custom Endpoint (Use \(catalog.providerName(draft.provider)))") {
+                        Haptics.play(.selection)
+                        draft.baseURL = ""
+                        draft.apiKey = ""
+                        draft.apiMode = ""
+                        showEndpoint = false
+                    }
+                    .hqMacPushButton(leading: true)
+                    .accessibilityIdentifier("subagents.route-editor.clear-endpoint")
                 }
             } else {
                 Button("Configure Custom Endpoint…") {
                     HQMotion.withAnimation { showEndpoint = true }
                 }
+                .hqMacPushButton(leading: true)
+                .id(Self.endpointAnchor)
                 .accessibilityIdentifier("subagents.route-editor.show-endpoint")
             }
         } header: { HQSectionLabel {
             Text("Custom Endpoint")
         } } footer: { HQSectionFooter {
-            Text(showEndpoint
-                 ? "Optional OpenAI-compatible base URL (such as a local model server). Leave API Key as-is to keep a stored key on \(HostWord.phrase)."
-                 : "Optional — only needed for a custom OpenAI-compatible endpoint without a configured provider.")
+            if let p = problems[.baseURL] {
+                Text(p.message(for: .baseURL)).foregroundStyle(Color.hqRed)
+            } else if showEndpoint, !draft.provider.isEmpty, hasBaseURL {
+                Text("Custom Base URL overrides \(catalog.providerName(draft.provider))’s default endpoint. Clear either one above if unintended.")
+            } else {
+                Text(showEndpoint
+                     ? "Optional OpenAI-compatible base URL (such as a local model server). Leave API Key as-is to keep a stored key on \(HostWord.phrase)."
+                     : "Optional — only needed for a custom OpenAI-compatible endpoint without a configured provider.")
+            }
         } }
     }
 
@@ -1959,6 +2142,8 @@ struct ModelRouteEditorView: View {
     }
 
     private func openModelChooser() {
+        let wasDirectEndpointOnly = draft.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !draft.baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let view = ModelChooserView(
             catalog: catalog,
             title: "Route Model",
@@ -1969,9 +2154,16 @@ struct ModelRouteEditorView: View {
             router.closeChooser()
             draft.provider = provider
             draft.model = model
+            if wasDirectEndpointOnly, !provider.isEmpty {
+                draft.baseURL = ""
+                draft.apiKey = ""
+                draft.apiMode = ""
+                showEndpoint = false
+            }
             if !DelegationMode.isCodexProvider(provider) || catalog.offersDaybreak(provider: provider, model: model) == false {
                 draft.daybreak = false
             }
+            fallbackNotice = nil
         }
         router.openChooser("Route Model", view)
     }
@@ -1985,6 +2177,17 @@ struct ModelRouteEditorView: View {
             note: router.modelScope(bot: botName)
         ) { provider, model in
             router.closeChooser()
+            if draft.matchesPrimary(provider: provider, model: model) {
+                Haptics.play(.error)
+                fallbackNotice = "That model is already this route’s primary model."
+                return
+            }
+            if draft.hasFallback(provider: provider, model: model) {
+                Haptics.play(.error)
+                fallbackNotice = "That model is already in this route’s fallback list."
+                return
+            }
+            fallbackNotice = nil
             draft.disableFallbacks = false
             draft.fallbackProviders.append(DelegationFallback(provider: provider, model: model))
         }
@@ -1994,6 +2197,7 @@ struct ModelRouteEditorView: View {
     private func removeFallback(_ index: Int) {
         guard draft.fallbackProviders.indices.contains(index) else { return }
         draft.fallbackProviders.remove(at: index)
+        fallbackNotice = nil
         selectedFallback = draft.fallbackProviders.isEmpty ? nil : min(index, draft.fallbackProviders.count - 1)
     }
 
@@ -2020,10 +2224,13 @@ struct ModelRouteEditorView: View {
         }
     }
 
-    private func submit() {
+    private func submit(proxy: ScrollViewProxy) {
         submitted = true
         guard problems.isEmpty else {
             Haptics.play(.error)
+            if let anchor = firstProblemAnchor {
+                HQMotion.withAnimation { proxy.scrollTo(anchor, anchor: .center) }
+            }
             return
         }
         saving = true

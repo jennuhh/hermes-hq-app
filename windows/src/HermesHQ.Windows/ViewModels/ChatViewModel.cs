@@ -3,6 +3,8 @@ using Hermes.Core.Briefs;
 using Hermes.Core.Chat;
 using Hermes.Core.Model;
 using Hermes.Core.Transcripts;
+using HermesHQ.Features.Briefs;
+using HermesHQ.Services;
 using Microsoft.UI.Dispatching;
 
 namespace HermesHQ.ViewModels;
@@ -17,33 +19,70 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     /// Replies whose hidden steps were brought back with Show Steps (or hidden with Hide Steps), kept while open.
     private readonly HashSet<string> _revealed = [];
     private (string Scope, int Count, bool Expanded, ChatMessage Msg)? _cachedDivider;
-    private string ScopeKeyInternal => $"{Session.Profile}|{Session.StoredId}";
-    internal string ScopeKey => ScopeKeyInternal;
+    private (string Scope, int Count, string CutoffLabel, bool Expanded, ChatMessage Msg)? _cachedArchiveDivider;
+    private readonly Dictionary<string, (string Scope, int Count, string Summary, bool Expanded, ChatMessage Msg)> _cachedFoldRuns = new(StringComparer.Ordinal);
+    private readonly MainChatDeclutter? _declutter;
+    private string? _scopedSession;
+    private string _scope = "";
+
+    internal string ScopeKey
+    {
+        get
+        {
+            var storedId = Session.StoredId;
+            if (_scopedSession != storedId)
+            {
+                _scope = _declutter?.Scope(Session.Profile, storedId) ?? "";
+                _scopedSession = storedId;
+                _revealArchived = _revealSystemTurns = false;
+                _expandedFoldRuns.Clear();
+                _streamLayout = null;
+            }
+            return _scope;
+        }
+    }
+
+    private bool Owns(string scope) => !_disposed && !AppShutdown.Stopping &&
+        ReferenceEquals(Session.Client, AppState.Client) && scope.Length != 0 && scope == ScopeKey;
+
+    internal void TidyFromHere(string scope, ChatMessage message)
+    {
+        if (!Owns(scope) || !Session.Messages.Any(m => m.Id == message.Id)) return;
+        var ts = message.LatestTimestamp ?? message.Timestamp;
+        var label = (ts ?? DateTimeOffset.Now).ToLocalTime().ToString("MMM d");
+        _declutter?.SetTidyMark(scope, new TidyMark(message.Id, label, message.LastRowId ?? message.RowId, ts?.ToUniversalTime()));
+    }
 
     partial void HandleDividerToggle(string scope)
     {
-        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        if (!Owns(scope)) return;
         _revealSystemTurns = !_revealSystemTurns;
         OnChanged();
     }
 
     partial void HandleArchiveToggle(string scope)
     {
-        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        if (!Owns(scope)) return;
         _revealArchived = !_revealArchived;
         OnChanged();
     }
 
     partial void HandleArchiveClear(string scope)
     {
-        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        if (Owns(scope)) _declutter?.SetTidyMark(scope, null);
+    }
+
+    partial void HandleTidyChanged(string scope)
+    {
+        if (!Owns(scope)) return;
         _revealArchived = false;
+        _streamLayout = null;
         OnChanged();
     }
 
     partial void HandleFoldRunToggle(string scope, string runKey)
     {
-        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        if (!Owns(scope)) return;
         if (!_expandedFoldRuns.Remove(runKey)) _expandedFoldRuns.Add(runKey);
         OnChanged();
     }
@@ -66,6 +105,7 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     public ChatViewModel(ChatSession session, DispatcherQueue ui)
     {
         Session = session;
+        _declutter = BriefsHub.DeclutterFor(session.Client);
         _ui = ui;
         _timer = ui.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(33);
@@ -91,6 +131,7 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     public void ToggleSteps(string messageId)
     {
         if (!_revealed.Remove(messageId)) _revealed.Add(messageId);
+        _streamLayout = null;
         OnChanged();
     }
 
@@ -99,31 +140,65 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     /// Sends a failed or stopped turn's prompt again (the error card's Try Again).
     public void Retry(string prompt) => _ = Session.SendAsync(prompt);
 
+    private (bool Fewer, ToolCallStyle Style, bool Hide, bool Reasoning, DateTime Day)? _streamLayout;
+
+    // A nonempty streaming assistant tail with an unchanged prefix cannot change
+    // earlier joins or timestamps. Recheck routing before taking this shortcut.
+    private bool UpdateTail(IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages.Count != Items.Count || messages.Count == 0 || PresenceMode.IsEnabled
+            || !Session.Busy || Session.ExternalWorking || Session.WaitingForOwner != null
+            || _streamLayout != LayoutKey() || !Eligible(messages[^1])) return false;
+        var last = Items[^1];
+        var current = messages[^1];
+        var before = last.Message;
+        if (!Eligible(before) || before.Id != current.Id || before.Timestamp != current.Timestamp
+            || BriefParser.IsCronOutput(current)) return false;
+        for (var i = 0; i < messages.Count - 1; i++)
+            if (!ReferenceEquals(Items[i].Message, messages[i])) return false;
+        var context = last.Display.Context with { ReasoningSeconds = ReasoningSeconds?.Invoke(Session, current) };
+        last.Update(current, last.Display with { Context = context });
+        return true;
+
+        static bool Eligible(ChatMessage m) => m is { Role: Role.Assistant, IsStreaming: true, Sender: null,
+            Error: null, Interrupted: false } && m.Parts.Any(p => p is TextPart t &&
+                t.Text.Any(c => !char.IsWhiteSpace(c) && c != '\u200B'));
+    }
+
+    private (bool, ToolCallStyle, bool, bool, DateTime) LayoutKey() =>
+        (ChatDisplaySettings.FewerTimestamps, ChatDisplaySettings.Style, ChatDisplaySettings.HidesSteps,
+            ShowReasoning?.Invoke(Session) ?? true, DateTime.Today);
+
     private void Apply()
     {
         _dirty = false;
-        var tidy = MainChatDeclutter.GetTidyMark(ScopeKeyInternal);
+        if (!ReferenceEquals(Session.Client, AppState.Client)) return;
+        var scope = ScopeKey;
+        var messages = Session.Messages;
+        Busy = Session.Busy;
+        Status = Session.Status;
+        if (UpdateTail(messages)) { ItemsChanged?.Invoke(); return; }
+        var tidy = _declutter?.Get(scope).Tidy;
         var projection = TranscriptFilter.Project(
-            Session.Messages,
-            ScopeKeyInternal,
-            PresenceMode.IsEnabled,
-            _revealSystemTurns,
+            messages, scope, PresenceMode.IsEnabled, _revealSystemTurns,
             tidyBeforeMessageId: tidy?.MessageId,
             tidyCutoffLabel: tidy?.CutoffLabel,
             revealArchived: _revealArchived,
-            expandedFoldRuns: _expandedFoldRuns);
+            expandedFoldRuns: _expandedFoldRuns,
+            tidyRowId: tidy?.RowId,
+            tidyCutoffUtc: tidy?.CutoffTimestampUtc);
+        _streamLayout = !PresenceMode.IsEnabled && projection.RoutedBriefs.Count == 0 && Busy
+            && !Session.ExternalWorking && Session.WaitingForOwner == null ? LayoutKey() : null;
         if (projection.RoutedBriefs.Count > 0)
-            Features.Briefs.BriefsHub.Current?.Ingest(Session.Profile, Session.StoredId, projection.RoutedBriefs);
-        var fresh = StabilizeDivider(projection.VisibleMessages, projection.HiddenSystemTurnCount);
-        Busy = Session.Busy;
-        Status = Session.Status;
+            BriefsHub.For(Session.Client)?.Ingest(Session.Profile, Session.StoredId, projection.RoutedBriefs);
+        var fresh = StabilizeSyntheticRows(projection.VisibleMessages, projection.HiddenSystemTurnCount);
         var displays = Displays(fresh);
-        var byId = Items.ToDictionary(i => i.Id);
+        Dictionary<string, MessageItem>? byId = null;
         for (var i = 0; i < fresh.Count; i++)
         {
             var m = fresh[i];
             if (i < Items.Count && Items[i].Id == m.Id) { Items[i].Update(m, displays[i]); continue; }
-            if (byId.TryGetValue(m.Id, out var existing))
+            if (i < Items.Count && (byId ??= Items.ToDictionary(row => row.Id)).TryGetValue(m.Id, out var existing))
             {
                 var from = Items.IndexOf(existing);
                 if (from > i) { Items.Move(from, i); existing.Update(m, displays[i]); continue; }
@@ -134,27 +209,80 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
         ItemsChanged?.Invoke();
     }
 
-    private IReadOnlyList<ChatMessage> StabilizeDivider(IReadOnlyList<ChatMessage> visible, int hiddenCount)
+    private IReadOnlyList<ChatMessage> StabilizeSyntheticRows(IReadOnlyList<ChatMessage> visible, int hiddenCount)
     {
-        if (hiddenCount <= 0 || !PresenceMode.IsEnabled)
+        List<ChatMessage>? copy = null;
+        var sawPresenceDivider = false;
+        var sawArchiveDivider = false;
+        HashSet<string>? seenFoldKeys = null;
+
+        void ReplaceAt(int index, ChatMessage replacement)
         {
-            _cachedDivider = null;
-            return visible;
+            copy ??= new List<ChatMessage>(visible);
+            copy[index] = replacement;
         }
-        var idx = -1;
+
         for (var i = 0; i < visible.Count; i++)
         {
-            if (visible[i].Id == PresenceMode.DividerMessageId) { idx = i; break; }
+            var m = visible[i];
+            if (m.Id == PresenceMode.DividerMessageId && hiddenCount > 0 && PresenceMode.IsEnabled)
+            {
+                sawPresenceDivider = true;
+                if (_cachedDivider is { } cached && cached.Scope == ScopeKey && cached.Count == hiddenCount && cached.Expanded == _revealSystemTurns)
+                    ReplaceAt(i, cached.Msg);
+                else
+                    _cachedDivider = (ScopeKey, hiddenCount, _revealSystemTurns, m);
+            }
+            else if (m.Id == MainChatDeclutter.ArchiveDividerMessageId && m.Parts is [ArchiveDividerPart arch])
+            {
+                sawArchiveDivider = true;
+                if (_cachedArchiveDivider is { } cachedArch
+                    && cachedArch.Scope == arch.Scope
+                    && cachedArch.Count == arch.HiddenCount
+                    && string.Equals(cachedArch.CutoffLabel, arch.CutoffLabel, StringComparison.Ordinal)
+                    && cachedArch.Expanded == arch.Expanded)
+                {
+                    ReplaceAt(i, cachedArch.Msg);
+                }
+                else
+                {
+                    _cachedArchiveDivider = (arch.Scope, arch.HiddenCount, arch.CutoffLabel, arch.Expanded, m);
+                }
+            }
+            else if (m.Id.StartsWith(MainChatDeclutter.FoldRunMessagePrefix, StringComparison.Ordinal) && m.Parts is [FoldedRunPart fold])
+            {
+                seenFoldKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                seenFoldKeys.Add(m.Id);
+                if (_cachedFoldRuns.TryGetValue(m.Id, out var cachedFold)
+                    && cachedFold.Scope == fold.Scope
+                    && cachedFold.Count == fold.Count
+                    && string.Equals(cachedFold.Summary, fold.Summary, StringComparison.Ordinal)
+                    && cachedFold.Expanded == fold.Expanded)
+                {
+                    ReplaceAt(i, cachedFold.Msg);
+                }
+                else
+                {
+                    _cachedFoldRuns[m.Id] = (fold.Scope, fold.Count, fold.Summary, fold.Expanded, m);
+                }
+            }
         }
-        if (idx < 0) return visible;
-        if (_cachedDivider is { } cached && cached.Scope == ScopeKeyInternal && cached.Count == hiddenCount && cached.Expanded == _revealSystemTurns)
+        if (!sawPresenceDivider) _cachedDivider = null;
+        if (!sawArchiveDivider) _cachedArchiveDivider = null;
+        if (_cachedFoldRuns.Count > 0)
         {
-            var copy = new List<ChatMessage>(visible);
-            copy[idx] = cached.Msg;
-            return copy;
+            if (seenFoldKeys == null)
+            {
+                _cachedFoldRuns.Clear();
+            }
+            else if (_cachedFoldRuns.Count > seenFoldKeys.Count)
+            {
+                foreach (var k in _cachedFoldRuns.Keys.Where(k => !seenFoldKeys.Contains(k)).ToList())
+                    _cachedFoldRuns.Remove(k);
+            }
         }
-        _cachedDivider = (ScopeKeyInternal, hiddenCount, _revealSystemTurns, visible[idx]);
-        return visible;
+
+        return copy ?? visible;
     }
 
     /// Day lines, times, and each reply's layout inputs (ChatRowBuilder: needsDayBreak, StepRules.isWorking, the

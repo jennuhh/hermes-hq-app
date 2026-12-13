@@ -24,8 +24,20 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>13</LangVersion>
     <Product>Hermes HQ</Product>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
+    <!-- The public Windows Release workflow publishes both architectures with dotnet publish. -->
+    <HermesShipRelease Condition="'$(HermesShipRelease)' == '' and '$(GITHUB_WORKFLOW)' == 'Windows Release' and '$(Configuration)' == 'Release'">true</HermesShipRelease>
   </PropertyGroup>
+  <!-- Shipping releases (-p:HermesShipRelease=true) exclude the CI automation/walk harness so production binaries do not
+       ship ProofWalks, ReplyQuietReadback, KanbanWalks, or env-var automation hooks. CI proof workflows keep the default. -->
+  <PropertyGroup Condition="'$(HermesShipRelease)' == 'true'">
+    <DefineConstants>$(DefineConstants);HERMES_SHIP_RELEASE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(HermesShipRelease)' == 'true'">
+    <Compile Remove="Services\ProofWalks*.cs" />
+    <Compile Remove="Services\ReplyQuietReadback*.cs" />
+    <Compile Remove="Features\Kanban\KanbanWalks.cs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />

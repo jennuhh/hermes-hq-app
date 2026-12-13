@@ -193,7 +193,7 @@ import Testing
         let computer = BotList.secondLine(bot(presence: BotPresence(usingComputer: true)))
         #expect(computer.text == "Using its computer" && computer.tone == .tint)
         let working = BotList.secondLine(bot(working: true))
-        #expect(working.text == "Working…" && working.tone == .tint)
+        #expect(working.text == "Working…" && working.tone == .secondary)
         let idle = BotList.secondLine(bot())
         #expect(idle.text == "Hello" && idle.tone == .secondary)
         #expect(BotList.secondLine(bot(preview: nil)).text == "No messages yet")

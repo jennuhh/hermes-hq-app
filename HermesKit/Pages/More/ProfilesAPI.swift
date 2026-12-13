@@ -59,6 +59,41 @@ nonisolated struct ProfileRow: Identifiable, Hashable, Sendable {
     }
 }
 
+/// [v1.0.2] One unfinished profile delete notice returned alongside `profiles` on `GET /api/profiles`.
+nonisolated struct UnfinishedProfileDelete: Identifiable, Hashable, Sendable {
+    var name: String
+    var path: String?
+    var message: String
+    var id: String { name }
+
+    init?(_ json: JSONValue) {
+        guard json.object != nil,
+              let name = json["name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+              let message = json["message"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else { return nil }
+        self.name = name
+        let rawPath = json["path"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.path = rawPath.flatMap { $0.isEmpty ? nil : $0 }
+        self.message = message
+    }
+
+    init(name: String, path: String? = nil, message: String) {
+        self.name = name; self.path = path; self.message = message
+    }
+
+    static func rows(from json: JSONValue) -> [UnfinishedProfileDelete] {
+        var seen = Set<String>()
+        return (json["unfinished_deletes"]?.array ?? [])
+            .compactMap(UnfinishedProfileDelete.init)
+            .filter { seen.insert($0.name).inserted }
+    }
+}
+
+/// [v1.0.2] Full `GET /api/profiles` response (`profiles` + `unfinished_deletes`).
+nonisolated struct ProfilesListResult: Equatable, Sendable {
+    var profiles: [ProfileRow]
+    var unfinishedDeletes: [UnfinishedProfileDelete]
+}
+
 /// `GET /api/profiles/<name>/soul`.
 nonisolated struct SoulDocument: Equatable, Sendable {
     var content: String
@@ -83,15 +118,20 @@ nonisolated struct ProfilesAPI: Sendable {
     static func path(_ name: String) -> String { "/api/profiles/" + PagesREST.segment(name) }
 
     func list() async throws -> [ProfileRow] {
-        let rows = try await Self.decodeRows(PagesREST.json(client, "GET", "/api/profiles"))
-        AppLog.trace("pages", "profiles list: \(rows.count)")
-        return rows
+        try await listDetailed().profiles
+    }
+
+    /// [v1.0.2] Reads both `profiles` and `unfinished_deletes` from `GET /api/profiles`.
+    func listDetailed() async throws -> ProfilesListResult {
+        let result = try await Self.decodeList(PagesREST.json(client, "GET", "/api/profiles"))
+        AppLog.trace("pages", "profiles list: \(result.profiles.count), unfinished_deletes: \(result.unfinishedDeletes.count)")
+        return result
     }
 
     @concurrent
-    private static func decodeRows(_ json: JSONValue) async throws -> [ProfileRow] {
+    private static func decodeList(_ json: JSONValue) async throws -> ProfilesListResult {
         guard json["profiles"]?.array != nil || json.array != nil else { throw ProfilesFailure.unreadable }
-        return ProfileRow.rows(from: json)
+        return ProfilesListResult(profiles: ProfileRow.rows(from: json), unfinishedDeletes: UnfinishedProfileDelete.rows(from: json))
     }
 
     func soul(_ name: String) async throws -> SoulDocument {

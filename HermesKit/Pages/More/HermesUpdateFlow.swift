@@ -524,11 +524,34 @@ extension AccountProbe: HermesUpdateEndpoint {}
 nonisolated struct HermesUpdateAPI: Sendable {
     let endpoint: any HermesUpdateEndpoint
 
-    func check(force: Bool) async throws -> HermesUpdateCheck {
+    func check(force: Bool, profile: String? = nil) async throws -> HermesUpdateCheck {
+        var query: [URLQueryItem] = force ? [URLQueryItem(name: "force", value: "true")] : []
+        if let profile, !profile.isEmpty { query.append(URLQueryItem(name: "profile", value: profile)) }
         let check = HermesUpdateCheck(json: try await endpoint.json("GET", "/api/hermes/update/check",
-                                                                  query: force ? [URLQueryItem(name: "force", value: "true")] : [], body: nil, timeout: 45))
-        AppLog.trace("config", "update flow: check \(check.words), method \(check.installMethod ?? "?"), \(check.commits.count) commits")
+                                                                  query: query, body: nil, timeout: 45))
+        AppLog.trace("config", "update flow: check \(check.words), method \(check.installMethod ?? "?"), channel \(check.channel ?? "?"), \(check.commits.count) commits")
         return check
+    }
+
+    /// [v1.0.2] Persists the source install's update channel (`stable` | `canary` | `main`) via
+    /// `POST /api/hermes/update/channel` and returns the fresh forced update check payload.
+    func setChannel(_ channel: HermesUpdateChannel, profile: String? = nil) async throws -> HermesUpdateCheck {
+        var query: [URLQueryItem] = []
+        if let profile, !profile.isEmpty { query.append(URLQueryItem(name: "profile", value: profile)) }
+        do {
+            let answer = try await endpoint.json(
+                "POST",
+                "/api/hermes/update/channel",
+                query: query,
+                body: .object(["channel": .string(channel.rawValue)]),
+                timeout: 45
+            )
+            let check = HermesUpdateCheck(json: answer)
+            AppLog.trace("config", "update flow: channel set to \(channel.rawValue), \(check.words)")
+            return check
+        } catch let error as HTTPError where error.status == 404 || error.status == 405 {
+            throw PagesMessageError("This Hermes gateway does not support switching update channels yet.")
+        }
     }
 
     /// [v1.0.0] Pre-flight check for active turns/tasks that would hold an in-place update (`GET /api/hermes/update/active-work`).

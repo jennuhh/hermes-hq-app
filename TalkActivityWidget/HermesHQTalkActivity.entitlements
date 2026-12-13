@@ -2,16 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- [live-steps] The app's own default Keychain access group, where it keeps the push seal keys (Shared/PushSeal.swift):
-	     a reply's Lock Screen card opens the steps the add-on pushes sealed with them (Shared/LiveStepsSeal.swift). Read
-	     only. Same entry as NotificationService.entitlements: team profiles allow every TEAMID.* group, so this needs no
-	     portal capability.
-	     [tile-widgets] The same group holds what the Tile and Tasks widgets show (HomeWidgetsKit/WidgetVault.swift): the
-	     app writes it; the extension reads it and notes each placed widget's size and choice there. -->
-
+	<!-- Role-scoped Keychain access groups: .widgets (WidgetVault snapshots/placements) and .push (PushSealKeys for
+	     LiveStepsSeal). The main app's primary group (SSH/Portal/connectors/phone calls) and .share (AccountVault) are
+	     deliberately excluded. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).widgets</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).push</string>
 	</array>
 </dict>
 </plist>

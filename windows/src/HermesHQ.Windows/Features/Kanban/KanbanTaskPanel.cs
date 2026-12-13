@@ -624,10 +624,11 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         Render();
         try
         {
-            var dir = Path.Combine(AppPaths.Root, "kanban-files", attachment.Id);
-            Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, KanbanAttachmentUpload.SendName(attachment.Filename) is { Length: > 0 } n ? n : "attachment");
+            var baseDir = Path.Combine(AppPaths.Root, "kanban-files");
+            var file = KanbanPaths.PrepareAttachmentFile(baseDir, attachment.Id, KanbanAttachmentUpload.SendName(attachment.Filename));
             await _store.Api.AttachmentAsync(attachment.Id, at.Board, file);
+            KanbanPaths.AssertSafeExistingFile(baseDir, file);
+            Hermes.Core.Shell.ZoneIdentifier.TryMarkInternet(file);
             var storage = await Windows.Storage.StorageFile.GetFileFromPathAsync(file);
             await Launcher.LaunchFileAsync(storage);
         }

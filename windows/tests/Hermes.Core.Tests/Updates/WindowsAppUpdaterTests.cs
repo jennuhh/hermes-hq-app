@@ -43,7 +43,7 @@ public class WindowsAppUpdaterTests
             "prerelease": false,
             "html_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/tag/win-v0.3.0",
             "assets": [
-              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://example.invalid/030-x64.zip", "size": 100 }
+              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/win-v0.3.0/HermesHQ-win-x64.zip", "size": 100 }
             ]
           },
           {
@@ -53,7 +53,7 @@ public class WindowsAppUpdaterTests
             "prerelease": true,
             "html_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/tag/win-v0.2.5-rc1",
             "assets": [
-              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://example.invalid/025-x64.zip", "size": 100 }
+              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/win-v0.2.5-rc1/HermesHQ-win-x64.zip", "size": 100 }
             ]
           },
           {
@@ -63,7 +63,7 @@ public class WindowsAppUpdaterTests
             "prerelease": false,
             "html_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/tag/ios-v9.9.9",
             "assets": [
-              { "name": "HermesHQ-iOS.ipa", "browser_download_url": "https://example.invalid/ios.ipa", "size": 100 }
+              { "name": "HermesHQ-iOS.ipa", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/ios-v9.9.9/HermesHQ-iOS.ipa", "size": 100 }
             ]
           },
           {
@@ -74,9 +74,9 @@ public class WindowsAppUpdaterTests
             "prerelease": false,
             "html_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/tag/win-v0.1.2",
             "assets": [
-              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://example.invalid/012-x64.zip", "size": 12345 },
-              { "name": "HermesHQ-win-arm64.zip", "browser_download_url": "https://example.invalid/012-arm64.zip", "size": 12000 },
-              { "name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/SHA256SUMS.txt", "size": 200 }
+              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/win-v0.1.2/HermesHQ-win-x64.zip", "size": 12345 },
+              { "name": "HermesHQ-win-arm64.zip", "browser_download_url": "https://objects.githubusercontent.com/hermes/012-arm64.zip", "size": 12000 },
+              { "name": "SHA256SUMS.txt", "browser_download_url": "https://release-assets.githubusercontent.com/hermes/SHA256SUMS.txt", "size": 200 }
             ]
           },
           {
@@ -87,8 +87,8 @@ public class WindowsAppUpdaterTests
             "prerelease": false,
             "html_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/tag/win-v0.2.0",
             "assets": [
-              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://example.invalid/020-x64.zip", "size": 22345 },
-              { "name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/020-SHA256SUMS.txt", "size": 150 }
+              { "name": "HermesHQ-win-x64.zip", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/win-v0.2.0/HermesHQ-win-x64.zip", "size": 22345 },
+              { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/mrcharlesiv/hermes-hq-app/releases/download/win-v0.2.0/SHA256SUMS.txt", "size": 150 }
             ]
           }
         ]
@@ -173,19 +173,36 @@ public class WindowsAppUpdaterTests
     }
 
     [Fact]
-    public void BuildApplyScriptEscapesSingleQuotesAndRelaunchesExe()
+    public void BuildApplyScriptIsStaticParameterizedAndUsesLiteralPath()
     {
-        var script = WindowsAppUpdater.BuildApplyScript(
+        var script = WindowsAppUpdater.BuildApplyScript();
+
+        Assert.Contains("param(", script);
+        Assert.Contains("[int]$WaitPid", script);
+        Assert.Contains("[string]$StagedDir", script);
+        Assert.Contains("[string]$InstallDir", script);
+        Assert.Contains("[string]$StagingRoot", script);
+        Assert.Contains("[string]$ExeName", script);
+        Assert.Contains("Get-ChildItem -LiteralPath $StagedDir", script);
+        Assert.Contains("Copy-Item -LiteralPath $item.FullName -Destination $InstallDir", script);
+        Assert.Contains("Test-Path -LiteralPath $exePath", script);
+        Assert.Contains("Start-Process -FilePath $exePath", script);
+        Assert.Contains("Remove-Item -LiteralPath $StagingRoot", script);
+        Assert.DoesNotContain("Remove-Item -Path", script);
+        Assert.DoesNotContain("Copy-Item -Path", script);
+
+        var args = WindowsAppUpdater.BuildApplyArguments(
+            scriptPath: @"C:\Users\O'Brien\AppData\Local\HermesHQ\updates\0.2.0\apply-update.ps1",
             waitPid: 4242,
             stagedDir: @"C:\Users\O'Brien\AppData\Local\HermesHQ\updates\0.2.0\extracted",
-            installDir: @"C:\Users\O'Brien\Apps\HermesHQ",
+            installDir: @"C:\Users\O’Brien[1]\Apps\HermesHQ",
             stagingRoot: @"C:\Users\O'Brien\AppData\Local\HermesHQ\updates\0.2.0");
 
-        Assert.Contains("$waitPid = 4242", script);
-        Assert.Contains(@"C:\Users\O''Brien\Apps\HermesHQ", script);
-        Assert.Contains("Copy-Item", script);
-        Assert.Contains("Start-Process -FilePath $exePath", script);
-        Assert.Contains("Remove-Item -Path $stagingRoot", script);
+        Assert.Contains("-WaitPid", args);
+        Assert.Contains("4242", args);
+        Assert.Contains(@"C:\Users\O’Brien[1]\Apps\HermesHQ", args);
+        Assert.Contains("-ExeName", args);
+        Assert.Contains("HermesHQ.exe", args);
     }
 
     [Fact]

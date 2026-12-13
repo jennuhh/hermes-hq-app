@@ -12,6 +12,7 @@ extension JobDetailModel {
     var isOpenClaw: Bool { services?.account?.isOpenClaw == true }
 
     var isOpenClawReadOnly: Bool {
+        if store.readOnlyGateway { return true }
         guard isOpenClaw, let h = services?.gateway?.openClawHandshakeInfo, h.isPopulated else { return false }
         return !h.isAdmin
     }
@@ -25,7 +26,7 @@ extension JobDetailModel {
 
     func openOpenClawScratchpad() {
         guard let job, let client = services?.gateway, let host = controller else { return }
-        let model = OpenClawCronScratchpadModel(client: client, jobId: job.id, jobTitle: store.title(job))
+        let model = OpenClawCronScratchpadModel(client: client, jobId: job.id, jobTitle: store.title(job), readOnly: isOpenClawReadOnly)
         let vc = UIHostingController(rootView: HQScaledRoot(OpenClawCronScratchpadSheet(model: model)))
         vc.modalPresentationStyle = .formSheet
         host.present(vc, animated: true)
@@ -40,7 +41,11 @@ extension JobDetailModel {
     }
 
     func cloneOpenClawJob() async {
-        guard let job, let client = services?.gateway else { return }
+        guard !cloning, !isOpenClawReadOnly, let job, let client = services?.gateway else { return }
+        cloning = true
+        cloneError = nil
+        clonedTitle = nil
+        defer { cloning = false }
         var body: [String: JSONValue] = [
             "name": .string((job.name ?? "Job") + " (Copy)"),
             "prompt": .string(job.prompt ?? ""),
@@ -65,8 +70,13 @@ extension JobDetailModel {
         if let dtid = job.ocDeliveryThreadId { body["oc_delivery_thread_id"] = .string(dtid) }
         if let dbe = job.ocDeliveryBestEffort { body["oc_delivery_best_effort"] = .bool(dbe) }
         let params = OpenClawTranslation.openClawCronAddParams(from: .object(body), profile: job.owner)
-        _ = try? await client.openClawNativeRequest("cron.add", params: params, timeout: .seconds(20))
-        await store.refresh()
+        do {
+            let created = try await client.openClawNativeRequest("cron.add", params: params, timeout: .seconds(20))
+            clonedTitle = created["name"]?.string ?? body["name"]?.string
+            await store.refresh()
+        } catch {
+            cloneError = OpenClawErrors.message(for: error)
+        }
     }
 
     /// One line for the "Scheduler Status & All Runs…" row: on or off, how many jobs, when it next wakes.
@@ -140,6 +150,11 @@ struct OpenClawJobPage: View {
     var body: some View {
         OCPage {
             head
+            if let error = model.cloneError {
+                OCNotice("Couldn’t confirm the copy. \(error)", tone: .bad)
+            } else if let title = model.clonedTitle {
+                OCNotice("Created “\(title)”.", tone: .ok)
+            }
             warnings
             if model.isOpenClawReadOnly {
                 OCNotice("Browsing only. Automation changes require operator.admin access.", tone: .warn, systemImage: "lock.shield")
@@ -217,10 +232,8 @@ struct OpenClawJobPage: View {
         if let words = job.ocDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty { parts.append(words) }
         parts.append(JobWords.scheduleWords(job, now: now))
         let state = JobWords.jobState(job)
-        if JobActions.isPaused(job) {
-            parts.append("Paused")
-        } else if state != "completed", state != "disabled", let next = job.nextRunAt, !next.isEmpty,
-                  JobWords.nextRunOverdue(job, now: now) == nil {
+        if !JobActions.isPaused(job), state != "completed", state != "disabled",
+           let next = job.nextRunAt, !next.isEmpty, JobWords.nextRunOverdue(job, now: now) == nil {
             parts.append("Next run \(JobWords.relativeDateTime(next, now: now))")
         }
         if let last = job.lastRunAt, !last.isEmpty { parts.append("Last run \(JobWords.relativeDateTime(last, now: now))") }
@@ -239,28 +252,30 @@ struct OpenClawJobPage: View {
                 }
             }
             .ocButton()
-            .disabled(busy || runOut || JobWords.runIsOut(job))
+            .disabled(model.isOpenClawReadOnly || busy || runOut || JobWords.runIsOut(job))
             .accessibilityIdentifier("job.run")
             Button { model.edit() } label: { Label("Edit", systemImage: "pencil") }
                 .ocButton()
-                .disabled(store.readOnlyGateway)
+                .disabled(model.isOpenClawReadOnly)
                 .accessibilityIdentifier("job.edit")
             if !model.isOpenClawReadOnly {
                 Button { Task { await model.cloneOpenClawJob() } } label: { Label("Clone", systemImage: "doc.on.doc") }
                     .ocButton()
+                    .disabled(model.cloning)
                     .accessibilityIdentifier("job.openclaw.clone")
             }
             Button { model.togglePause() } label: {
                 Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.circle" : "pause")
             }
             .ocButton()
-            .disabled(busy)
+            .disabled(model.isOpenClawReadOnly || busy)
             .accessibilityIdentifier("job.pause")
             Menu {
                 Button { model.openOpenClawScratchpad() } label: { Label("Job Scratchpad…", systemImage: "note.text") }
                 Button { model.openOpenClawAllRuns() } label: { Label("Scheduler Status & All Runs…", systemImage: "clock.arrow.circlepath") }
                 Divider()
                 Button(role: .destructive) { model.delete() } label: { Label("Delete Job", systemImage: "trash") }
+                    .disabled(model.isOpenClawReadOnly)
             } label: { Image(systemName: "ellipsis") }
                 .menuIndicator(.hidden)
                 .menuStyle(.button)
@@ -499,7 +514,6 @@ struct OpenClawJobPage: View {
 struct OpenClawJobExecution: View {
     let model: JobDetailModel
     let job: CronJob
-    @State private var cloning = false
     @State private var schedulerSummary: String?
 
     var body: some View {
@@ -557,16 +571,12 @@ struct OpenClawJobExecution: View {
 
             if !model.isOpenClawReadOnly {
                 Button {
-                    cloning = true
-                    Task {
-                        await model.cloneOpenClawJob()
-                        cloning = false
-                    }
+                    Task { await model.cloneOpenClawJob() }
                 } label: {
-                    OCRow(cloning ? "Cloning…" : "Clone Job", leading: { OCRowIcon(systemName: "doc.on.doc") })
+                    OCRow(model.cloning ? "Cloning…" : "Clone Job", leading: { OCRowIcon(systemName: "doc.on.doc") })
                 }
                 .ocPress()
-                .disabled(cloning)
+                .disabled(model.cloning)
                 .accessibilityIdentifier("job.openclaw.clone")
             }
         }
@@ -822,7 +832,14 @@ final class OpenClawCronScratchpadModel {
     let jobId: String
     let jobTitle: String
 
-    var content = ""
+    let readOnly: Bool
+    private(set) var saved: String?
+    private(set) var recoveredDraft: String?
+    var content = "" {
+        didSet { if oldValue != content { noticeMessage = nil } }
+    }
+    var isDirty: Bool { saved.map { $0 != content } ?? false }
+    var overLimit: Bool { maxBytes.map { content.utf8.count > $0 } ?? false }
     var revision: Int?
     var maxBytes: Int?
     var loading = false
@@ -830,19 +847,29 @@ final class OpenClawCronScratchpadModel {
     var errorMessage: String?
     var noticeMessage: String?
 
-    init(client: any GatewayClient, jobId: String, jobTitle: String) {
+    init(client: any GatewayClient, jobId: String, jobTitle: String, readOnly: Bool = false) {
+        self.readOnly = readOnly
         self.client = client
         self.jobId = jobId
         self.jobTitle = jobTitle
     }
 
+    func restoreDraft() {
+        guard let recoveredDraft, !saving, !loading else { return }
+        content = recoveredDraft
+        self.recoveredDraft = nil
+        errorMessage = nil
+    }
+
     func load(preserveError: Bool = false) async {
+        guard !loading, preserveError || !isDirty else { return }
         loading = true
         if !preserveError { errorMessage = nil }
         defer { loading = false }
         do {
             let res = try await client.openClawNativeRequest("cron.scratch.get", params: .object(["id": .string(jobId)]), timeout: .seconds(15))
             applyScratchResult(res)
+            saved = content
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -866,6 +893,7 @@ final class OpenClawCronScratchpadModel {
     }
 
     func save(clear: Bool = false) async {
+        guard saved != nil, !saving, !loading, !readOnly, clear || !overLimit else { return }
         saving = true
         errorMessage = nil
         noticeMessage = nil
@@ -879,16 +907,17 @@ final class OpenClawCronScratchpadModel {
             let res = try await client.openClawNativeRequest("cron.scratch.set", params: .object(params), timeout: .seconds(15))
             if res["ok"]?.bool == false {
                 let reason = res["reason"]?.string ?? "revision-conflict"
-                if let current = res["currentRevision"]?.int {
-                    errorMessage = "Scratchpad changed elsewhere (\(reason), revision \(current)). Reloaded latest version."
-                } else {
-                    errorMessage = "Scratchpad changed elsewhere (\(reason)). Reloaded latest version."
-                }
+                if isDirty { recoveredDraft = content }
+                errorMessage = "The scratchpad changed elsewhere (\(reason)). Review the latest version before saving."
                 await load(preserveError: true)
                 return
             }
-            applyScratchResult(res)
+            // A successful acknowledgement can carry only a new revision.
+            if res["scratch"] != nil || res["content"] != nil { applyScratchResult(res) }
+            else { revision = res["currentRevision"]?.int ?? res["revision"]?.int }
             if clear { content = "" }
+            saved = content
+            recoveredDraft = nil
             noticeMessage = clear ? "Scratchpad cleared." : "Scratchpad saved."
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -900,60 +929,92 @@ struct OpenClawCronScratchpadSheet: View {
     @Bindable var model: OpenClawCronScratchpadModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var confirmClear = false
+    @State private var confirmClose = false
+    private var unsaved: Bool { model.isDirty || model.recoveredDraft != nil }
+
     var body: some View {
         NavigationStack {
             OCPage {
                 if let err = model.errorMessage {
-                    OCNotice(err, tone: .bad)
-                }
-                if let notice = model.noticeMessage {
-                    OCNotice(notice, tone: .ok)
-                }
-                OCSection("Persistent scratchpad", hint: hint) {
-                    if model.loading {
-                        OCCard {
-                            HStack(spacing: dp(10)) {
-                                ProgressView()
-                                Text("Loading scratchpad…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                            }
+                    OCNotice(err, tone: .bad) {
+                        if model.saved == nil {
+                            Button("Try Again") { Task { await model.load() } }.ocButton(.outline).disabled(model.loading)
                         }
-                    } else {
-                        TextEditor(text: $model.content)
-                            .font(Font.hqSystem(.footnote, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel)
-                            .scrollContentBackground(.hidden)
-                            .padding(dp(8))
-                            .frame(minHeight: dp(240))
-                            .ocCardBack()
-                            .accessibilityLabel("Scratchpad")
-                            .accessibilityIdentifier("job.openclaw.scratchpad.text")
                     }
                 }
-                HStack(spacing: dp(8)) {
-                    Button("Clear Scratchpad", role: .destructive) {
-                        Task { await model.save(clear: true) }
+                if model.recoveredDraft != nil {
+                    OCNotice("Your unsaved draft is still available.", tone: .warn) {
+                        Button("Restore Draft") { model.restoreDraft() }.ocButton(.outline)
+                            .disabled(model.loading || model.saving || model.isDirty)
                     }
-                    .ocButton(.danger, fullWidth: true)
-                    Button(model.saving ? "Saving…" : "Save Scratchpad") {
-                        Task { await model.save(clear: false) }
-                    }
-                    .ocButton(.primary, fullWidth: true)
                 }
-                .disabled(model.saving || model.loading)
+                if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+                OCSection(model.jobTitle, hint: hint) {
+                    if model.loading {
+                        MoreSkeleton(label: "Loading scratchpad…") { Task { await model.load() } }
+                    } else if model.saved != nil {
+                        if model.readOnly {
+                            if model.content.isEmpty { OCCard { OCEmpty("No notes yet") } }
+                            else { OCCard { Text(model.content).font(OCLook.mono).textSelection(.enabled) } }
+                        } else {
+                            editor
+                        }
+                    }
+                }
             }
-            .navigationTitle("\(model.jobTitle) Scratchpad")
+            .navigationTitle("Job Scratchpad")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { if unsaved { confirmClose = true } else { dismiss() } }
+                        .disabled(model.saving)
+                        .confirmationDialog("Discard unsaved notes?", isPresented: $confirmClose, titleVisibility: .visible) {
+                            Button("Discard Changes", role: .destructive) { dismiss() }
+                            Button("Keep Editing", role: .cancel) {}
+                        }
                 }
             }
-            .task { await model.load() }
+            .interactiveDismissDisabled(unsaved || model.saving)
+            .task { if model.saved == nil { await model.load() } }
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            TextEditor(text: $model.content)
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel)
+                .scrollContentBackground(.hidden)
+                .padding(dp(8))
+                .frame(minHeight: dp(240))
+                .ocCardBack()
+                .disabled(model.saving)
+                .accessibilityLabel("Scratchpad")
+                .accessibilityIdentifier("job.openclaw.scratchpad.text")
+            if model.overLimit, let limit = model.maxBytes {
+                OCNotice("Remove \((model.content.utf8.count - limit).formatted()) bytes to save.", tone: .warn)
+            }
+            OCChipFlow {
+                Button("Save Scratchpad") { Task { await model.save() } }
+                    .ocButton(.primary)
+                    .disabled(!model.isDirty || model.overLimit)
+                Button("Clear", role: .destructive) { confirmClear = true }
+                    .ocButton(.danger)
+                    .disabled(model.saved?.isEmpty == true && model.content.isEmpty)
+                    .confirmationDialog("Clear the shared scratchpad for this job?", isPresented: $confirmClear, titleVisibility: .visible) {
+                        Button("Clear Scratchpad", role: .destructive) { Task { await model.save(clear: true) } }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                if model.saving { ProgressView().accessibilityLabel("Saving scratchpad") }
+            }
+            .disabled(model.saving)
         }
     }
 
     private var hint: String {
-        var text = "Shared notes kept across runs of this job. Saving needs operator.admin access."
+        if model.readOnly { return "These notes are shared across runs. Your access is read-only." }
+        var text = "These notes are shared across runs of this job."
         if let max = model.maxBytes {
             text += " Up to \(ByteCountFormatter.string(fromByteCount: Int64(max), countStyle: .file))."
         }

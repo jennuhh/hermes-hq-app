@@ -22,6 +22,9 @@ import WebKit
 
     private let client: any GatewayClient
     private let accountId: String
+    private let workspace: PreviewWorkspace
+    var sshPort: Int?
+    private var canPreviewLoopback: Bool { DeviceWord.isMac && (isLocalGateway || sshPort != nil) }
     /// [preview-vault] Memory-only pinned document bindings & RPC helper for 1Password / Hermes Vault autofill.
     let vaultBindings = PreviewVaultBindings()
     private let vaultService: PreviewVaultService
@@ -38,6 +41,8 @@ import WebKit
     private var screens: [WeakScreen] = []
     /// The browser controller belonging to each chat screen.
     private var tabs: [ObjectIdentifier: PreviewTabController] = [:]
+    // A pop-out can outlive its originating chat screen. Include it in sign-out and cleanup.
+    private let browsers = NSHashTable<PreviewTabController>.weakObjects()
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     private struct WeakScreen { weak var screen: ChatViewController? }
@@ -45,6 +50,7 @@ import WebKit
     init(client: any GatewayClient, accountId: String) {
         self.client = client
         self.accountId = accountId
+        workspace = PreviewWorkspace(account: accountId)
         self.vaultService = PreviewVaultService(client: client)
         let events = client.events(matching: ["preview.open", "preview.close"])
         eventsTask = Task { [weak self] in
@@ -68,12 +74,24 @@ import WebKit
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    func forget(profile: String, chat: String? = nil) {
+        let name = profile.isEmpty ? "default" : profile
+        for browser in browsers.allObjects {
+            guard let scope = browser.workspaceScope?() ?? browser.lastScope, scope.profile == name,
+                  chat == nil || scope.chat == chat else { continue }
+            browser.teardownAllTabs()
+            tabs = tabs.filter { $0.value !== browser }
+        }
+        workspace.history.remove(profile: name, chat: chat)
+    }
+
     func shutdown() {
+        workspace.stop()
         eventsTask?.cancel()
         eventsTask = nil
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         lifecycleObservers = []
-        for tab in tabs.values { tab.teardownAllTabs() }
+        for tab in browsers.allObjects { tab.teardownAllTabs() }
         tabs = [:]
         screens = []
     }
@@ -83,7 +101,7 @@ import WebKit
     private func trimHiddenTabs(aggressive: Bool) {
         pruneDeadTabs()
         for (key, controller) in Array(tabs) {
-            if !controller.isVisibleAnywhere {
+            if !controller.isVisibleAnywhere && controller.onTabsChanged == nil {
                 controller.teardownAllTabs()
                 tabs.removeValue(forKey: key)
             } else if aggressive {
@@ -132,6 +150,17 @@ import WebKit
         tabs[ObjectIdentifier(screen)]?.isVisibleAnywhere == true
     }
 
+    func newTab(on screen: ChatViewController) {
+        register(screen)
+        presentBrowser(url: nil, label: "", on: screen)
+        tabs[ObjectIdentifier(screen)]?.newWorkspaceTab()
+    }
+
+    func openSuggestion(_ target: String, on screen: ChatViewController) {
+        register(screen)
+        open(PreviewTarget(target, allowLoopback: canPreviewLoopback), label: "", on: screen)
+    }
+
     // MARK: Events
 
     func receive(_ event: GatewayEvent) {
@@ -145,14 +174,13 @@ import WebKit
                 AppLog.trace("preview", "open for \(AppLog.tag(event.sessionId)): chat not on screen, left")
                 return
             }
-            let allowLoopback = DeviceWord.isMac && isLocalGateway
-            open(PreviewTarget(target, allowLoopback: allowLoopback), label: label, on: screen)
+            open(PreviewTarget(target, allowLoopback: canPreviewLoopback), label: label, on: screen)
         case "preview.close":
             let url = event.payload["url"]?.string ?? ""
             for screen in screens.compactMap(\.screen) where Self.covers(screen, event.sessionId) {
                 guard let tab = tabs[ObjectIdentifier(screen)] else { continue }
                 if url.isEmpty {
-                    tab.close()
+                    if tab.isVisibleAnywhere { tab.close() }
                 } else {
                     tab.closeMatching(url)
                 }
@@ -194,16 +222,20 @@ import WebKit
     private func presentBrowser(url: URL?, label: String, on screen: ChatViewController) {
         let key = ObjectIdentifier(screen)
         let browser: PreviewTabController
-        if let existing = tabs[key] {
+        if let existing = tabs[key], !existing.workspaceTabs.isEmpty {
             browser = existing
+            browser.refreshPins()
             if let url { browser.openOrFocus(url: url, label: label) }
         } else {
             browser = PreviewTabController(initialURL: url, label: label, botName: botName(screen),
-                                           allowLoopback: DeviceWord.isMac)
+                                           allowLoopback: canPreviewLoopback, sshPort: sshPort)
+            browsers.add(browser)
+            browser.websiteStoreID = PreviewWorkspace.storeID(accountId)
             wireCallbacks(browser, for: screen)
             tabs[key] = browser
         }
 
+        browser.loadViewIfNeeded()
         if browser.isVisibleAnywhere {
             #if targetEnvironment(macCatalyst)
             _ = ViewerWindow.bringForward(browser)
@@ -213,22 +245,38 @@ import WebKit
 
         #if targetEnvironment(macCatalyst)
         if let inspector = MacInspector.beside(screen) {
+            if inspector.shownBrowser is BrowserViewerController { inspector.popOutBrowser() }
+            if inspector.shownBrowser === browser, inspector.isVisible {
+                inspector.selectDynamicTab(.browser)
+                return
+            }
             browser.presentationMode = .docked
+            browser.onTabsChanged = { [weak inspector, weak browser] in
+                guard let inspector, let browser, inspector.shownBrowser === browser else { return }
+                inspector.refreshDynamicTabsUI()
+            }
             inspector.showBrowser(browser, title: browser.headerTitle, popOut: { [weak self, weak browser, weak inspector, weak screen] in
                 guard let self, let browser, let screen else { return }
                 inspector?.closeBrowser()
                 self.popOut(browser, for: screen)
             }, onClosed: { [weak screen] in
+                browser.onDismissRequested = nil
+                browser.onHeaderTitleChange = nil
+                browser.onTabsChanged = nil
                 screen?.refreshInAppBrowserButton()
-            }, reopen: { [weak self, browser] again in
-                // [tab-memory] Back to this chat (a new screen for it): the same browser, its pages as they were.
-                guard let self else { return }
-                self.tabs[ObjectIdentifier(again)] = browser
-                self.wireCallbacks(browser, for: again)
+            }, reopen: { [weak self, weak browser] again in
+                // Reuse a live chat's views. If the old screen went away, restore its saved addresses.
+                guard let self, self.workspace.active else { return }
+                self.register(again)
+                if let browser, !browser.workspaceTabs.isEmpty {
+                    self.tabs = self.tabs.filter { $0.value !== browser }
+                    self.tabs[ObjectIdentifier(again)] = browser
+                    self.wireCallbacks(browser, for: again)
+                }
                 self.presentBrowser(url: nil, label: label, on: again)
             })
             if inspector.isVisible {
-                browser.onHeaderTitleChange = { [weak inspector] title in inspector?.renameBrowser(title) }
+                browser.onHeaderTitleChange = nil
                 browser.onPopOutRequested = { [weak self, weak browser, weak inspector, weak screen] in
                     guard let self, let browser, let screen else { return }
                     inspector?.closeBrowser()
@@ -274,6 +322,17 @@ import WebKit
     #endif
 
     private func wireCallbacks(_ browser: PreviewTabController, for screen: ChatViewController) {
+        if DeviceWord.isMac {
+            browser.workspace = workspace
+            browser.workspaceScope = { [weak screen] in
+                guard let live = screen?.session as? LiveChatSession else { return nil }
+                let profile = live.profile.isEmpty ? "default" : live.profile
+                return PreviewHistory.Scope(profile: profile, chat: live.isBotChat ? "bot" : live.storedSessionId ?? live.resolvedStoredId)
+            }
+        }
+        browser.onMarkup = { [weak screen] image, url, note in
+            screen?.attachments?.attachMarkup(image, note: "Feedback on \(url.absoluteString)\n\(note)")
+        }
         browser.onVisibilityChange = { [weak screen] in
             screen?.refreshInAppBrowserButton()
         }
@@ -404,10 +463,9 @@ enum PreviewTarget: Equatable {
     }
 
     static func isLoopback(_ text: String) -> Bool {
-        let host = text.lowercased().split(separator: "/").first.map(String.init) ?? ""
-        let bare = host.hasPrefix("[") ? host : (host.split(separator: ":").first.map(String.init) ?? host)
-        return ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1"].contains(bare) || bare.hasPrefix("[::1]")
-            || bare.hasSuffix(".localhost")
+        if LinkTargets.isLoopback(host: text) { return true }
+        guard let host = URLComponents(string: "http://" + text)?.host else { return false }
+        return LinkTargets.isLoopback(host: host)
     }
 
     static func unreachableNotice(_ address: String, bot: String) -> String {
@@ -424,29 +482,50 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     /// One browser tab with its own live `WKWebView` sharing the persistent sign-in store.
     final class BrowserTab: PreviewVaultDocument {
         let id = UUID()
+        var pin: URL?
+        var pending: URL?
+        var loadTask: Task<Void, Never>?
+        var reach: PreviewReach
+        var committed: URL?
+        let usesSSH: Bool
         var url: URL?
         var label: String
-        let webView: WKWebView
+        var webView: WKWebView?
         var observers: [NSKeyValueObservation] = []
         /// Incremented on every committed navigation/reload so pinned vault bindings never fill a different page.
         var documentGeneration: Int = 0
+        var pendingNavigation: NavigationWait?
+
+        func checkHistory() {
+            guard let webView, let wait = pendingNavigation, documentGeneration == wait.generation,
+                  PreviewTabController.matchesHistoryChange(webView.url, wait.target?.url, webView.isLoading,
+                                                            webView.backForwardList.currentItem === wait.target) else { return }
+            wait.resolve(.history, in: self)
+        }
         /// Most recent provisional/navigation load failure for this tab, if any.
         var loadError: String?
 
-        init(url: URL?, label: String, webView: WKWebView) {
+        init(url: URL?, label: String, webView: WKWebView?, sshPort: Int? = nil) {
+            usesSSH = sshPort != nil
+            reach = PreviewReach(sshPort: sshPort)
             self.url = url
             self.label = label
             self.webView = webView
         }
 
-        var currentURL: URL? { webView.url ?? url }
+        var currentURL: URL? { pending ?? webView?.url.map { reach.originalURL(for: $0) } ?? url }
 
-        var isLiveForVault: Bool { webView.window != nil && currentURL != nil }
+        var isLiveForVault: Bool {
+            guard let webView, webView.window != nil, !webView.isHidden, pending == nil, loadError == nil,
+                  let url = currentURL else { return false }
+            return !usesSSH || !PreviewTarget.isLoopback(url.host ?? "")
+        }
 
         /// Evaluate a backend vault expression safely in `WKWebView`: awaits Promises, converts `undefined` to `nil`
         /// (preventing `WKError.javaScriptResultTypeIsUnsupported`), and JSON-normalizes object results.
         func evaluateVaultExpression(_ expression: String) async throws -> Any? {
-            try await Self.evaluateVaultExpression(expression, in: webView)
+            guard let webView else { throw CancellationError() }
+            return try await Self.evaluateVaultExpression(expression, in: webView)
         }
 
         static func evaluateVaultExpression(_ expression: String, in webView: WKWebView) async throws -> Any? {
@@ -463,7 +542,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         }
 
         var displayTitle: String {
-            let webTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let webTitle = webView?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !webTitle.isEmpty { return webTitle }
             if !label.isEmpty { return label }
             if let host = currentURL?.host, !host.isEmpty {
@@ -473,8 +552,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         }
     }
 
-    /// One store for every bot's tab (Desktop's `persist:hermes-preview`): sign-ins on these pages are kept.
-    private static let storeID = UUID(uuidString: "6E1F3A52-8C2D-4B7E-9A41-2D5C0B7F4E19")!
+    /// An account-specific data store is assigned before the first web view is created.
+    var websiteStoreID = UUID(uuidString: "6E1F3A52-8C2D-4B7E-9A41-2D5C0B7F4E19")!
     private static var maxTabs: Int {
         #if targetEnvironment(macCatalyst)
         8
@@ -492,11 +571,19 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private let botName: String
     private let allowLoopback: Bool
+    private let sshPort: Int?
+    var workspace: PreviewWorkspace?
+    var workspaceScope: (() -> PreviewHistory.Scope?)?
+    var onTabsChanged: (() -> Void)?
+    var onMarkup: ((UIImage, URL, String) -> Void)?
+    fileprivate private(set) var lastScope: PreviewHistory.Scope?
+    private var restoring = false
+    private var retired = false
     private let initialURL: URL?
     private let initialLabel: String
 
     var presentationMode: PresentationMode = .sheet {
-        didSet { if isViewLoaded { updateChromeForPresentation() } }
+        didSet { if isViewLoaded { updateChromeForPresentation(); rebuildTabStrip() } }
     }
     var onHeaderTitleChange: ((String) -> Void)?
     var onPopOutRequested: (() -> Void)?
@@ -571,7 +658,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     private var editingAddress = false
     private var themeObserver: NSObjectProtocol?
 
-    init(initialURL: URL?, label: String, botName: String, allowLoopback: Bool) {
+    init(initialURL: URL?, label: String, botName: String, allowLoopback: Bool, sshPort: Int? = nil) {
+        self.sshPort = sshPort
         self.initialURL = initialURL
         self.initialLabel = label
         self.botName = botName
@@ -590,6 +678,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     // MARK: Presentation
 
     func presentSheet(from screen: UIViewController) {
+        onDismissRequested = nil
         let nav = UINavigationController(rootViewController: self)
         nav.view.accessibilityIdentifier = "preview-tab"
         if let sheet = nav.sheetPresentationController, !DeviceWord.isMac {
@@ -634,6 +723,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             self?.syncMediaSuspension()
         }
         syncMediaSuspension()
+        syncChrome()
+        onVisibilityChange?()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -646,15 +737,18 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private func suspendAllMedia() {
         for tab in tabs {
-            tab.webView.pauseAllMediaPlayback()
-            tab.webView.setAllMediaPlaybackSuspended(true)
+            tab.webView?.pauseAllMediaPlayback()
+            tab.webView?.setAllMediaPlaybackSuspended(true)
         }
     }
 
-    /// [battery] Releases non-active background tabs while keeping the currently viewed tab intact.
+    /// Release background WebViews under pressure. Keep the tab strip and restore each page on selection.
     func trimInactiveTabs() {
-        for i in tabs.indices.reversed() where i != selectedIndex {
-            removeTabView(at: i)
+        for tab in tabs where tab !== activeTab && tab.webView != nil {
+            tab.url = tab.currentURL
+            tab.label = tab.displayTitle
+            releasePage(tab)
+            tab.reach = PreviewReach(sshPort: sshPort)
         }
         rebuildTabStrip()
         syncChrome()
@@ -662,6 +756,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     /// [battery] Releases all WKWebView instances when the browser controller is reclaimed off-screen or shut down.
     func teardownAllTabs() {
+        retired = true
         agentBannerTimer?.invalidate()
         agentBannerTimer = nil
         for i in tabs.indices.reversed() {
@@ -673,9 +768,9 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     private func syncMediaSuspension() {
         let visible = viewIfLoaded?.window != nil && AppVisibility.isWindowVisible(view.window)
         for (i, tab) in tabs.enumerated() {
-            let active = visible && i == selectedIndex && !tab.webView.isHidden
-            tab.webView.setAllMediaPlaybackSuspended(!active)
-            if !active { tab.webView.pauseAllMediaPlayback() }
+            let active = visible && i == selectedIndex && tab.webView?.isHidden == false
+            tab.webView?.setAllMediaPlaybackSuspended(!active)
+            if !active { tab.webView?.pauseAllMediaPlayback() }
         }
     }
 
@@ -692,8 +787,22 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     }
 
     @objc private func focusAddressBarCommand() { addressField.becomeFirstResponder() }
-    @objc private func reloadPageCommand() { activeWeb?.reload() }
+    @objc private func reloadPageCommand() {
+        guard let tab = activeTab else { return }
+        if let url = tab.currentURL, tab.loadError != nil || (sshPort != nil && PreviewTarget.isLoopback(url.host ?? "")) {
+            load(url, in: tab)
+        } else { tab.webView?.reload() }
+    }
+    private func hasRoomForNewTab() -> Bool {
+        guard tabs.count < Self.maxTabs else {
+            showChromeNotice("Close a tab first. This browser holds \(Self.maxTabs) tabs.", below: moreButton)
+            return false
+        }
+        return true
+    }
+
     @objc private func newTabCommand() {
+        guard hasRoomForNewTab() else { return }
         addTab(url: nil, select: true)
         addressField.becomeFirstResponder()
     }
@@ -712,14 +821,117 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     // MARK: Tab Management
 
+    struct WorkspaceTab {
+        let id: UUID
+        let title: String
+        let selected: Bool
+        let pinned: Bool
+    }
+
+    var workspaceTabs: [WorkspaceTab] {
+        tabs.map { WorkspaceTab(id: $0.id, title: $0.displayTitle, selected: $0 === activeTab, pinned: $0.pin != nil) }
+    }
+
+    func newWorkspaceTab() {
+        loadViewIfNeeded()
+        if activeTab?.currentURL == nil { addressField.becomeFirstResponder() }
+        else { newTabCommand() }
+    }
+
+    func selectWorkspaceTab(_ id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        selectTab(at: index)
+    }
+
+    func closeWorkspaceTab(_ id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        closeTab(at: index)
+    }
+
+    private func saveWorkspace() {
+        guard !retired, !restoring, let workspace, workspace.active, let scope = workspaceScope?() ?? lastScope else { return }
+        lastScope = scope
+        workspace.history.save(scope, pages: tabs.compactMap { $0.pin == nil ? $0.currentURL : nil },
+                               active: activeTab?.pin ?? activeTab?.currentURL)
+    }
+
+    private func restoreWorkspace() {
+        guard let workspace, let scope = workspaceScope?() else { return }
+        restoring = true
+        defer { restoring = false }
+        let saved = workspace.history.restore(scope, limit: Self.maxTabs)
+        let pins = workspace.history.pins[scope.profile] ?? []
+        for url in saved.pages where PreviewAddress.restorable(url) &&
+            (allowLoopback || !PreviewTarget.isLoopback(url.host ?? "")) {
+            let page = addTab(url: url, select: false, deferred: true)
+            if pins.contains(url) { page.pin = url }
+        }
+        if !tabs.isEmpty { selectTab(at: tabs.firstIndex(where: { $0.currentURL == saved.active }) ?? 0) }
+    }
+
+    func refreshPins() {
+        guard isViewLoaded, let workspace, let scope = workspaceScope?() else { return }
+        let pins = workspace.history.pins[scope.profile] ?? []
+        for tab in tabs {
+            if let pin = tab.pin, !pins.contains(pin) { tab.pin = nil }
+        }
+        for url in pins where allowLoopback || !PreviewTarget.isLoopback(url.host ?? "") {
+            if let existing = tabs.first(where: { $0.pin == url || $0.currentURL == url }) {
+                existing.pin = url
+            } else if tabs.count < Self.maxTabs || tabs.contains(where: { $0 !== activeTab && $0.pin == nil }) {
+                addTab(url: url, select: false, deferred: true).pin = url
+            }
+        }
+        rebuildTabStrip()
+    }
+
+    func toggleActivePin() {
+        guard let tab = activeTab, let workspace, let profile = workspaceScope?()?.profile,
+              let url = tab.pin ?? tab.currentURL, PreviewAddress.restorable(url) else { return }
+        let pinning = tab.pin == nil
+        if pinning, (workspace.history.pins[profile]?.count ?? 0) >= Self.maxTabs - 1 {
+            showChromeNotice("Unpin a tab first to leave room for new pages.", below: moreButton)
+            return
+        }
+        workspace.history.pin(url, profile: profile, enabled: pinning)
+        tab.pin = pinning ? url : nil
+        rebuildTabStrip()
+    }
+
+    private func load(_ url: URL, in tab: BrowserTab) {
+        tab.pendingNavigation?.invalidate()
+        tab.loadTask?.cancel()
+        tab.webView?.stopLoading()
+        tab.url = url
+        tab.pending = url
+        tab.loadError = nil
+        tab.documentGeneration += 1
+        guard sshPort != nil else {
+            tab.webView?.load(URLRequest(url: url))
+            return
+        }
+        tab.loadTask = Task { @MainActor [weak self, weak tab] in
+            guard let tab else { return }
+            do {
+                let resolved = try await tab.reach.resolve(url)
+                guard !Task.isCancelled else { return }
+                tab.webView?.load(URLRequest(url: resolved))
+            } catch {
+                guard !Task.isCancelled else { return }
+                tab.loadError = error.localizedDescription
+                if tab === self?.activeTab { self?.syncChrome() }
+            }
+        }
+    }
+
     func openOrFocus(url: URL, label: String) {
         loadViewIfNeeded()
         if let idx = tabs.firstIndex(where: { tab in
-            tab.currentURL.map { Self.same($0, url) } == true
+            tab.currentURL.map { PreviewAddress.same($0, url) } == true
         }) {
             selectTab(at: idx)
             if !label.isEmpty { tabs[idx].label = label }
-            tabs[idx].webView.load(URLRequest(url: url))
+            if tabs[idx].loadError != nil { load(url, in: tabs[idx]) }
             rebuildTabStrip()
             syncChrome()
             return
@@ -728,30 +940,25 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         if let current = activeTab, current.currentURL == nil {
             current.url = url
             current.label = label
-            current.webView.load(URLRequest(url: url))
+            load(url, in: current)
             rebuildTabStrip()
             syncChrome()
             return
         }
+        guard hasRoomForNewTab() else { return }
         addTab(url: url, label: label, select: true)
     }
 
     func closeMatching(_ address: String) {
         guard case .page(let target) = PreviewTarget(address, allowLoopback: allowLoopback) else { return }
-        if let idx = tabs.firstIndex(where: { tab in tab.currentURL.map { Self.same($0, target) } == true }) {
+        if let idx = tabs.firstIndex(where: { tab in tab.pin == nil && tab.currentURL.map { PreviewAddress.same($0, target) } == true }) {
             closeTab(at: idx)
         }
     }
 
-    private static func same(_ a: URL, _ b: URL) -> Bool {
-        a.host?.lowercased() == b.host?.lowercased()
-            && a.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            == b.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    }
-
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeID)
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: websiteStoreID)
         config.allowsInlineMediaPlayback = true
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -766,17 +973,27 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     }
 
     @discardableResult
-    private func addTab(url: URL?, label: String = "", select: Bool = true) -> BrowserTab {
+    private func addTab(url: URL?, label: String = "", select: Bool = true, deferred: Bool = false) -> BrowserTab {
         if tabs.count >= Self.maxTabs {
-            // Evict the oldest inactive tab to keep memory bounded.
-            if let dropIndex = tabs.indices.first(where: { $0 != selectedIndex }) {
+            // Only a pin arriving from another chat can need a slot in a full set.
+            if let dropIndex = tabs.indices.first(where: { $0 != selectedIndex && tabs[$0].pin == nil }) {
                 removeTabView(at: dropIndex)
             }
         }
-        let web = makeWebView()
-        let tab = BrowserTab(url: url, label: label, webView: web)
-        attachObservers(to: tab)
+        let tab = BrowserTab(url: url, label: label, webView: nil, sshPort: sshPort)
         tabs.append(tab)
+        if select { selectTab(at: tabs.count - 1) }
+        else if !deferred { _ = materialize(tab) }
+        rebuildTabStrip()
+        syncChrome()
+        return tab
+    }
+
+    private func materialize(_ tab: BrowserTab) -> WKWebView {
+        if let web = tab.webView { return web }
+        let web = makeWebView()
+        web.isHidden = true
+        tab.webView = web
         webContainer.addSubview(web)
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: webContainer.topAnchor),
@@ -784,15 +1001,12 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             web.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: webContainer.trailingAnchor),
         ])
-        if let url { web.load(URLRequest(url: url)) }
-        if select { selectTab(at: tabs.count - 1) } else { web.isHidden = true }
-        rebuildTabStrip()
-        syncChrome()
-        return tab
+        attachObservers(to: tab, web: web)
+        if let url = tab.url { load(url, in: tab) }
+        return web
     }
 
-    private func attachObservers(to tab: BrowserTab) {
-        let web = tab.webView
+    private func attachObservers(to tab: BrowserTab, web: WKWebView) {
         tab.observers = [
             web.observe(\.estimatedProgress) { [weak self, weak tab] web, _ in
                 Task { @MainActor in
@@ -802,6 +1016,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             },
             web.observe(\.isLoading) { [weak self, weak tab] web, _ in
                 Task { @MainActor in
+                    tab?.checkHistory()
                     guard let self, tab === self.activeTab else { return }
                     self.showProgress(web.estimatedProgress, loading: web.isLoading)
                     self.syncChrome()
@@ -816,6 +1031,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             },
             web.observe(\.url) { [weak self, weak tab] _, _ in
                 Task { @MainActor in
+                    tab?.checkHistory()
                     guard let self else { return }
                     self.rebuildTabStrip()
                     if tab === self.activeTab { self.syncChrome() }
@@ -832,32 +1048,46 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private func selectTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
+        if editingAddress { addressField.resignFirstResponder(); editingAddress = false }
+        if selectedIndex != index { activeTab?.pendingNavigation?.invalidate() }
         selectedIndex = index
         revealSelectedTab = true
         chromeNotice?.removeFromSuperview()
-        let web = tabs[index].webView
+        let web = materialize(tabs[index])
         progress.layer.removeAllAnimations()
         progress.setProgress(Float(web.estimatedProgress), animated: false)
         progress.alpha = web.isLoading ? 1 : 0
         viewIfLoaded?.setNeedsLayout()
         for (i, tab) in tabs.enumerated() {
             let hidden = (i != index) || (tab.currentURL == nil)
-            tab.webView.isHidden = hidden
-            tab.webView.setAllMediaPlaybackSuspended(hidden)
-            if hidden { tab.webView.pauseAllMediaPlayback() }
+            tab.webView?.isHidden = hidden
+            tab.webView?.setAllMediaPlaybackSuspended(hidden)
+            if hidden { tab.webView?.pauseAllMediaPlayback() }
         }
         rebuildTabStrip()
         syncChrome()
     }
 
+    private func releasePage(_ tab: BrowserTab) {
+        tab.pendingNavigation?.invalidate()
+        tab.loadTask?.cancel()
+        tab.reach.shutdown()
+        tab.observers.removeAll()
+        tab.documentGeneration += 1
+        tab.pending = nil
+        tab.committed = nil
+        tab.webView?.navigationDelegate = nil
+        tab.webView?.uiDelegate = nil
+        tab.webView?.stopLoading()
+        tab.webView?.pauseAllMediaPlayback()
+        tab.webView?.removeFromSuperview()
+        tab.webView = nil
+    }
+
     private func removeTabView(at index: Int) {
         guard tabs.indices.contains(index) else { return }
         let removed = tabs.remove(at: index)
-        removed.observers.removeAll()
-        removed.webView.stopLoading()
-        removed.webView.pauseAllMediaPlayback()
-        removed.webView.loadHTMLString("", baseURL: nil)
-        removed.webView.removeFromSuperview()
+        releasePage(removed)
         if index < selectedIndex {
             selectedIndex -= 1
         } else if selectedIndex >= tabs.count {
@@ -867,8 +1097,12 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private func closeTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
+        if let pin = tabs[index].pin, let scope = workspaceScope?() {
+            workspace?.history.pin(pin, profile: scope.profile, enabled: false)
+        }
         removeTabView(at: index)
         if tabs.isEmpty {
+            saveWorkspace()
             close()
             return
         }
@@ -948,7 +1182,9 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         ])
 
         updateChromeForPresentation()
-        addTab(url: initialURL, label: initialLabel, select: true)
+        restoreWorkspace()
+        if let initialURL { openOrFocus(url: initialURL, label: initialLabel) }
+        if tabs.isEmpty { addTab(url: nil, select: true) }
 
         themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyTheme() }
@@ -995,7 +1231,16 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         }
         configureToolbarButton(reloadButton, symbol: "arrow.clockwise", label: "Reload", id: "preview-tab.reload") { [weak self] in
             guard let web = self?.activeWeb else { return }
-            if web.isLoading { web.stopLoading() } else { web.reload() }
+            if web.isLoading, let tab = self?.activeTab {
+                web.stopLoading()
+                if tab.pending != nil {
+                    tab.loadTask?.cancel()
+                    tab.pending = nil
+                    tab.url = tab.committed
+                    self?.rebuildTabStrip()
+                    self?.syncChrome()
+                }
+            } else { self?.reloadPageCommand() }
         }
 
         addressField.translatesAutoresizingMaskIntoConstraints = false
@@ -1169,7 +1414,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         icon.tintColor = HQPalette.label2
 
         let heading = UILabel()
-        heading.text = "Shared In-App Browser"
+        heading.text = "Browser"
         heading.font = HQFont.preferred(.title3).pagesWeight(.semibold)
         heading.textColor = HQPalette.label
         heading.textAlignment = .center
@@ -1250,7 +1495,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         let retryBtn = UIButton(configuration: retryCfg, primaryAction: UIAction { [weak self] _ in
             guard let self, let tab = self.activeTab else { return }
             tab.loadError = nil
-            if let url = tab.currentURL { tab.webView.load(URLRequest(url: url)) } else { tab.webView.reload() }
+            if let url = tab.currentURL { self.load(url, in: tab) } else { tab.webView?.reload() }
             self.syncChrome()
         }).hqPad()
 
@@ -1270,15 +1515,22 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         ])
     }
 
-    private func captureScreenshotForChat() {
+    private func captureScreenshotForChat(markup: Bool = false) {
         guard let tab = activeTab, let url = tab.currentURL, let send = onSendScreenshot else { return }
-        let web = tab.webView
+        guard let web = tab.webView, tab.pending == nil, tab.loadError == nil else { return }
         let cfg = WKSnapshotConfiguration()
         cfg.rect = web.bounds
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let image = try await web.takeSnapshot(configuration: cfg)
+                guard self.activeTab === tab, tab.currentURL == url else { return }
+                if markup, let onMarkup = self.onMarkup {
+                    ImageMarkupController.present(image: image, from: self) { image, note in
+                        onMarkup(image, url, note)
+                    }
+                    return
+                }
                 Haptics.play(.success)
                 send(image, url, tab.displayTitle)
                 self.showAgentActivity("Screenshot attached to chat")
@@ -1295,11 +1547,22 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                 guard let self else { completion([]); return }
                 var items: [UIMenuElement] = [
                     UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
-                        self?.addTab(url: nil, select: true)
-                        self?.addressField.becomeFirstResponder()
+                        self?.newTabCommand()
                     },
                 ]
                 if let url = self.activeTab?.currentURL {
+                    if self.workspaceScope?() != nil, PreviewAddress.restorable(url) {
+                        let pinned = self.activeTab?.pin != nil
+                        items.append(UIAction(title: pinned ? "Unpin Tab" : "Pin Tab Across Chats",
+                                              image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { [weak self] _ in
+                            self?.toggleActivePin()
+                        })
+                    }
+                    if self.onMarkup != nil {
+                        items.append(UIAction(title: "Annotate Page…", image: UIImage(systemName: "pencil.tip.crop.circle")) { [weak self] _ in
+                            self?.captureScreenshotForChat(markup: true)
+                        })
+                    }
                     if self.onSendScreenshot != nil {
                         items.append(UIAction(title: "Send Screenshot to Chat", image: UIImage(systemName: "camera.viewfinder")) { [weak self] _ in
                             self?.captureScreenshotForChat()
@@ -1310,9 +1573,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                         Haptics.play(.success)
                         if let self { self.showChromeNotice("Link copied", below: self.moreButton) }
                     })
-                    items.append(UIAction(title: LinkOpener.outsideTitle, image: UIImage(systemName: "safari")) { _ in
-                        LinkOpener.openOutside(url)
-                    })
+                    if self.sshPort == nil || !PreviewTarget.isLoopback(url.host ?? "") {
+                        items.append(UIAction(title: LinkOpener.outsideTitle, image: UIImage(systemName: "safari")) { _ in
+                            LinkOpener.openOutside(url)
+                        })
+                    }
                 }
                 if self.hasPinnedMarks {
                     items.append(UIAction(title: "Clear Highlights", image: UIImage(systemName: "eraser")) { [weak self] _ in
@@ -1368,6 +1633,13 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     // MARK: Tab Strip Rendering
 
     private func rebuildTabStrip() {
+        saveWorkspace()
+        onTabsChanged?()
+        let unified = presentationMode == .docked && DeviceWord.isMac
+        tabStripScroll.isHidden = unified
+        tabStripDivider.isHidden = unified
+        tabStripHeight.constant = unified ? 0 : (DeviceWord.isMac ? MacCanvas.accessoryTargetSize + 8 : 34)
+        if unified { return }
         for sub in tabStripStack.arrangedSubviews {
             tabStripStack.removeArrangedSubview(sub)
             sub.removeFromSuperview()
@@ -1385,6 +1657,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             let titleBtn = UIButton(type: .system).hqPad()
             var cfg = UIButton.Configuration.plain()
             cfg.title = tab.displayTitle
+            if tab.pin != nil { cfg.image = UIImage(systemName: "pin.fill"); cfg.imagePadding = dp(4) }
             cfg.baseForegroundColor = active ? HQPalette.label : HQPalette.label2
             cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(2))
             cfg.titleLineBreakMode = .byTruncatingTail
@@ -1441,8 +1714,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         plusBtn.accessibilityIdentifier = "preview-tab.new-tab"
         plusBtn.toolTip = "New Tab"
         plusBtn.addAction(UIAction { [weak self] _ in
-            self?.addTab(url: nil, select: true)
-            self?.addressField.becomeFirstResponder()
+            self?.newTabCommand()
         }, for: .primaryActionTriggered)
         tabStripStack.addArrangedSubview(plusBtn)
     }
@@ -1451,7 +1723,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         guard isViewLoaded else { return }
         let tab = activeTab
         let url = tab?.currentURL
-        let loading = tab?.webView.isLoading ?? false
+        let loading = tab?.webView?.isLoading ?? false
 
         let loadError = tab?.loadError
         startPage.isHidden = url != nil
@@ -1461,11 +1733,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             errorBody.text = loadError
         }
         for (i, t) in tabs.enumerated() {
-            t.webView.isHidden = (i != selectedIndex) || (t.currentURL == nil) || (t.loadError != nil)
+            t.webView?.isHidden = (i != selectedIndex) || (t.currentURL == nil) || (t.loadError != nil)
         }
 
-        backButton.isEnabled = tab?.webView.canGoBack ?? false
-        forwardButton.isEnabled = tab?.webView.canGoForward ?? false
+        backButton.isEnabled = tab?.webView?.canGoBack ?? false
+        forwardButton.isEnabled = tab?.webView?.canGoForward ?? false
         let action = loading ? "Stop Loading" : "Reload"
         reloadButton.accessibilityLabel = action
         reloadButton.toolTip = action
@@ -1477,7 +1749,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         askBotButton.isEnabled = url != nil
         askBotButton.configuration?.baseForegroundColor = url != nil ? ChatPalette.tint : HQPalette.label2
 
-        let hasOrigin = url.flatMap(PreviewVaultOrigin.origin(of:)) != nil
+        let hasOrigin = tab?.isLiveForVault == true && url.flatMap(PreviewVaultOrigin.origin(of:)) != nil
         let hasVault = vaultService != nil || onOpenPasswordsSettings != nil
         vaultButton.isHidden = !hasVault
         vaultButton.isEnabled = hasOrigin
@@ -1491,7 +1763,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         if !editingAddress {
             if let url {
                 let parsed = BrowserAddress(url.absoluteString)
-                addressField.text = parsed.host.isEmpty ? url.absoluteString : parsed.host
+                addressField.text = DeviceWord.isMac || parsed.host.isEmpty ? url.absoluteString : parsed.host
                 addressField.showsLock = parsed.secure
             } else {
                 addressField.text = ""
@@ -1557,7 +1829,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         guard let tab = activeTab else { addTab(url: url, select: true); return }
         tab.url = url
         tab.label = ""
-        tab.webView.load(URLRequest(url: url))
+        load(url, in: tab)
         rebuildTabStrip()
         syncChrome()
     }
@@ -1601,7 +1873,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         UIMenu(title: "Saved Logins", children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 guard let self else { completion([]); return }
-                guard let tab = self.activeTab, let url = tab.currentURL,
+                guard let tab = self.activeTab, tab.isLiveForVault, let url = tab.currentURL,
                       let origin = PreviewVaultOrigin.origin(of: url) else {
                     completion([UIAction(title: "Open an http(s) site to fill logins", attributes: .disabled) { _ in }])
                     return
@@ -1791,7 +2063,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     /// The page as the bot reads it: its address, title and visible text.
     func readPage() async -> Page {
-        guard let web = activeWeb, let fallbackURL = activeTab?.currentURL else {
+        guard let web = activeWeb, let tab = activeTab, let fallbackURL = tab.currentURL,
+              tab.pending == nil, tab.loadError == nil else {
             return Page(url: "", title: "", text: "")
         }
         showAgentActivity("\(botName) is reading this page…")
@@ -1806,13 +2079,84 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         guard let value = try? await web.callAsyncJavaScript(
             "return {url: location.href, title: document.title || '', text: document.body ? document.body.innerText : ''}",
             arguments: [:], in: nil, contentWorld: .defaultClient) as? [String: Any] else { return fallback }
-        return Page(url: value["url"] as? String ?? fallback.url, title: value["title"] as? String ?? fallback.title,
+        guard activeTab === tab, fallbackURL == tab.currentURL else { return fallback }
+        return Page(url: fallback.url, title: value["title"] as? String ?? fallback.title,
                     text: value["text"] as? String ?? "")
+    }
+
+    @MainActor final class NavigationWait {
+        enum Outcome: Sendable { case committed, history, pending }
+        struct Resolution: Sendable {
+            let outcome: Outcome
+            let url: URL?
+            let title: String
+            let generation: Int
+        }
+
+        let navigation: WKNavigation?
+        let target: WKBackForwardListItem?
+        let generation: Int
+        private let result = AsyncStream<Resolution>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        private var resolution: Resolution?
+        private var resolvedItem: WKBackForwardListItem?
+        private var invalidated = false
+
+        init(_ navigation: WKNavigation?, target: WKBackForwardListItem?, generation: Int) {
+            self.navigation = navigation
+            self.target = target
+            self.generation = generation
+        }
+
+        func invalidate() {
+            // A second provisional load can start after yield but before the consumer resumes.
+            invalidated = true
+            result.continuation.finish()
+        }
+
+        func resolve(_ outcome: Outcome, in tab: BrowserTab) {
+            guard !invalidated, resolution == nil else { return }
+            guard let web = tab.webView else { invalidate(); return }
+            let snapshot = Resolution(outcome: outcome, url: web.url,
+                                      title: outcome == .history ? web.title ?? "" : "",
+                                      generation: tab.documentGeneration)
+            resolvedItem = web.backForwardList.currentItem
+            resolution = snapshot
+            result.continuation.yield(snapshot)
+            result.continuation.finish()
+        }
+
+        func isCurrent(in tab: BrowserTab) -> Bool {
+            guard !invalidated, tab.pendingNavigation === self, let web = tab.webView, let resolution else { return false }
+            return resolution.generation == tab.documentGeneration && resolution.url == web.url
+                && resolvedItem === web.backForwardList.currentItem
+        }
+
+        func value(in tab: BrowserTab) async -> Resolution? {
+            let deadline = ContinuousClock.now + .seconds(5)
+            let monitor = Task {
+                // Same-URL pushState entries need not change URL, loading, or either canGo flag.
+                // Sample the native item only while a traversal is outstanding. Time never proves success.
+                while !Task.isCancelled, resolution == nil, !invalidated {
+                    if target != nil { tab.checkHistory() }
+                    guard resolution == nil else { return }
+                    guard ContinuousClock.now < deadline else { resolve(.pending, in: tab); return }
+                    let next = target == nil ? deadline : min(deadline, ContinuousClock.now + .milliseconds(50))
+                    try? await Task.sleep(until: next, clock: .continuous)
+                }
+            }
+            defer { monitor.cancel() }
+            var iterator = result.stream.makeAsyncIterator()
+            return await iterator.next()
+        }
+    }
+
+    static func matchesHistoryChange(_ url: URL?, _ target: URL?, _ loading: Bool, _ current: Bool) -> Bool {
+        target != nil && url == target && current && !loading
     }
 
     /// Execute one `preview.act` request (`drive_preview` / `annotate_preview`) on the active page.
     func performAct(_ params: JSONValue) async -> String {
-        guard let web = activeWeb, activeTab?.currentURL != nil else {
+        guard let web = activeWeb, let tab = activeTab, tab.currentURL != nil, tab.pending == nil, tab.loadError == nil else {
             return PreviewActEngine.errorJSON("No live page is open in the in-app browser — open one with desktop_preview first.")
         }
         let action = (params["action"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1823,29 +2167,40 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         // Navigation verbs are owned by the WKWebView directly.
         if action == "back" || action == "forward" || action == "reload" {
-            switch action {
-            case "back":
-                if !web.canGoBack {
-                    return PreviewActEngine.errorJSON("Can’t go back: already at the first page.",
-                                                      url: web.url?.absoluteString ?? "", title: web.title ?? "")
-                }
-                web.goBack()
-            case "forward":
-                if !web.canGoForward {
-                    return PreviewActEngine.errorJSON("Can’t go forward: already at the latest page.",
-                                                      url: web.url?.absoluteString ?? "", title: web.title ?? "")
-                }
-                web.goForward()
-            case "reload":
-                web.reload()
-            default: break
+            guard tab.pendingNavigation == nil else {
+                return PreviewActEngine.errorJSON("A navigation is already pending.")
             }
-            try? await Task.sleep(for: .milliseconds(350))
+            let target = action == "back" ? web.backForwardList.backItem
+                : action == "forward" ? web.backForwardList.forwardItem : nil
+            if action != "reload", target == nil {
+                return PreviewActEngine.errorJSON("Can’t go \(action): no history item.",
+                                                  url: tab.currentURL?.absoluteString ?? "", title: web.title ?? "")
+            }
+            let generation = tab.documentGeneration
+            // Traverse the exact item we will verify. goBack/goForward may skip entries
+            // created without a user gesture. Same-document traversal can lack a load token.
+            let navigation: WKNavigation?
+            if let target {
+                navigation = web.go(to: target)
+            } else {
+                guard let reload = web.reload() else { return PreviewActEngine.errorJSON("Navigation did not start.") }
+                navigation = reload
+            }
+            let wait = NavigationWait(navigation, target: target, generation: generation)
+            tab.pendingNavigation = wait
+            defer { tab.pendingNavigation = nil }
+            guard let result = await wait.value(in: tab), !Task.isCancelled,
+                  tab === activeTab, wait.isCurrent(in: tab) else {
+                return PreviewActEngine.errorJSON("Navigation failed or was interrupted.")
+            }
+            if result.outcome == .pending {
+                return PreviewActEngine.encode(["success": false, "pending": true, "status": "pending", "action": action])
+            }
             return PreviewActEngine.encode([
                 "success": true,
                 "acted": action == "reload" ? "reloaded the page" : "navigated \(action)",
-                "url": web.url?.absoluteString ?? "",
-                "title": web.title ?? "",
+                "url": result.url.map { tab.reach.originalURL(for: $0).absoluteString } ?? "",
+                "title": result.title,
             ])
         }
 
@@ -1865,9 +2220,15 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                 in: nil,
                 contentWorld: .defaultClient
             )
-            if let text = result as? String { return text }
+            if let text = result as? String {
+                guard sshPort != nil, let data = text.data(using: .utf8),
+                      var answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let raw = answer["url"] as? String, let url = URL(string: raw) else { return text }
+                answer["url"] = tab.reach.originalURL(for: url).absoluteString
+                return PreviewActEngine.encode(answer)
+            }
             return PreviewActEngine.errorJSON("The page returned an unexpected response.",
-                                              url: web.url?.absoluteString ?? "", title: web.title ?? "")
+                                              url: tab.currentURL?.absoluteString ?? "", title: web.title ?? "")
         } catch {
             // A click/submit that starts a navigation tears down the JS context mid-settle.
             if action == "click" || action == "type" || action == "press" {
@@ -1875,12 +2236,12 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                     "success": true,
                     "acted": "acted and the page started navigating",
                     "note": "The page stopped answering right after — it is probably navigating. Call elements to see where you landed.",
-                    "url": web.url?.absoluteString ?? "",
+                    "url": tab.currentURL?.absoluteString ?? "",
                     "title": web.title ?? "",
                 ])
             }
             return PreviewActEngine.errorJSON("Browser script failed: \(error.localizedDescription)",
-                                              url: web.url?.absoluteString ?? "", title: web.title ?? "")
+                                              url: tab.currentURL?.absoluteString ?? "", title: web.title ?? "")
         }
     }
 
@@ -1894,6 +2255,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if let tab = tabs.first(where: { $0.webView === webView }) {
+            if let wait = tab.pendingNavigation, navigation == nil || navigation !== wait.navigation { wait.invalidate() }
             tab.loadError = nil
         }
         if webView === activeWeb { syncChrome() }
@@ -1902,7 +2264,17 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if let tab = tabs.first(where: { $0.webView === webView }) {
             tab.documentGeneration += 1
+            tab.pending = nil
+            tab.committed = webView.url.map { tab.reach.originalURL(for: $0) }
+            if let wait = tab.pendingNavigation {
+                if let navigation, navigation === wait.navigation, tab.documentGeneration == wait.generation + 1 {
+                    wait.resolve(.committed, in: tab)
+                } else {
+                    wait.invalidate()
+                }
+            }
             tab.loadError = nil
+            saveWorkspace()
         }
         if webView === activeWeb {
             hasPinnedMarks = false
@@ -1912,10 +2284,16 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if let wait = tabs.first(where: { $0.webView === webView })?.pendingNavigation, navigation === wait.navigation {
+            wait.invalidate()
+        }
         recordLoadError(error, for: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if let wait = tabs.first(where: { $0.webView === webView })?.pendingNavigation, navigation === wait.navigation {
+            wait.invalidate()
+        }
         recordLoadError(error, for: webView)
     }
 
@@ -1948,8 +2326,29 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         return scheme == "http" || scheme == "https"
     }
 
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        if let credential = tabs.first(where: { $0.webView === webView })?.reach.credential(for: challenge) {
+            return (.useCredential, credential)
+        }
+        return (.performDefaultHandling, nil)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let target = action.request.url, let scheme = target.scheme?.lowercased() else { return .cancel }
+        if let host = target.host, PreviewTarget.isLoopback(host) {
+            guard allowLoopback else { return .cancel }
+            if sshPort != nil {
+                guard let tab = tabs.first(where: { $0.webView === webView }) else { return .cancel }
+                if tab.reach.isForwarded(target) { return .allow }
+                // Never let arbitrary page redirects open a new tunnel or fall through to the Mac.
+                if action.targetFrame?.isMainFrame == true,
+                   action.navigationType == .linkActivated || action.navigationType == .backForward || action.navigationType == .reload {
+                    load(tab.reach.originalURL(for: target), in: tab)
+                }
+                return .cancel
+            }
+        }
         if ["http", "https", "about", "blob", "data"].contains(scheme) { return .allow }
         if Self.canOpenExternally(target, navigationType: action.navigationType, isMainFrame: action.targetFrame?.isMainFrame == true) {
             _ = await UIApplication.shared.open(target)
@@ -1961,18 +2360,24 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.targetFrame == nil, let url = action.request.url, Self.allowsPopupURL(url) {
-            addTab(url: url, select: true)
+            let original = tabs.first(where: { $0.webView === webView })?.reach.originalURL(for: url) ?? url
+            if PreviewTarget.isLoopback(original.host ?? "") {
+                guard allowLoopback, sshPort == nil || action.navigationType == .linkActivated else { return nil }
+            }
+            guard hasRoomForNewTab() else { return nil }
+            addTab(url: original, select: true)
         }
         return nil
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        if webView === activeWeb { reloadPageCommand() } else { webView.reload() }
     }
 
     #if DEBUG
     var debugActiveWebView: WKWebView? { activeWeb }
     var debugTabCount: Int { tabs.count }
+    var debugLiveTabCount: Int { tabs.filter { $0.webView != nil }.count }
     var debugSelectedIndex: Int { selectedIndex }
     var debugActiveURL: URL? { activeTab?.currentURL }
 
@@ -2000,7 +2405,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             tab = addTab(url: nil, label: label, select: select)
             tab.url = baseURL
         }
-        tab.webView.loadHTMLString(html, baseURL: baseURL)
+        tab.webView?.loadHTMLString(html, baseURL: baseURL)
         if select { selectTab(at: tabs.firstIndex(where: { $0 === tab }) ?? selectedIndex) }
         rebuildTabStrip()
         syncChrome()

@@ -32,22 +32,26 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     private(set) var builtTabs: [UIViewController] = []
     /// Cached OpenClaw Side Chat (/btw) models per session key, opened as a sheet from chat.
     private var openClawSideChatModels: [String: OpenClawSideChatModel] = [:]
+    private var sideChatOrder: [String] = []
+    private var sideChatAccount: String?
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
         // [taborder] Every set goes in the owner's order for this gateway (Settings › Tabs), whoever builds the list.
         builtTabs = viewControllers ?? []
-        let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs(for: services.account?.id)) { $0.tabBarItem.tag }
+        #if targetEnvironment(macCatalyst)
+        SidebarLayout.migrateIfNeeded(for: services.account?.id, in: .standard,
+                                      botsHaveRow: services.account?.isOpenClaw == true || !MacSidebar.botsInSidebar)
+        #endif
+        let order = TabOrder.displayed(TabOrder.tabs(for: services.account?.id), openClaw: services.account?.isOpenClaw == true)
+        let shown = TabOrder.arranged(builtTabs, tabs: order) { $0.tabBarItem.tag }
         lendHiddenLists(shown: shown)
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The sidebar's Tools (More's working pages) aren't in Settings › Tabs: they follow the places,
         // before More.
         let tools = builtTabs.filter { tool in pages?.isTool(tool) == true && !shown.contains { $0 === tool } }
-        // [sidebar-divider] Owner 2026-11-22 ("a little divider line … to separate them from the main icons"): the
-        // pages added to the sidebar follow the main places, under a line (`MacSidebar.rebuild`), whatever order
-        // Settings › Tabs saved; ⌘1…⌘9 and Open Quickly follow this order too.
-        let added = shown.filter { SidebarEditing.isAddedPage($0.tabBarItem.tag) }
-        var placing = shown.filter { !SidebarEditing.isAddedPage($0.tabBarItem.tag) }
-        placing.insert(contentsOf: added, at: placing.firstIndex { $0.tabBarItem.tag == HQTab.more.rawValue } ?? placing.count)
+        // [sidebar-one-list] The places keep Settings › Tabs' order, main places and added pages mixed as saved (no
+        // longer the main places first and the pages under a line); ⌘1…⌘9 and Open Quickly follow this order too.
+        var placing = shown
         placing.insert(contentsOf: tools, at: placing.firstIndex { $0.tabBarItem.tag == HQTab.more.rawValue } ?? placing.count)
         placed = viewControllers == nil ? [] : placing
         super.setViewControllers(viewControllers == nil ? nil : slots(keeping: [selectedViewController]), animated: animated)
@@ -78,7 +82,10 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #if DEBUG
         // [customtabs] `-HQDebugResetTabs YES`: UI tests start from the default tabs (not the argument's own key, which
         // would hold the tabs for the whole run).
-        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") { TabOrder.resetAll() }
+        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") {
+            TabOrder.resetAll()
+            SidebarLayout.resetAll()
+        }
         #endif
         installTabs(fresh: false)
         restoreLaunchChat()          // [restore] the last chat, over the list it was opened from
@@ -117,10 +124,11 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// Styles the system `UITabBar` for custom themes in the iOS look so selected and unselected icons/labels read with
     /// the skin's own `tabSelected` / `tabIdle` colours instead of leaving unselected items in UIKit's unthemed default.
     private func applyTabBarAppearance() {
-        let standard = Theme.isStandard(Theme.shared.state)
+        let traits = tabBar.traitCollection
+        let standard = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.isStandardLook }
         let appearance = tabBar.standardAppearance.copy()
-        let selectedColor: UIColor? = standard ? nil : HQPalette.tabSelected.resolvedColor(with: tabBar.traitCollection)
-        let idleColor: UIColor? = standard ? nil : HQPalette.tabIdle.resolvedColor(with: tabBar.traitCollection)
+        let selectedColor: UIColor? = standard ? nil : HQPalette.tabSelected.resolvedColor(with: traits)
+        let idleColor: UIColor? = standard ? nil : HQPalette.tabIdle.resolvedColor(with: traits)
         tabBar.tintColor = selectedColor
         tabBar.unselectedItemTintColor = idleColor
         for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
@@ -157,6 +165,11 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// The tabs for the signed-in account. `fresh`: a gateway switch — the list screens are made again (an open chat, a
     /// search, collapsed sections and anything else held for the old account go with them) and the selected tab stays.
     func installTabs(fresh: Bool) {
+        if fresh || sideChatAccount != services.account?.id {
+            openClawSideChatModels.removeAll()
+            sideChatOrder.removeAll()
+            sideChatAccount = services.account?.id
+        }
         let selected = fresh ? selectedIndex : 0
         let selectedTag = fresh ? selectedViewController?.tabBarItem.tag : nil
         #if targetEnvironment(macCatalyst)
@@ -219,9 +232,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         }
         let primaryTabs: [UIViewController] = isOpenClaw ? [sessions] : [bots, sessions]
         setViewControllers(primaryTabs + (pages?.tabs ?? []), animated: false)
-        if isOpenClaw {
-            botsViewController.loadViewIfNeeded()
-        }
         if !fresh { pages?.restoreSelection() }
         if fresh {
             pages?.skipRestore()
@@ -229,9 +239,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             // Keep the tab by what it is (each gateway can have its own tab bar layout, and on the Mac the tab
             // controller's five children are not the sidebar's order).
             if let tag = selectedTag, let place = placedTab(tagged: tag) { show(place) } else { selectedIndex = min(selected, (viewControllers?.count ?? 1) - 1) }
-            // Both lists listen from the start (as `viewDidLoad` does at launch).
-            botsViewController.loadViewIfNeeded()
-            sessionsViewController.loadViewIfNeeded()
             updateBadges()
             split?.tabsRebuilt()         // [m9/ipad] the right pane's chat belonged to the old gateway
         }
@@ -248,6 +255,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         pages = PagesTabs(services: services, makeChat: makeChat, host: self)
         pages?.skipRestore()
         setViewControllers(lists + (pages?.tabs ?? []), animated: false)
+        updateBadges()   // The focused gateway can have a different set of pinned tabs.
         if let selectedTag, let match = placedTab(tagged: selectedTag) {
             show(match)
         } else if let botsTab = controller(for: .bots) ?? controller(for: .sessions) {
@@ -433,6 +441,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         let lists = builtTabs.filter { $0.tabBarItem.tag == HQTab.bots.rawValue || $0.tabBarItem.tag == HQTab.sessions.rawValue }
         pages?.tabsChanged()
         setViewControllers(lists + (pages?.tabs ?? []), animated: false)
+        updateBadges()   // Transfer attention to or from Bots immediately when Sessions is toggled.
         if let shown, let index = viewControllers?.firstIndex(of: shown) { selectedIndex = index; return }
         #if targetEnvironment(macCatalyst)
         // [mac] Mac polish (after #29): the Mac sidebar has no More row, so a place removed while on show (Remove from
@@ -495,7 +504,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override var selectedIndex: Int {
         willSet {
             #if targetEnvironment(macCatalyst)
-            // [mac] Tester 2026-11-14 (a tester): a chat left over the incoming tab's list comes off it before the switch
+            // [mac] A tester (2026-11-14): a chat left over the incoming tab's list comes off it before the switch
             // puts that list in the window (`RootSplitController.tabWillShow`).
             if newValue != selectedIndex, let tabs = viewControllers, tabs.indices.contains(newValue) { split?.tabWillShow(tabs[newValue]) }
             #endif
@@ -557,17 +566,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         applyTabBarAppearance()
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: Theme.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleOpenClawSideChat(_:)), name: .hqOpenClawOpenSideChat, object: nil)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (self: MainTabController, _) in
-            self.applyTabBarAppearance()
+        // The controller sees an appearance change before the bar inherits it. Resolve the tints when the bar updates.
+        tabBar.registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { [weak self] (_: UITabBar, _) in
+            self?.applyTabBarAppearance()
         }
         #if targetEnvironment(macCatalyst)
         if !isTabBarHidden { setTabBarHidden(true, animated: false) }
         #else
         desktopTabBar.sync()                 // [desktoplook] shows only with the look on; follows Theme.didChange itself
         #endif
-        // Both lists listen from the start, so the tab badges are right before Sessions is first opened.
-        botsViewController.loadViewIfNeeded()
-        sessionsViewController.loadViewIfNeeded()
+        // The list controllers subscribe at initialization. Only visible tabs need views.
         updateBadges()
     }
 
@@ -578,22 +586,36 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     @objc private func handleOpenClawSideChat(_ note: Notification) {
         guard let account = services.account, account.isOpenClaw,
               let client = (services as? PagesServices)?.gateway,
+              client.account.id == account.id,
+              let source = note.object as? any GatewayClient, source === client,
               let info = note.userInfo,
               let key = info["sessionKey"] as? String else { return }
+        var presenter: UIViewController = split ?? self
+        while let next = presenter.presentedViewController { presenter = next }
+        guard presenter.viewIfLoaded?.window?.isKeyWindow == true else { return }
         let title = (info["title"] as? String) ?? "Chat"
         let model: OpenClawSideChatModel
-        if let existing = openClawSideChatModels[key] {
+        if let existing = openClawSideChatModels[key], existing.client === client {
             model = existing
+            model.sessionTitle = title
         } else {
             model = OpenClawSideChatModel(client: client, sessionKey: key, sessionTitle: title)
             openClawSideChatModels[key] = model
         }
-        if let quote = info["quote"] as? String, !quote.isEmpty { model.stageSelection(quote) }
-        if let q = (info["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
-            Task { await model.ask(q) }
+        sideChatOrder.removeAll { $0 == key }
+        sideChatOrder.append(key)
+        // Keep the active sheet, in-flight operations and unsent edits even under pressure.
+        while sideChatOrder.count > 8, let victim = sideChatOrder.first(where: { id in
+            guard id != key, let old = openClawSideChatModels[id] else { return false }
+            return old.draft.isEmpty && old.stagedQuote == nil && !old.sending && !old.loadingHistory
+        }) {
+            openClawSideChatModels[victim] = nil
+            sideChatOrder.removeAll { $0 == victim }
         }
-        var presenter: UIViewController = split ?? self
-        while let next = presenter.presentedViewController { presenter = next }
+        if let quote = info["quote"] as? String, !quote.isEmpty { model.stageSelection(quote) }
+        let question = info["question"] as? String
+        Task { await model.open(question: question) }
+        if let visible = presenter as? OpenClawSideChatViewController, visible.model === model { return }
         let vc = OpenClawSideChatViewController(model: model) { [weak presenter] in
             presenter?.dismiss(animated: true)
         }
@@ -609,14 +631,40 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         reportShownTab()
     }
 
-    #if DEBUG
+    /// UIKit visibility markers for the selected list only. The first network answer can land on
+    /// either side of appearance, including an unchanged roster that needs no new snapshot.
+    func noteVisibleLaunchList() {
+        guard viewIfLoaded?.window != nil, let model = services as? AppModel else { return }
+        let populated: Bool
+        let fresh: Bool
+        switch shownTab {
+        case .bots:
+            guard botsViewController.viewIfLoaded?.window != nil else { return }
+            populated = !model.bots.isEmpty
+            fresh = model.launchBotsFresh
+        case .sessions:
+            guard sessionsViewController.viewIfLoaded?.window != nil else { return }
+            populated = model.sessionStore?.holdsRows == true
+            fresh = model.launchSessionsFresh
+        default: return
+        }
+        if populated { StartupTimings.shared.markOnce("launch.populatedTabsVisible") }
+        if fresh { StartupTimings.shared.markOnce("launch.freshListVisible") }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        StartupTimings.shared.markOnce("launch.tabsVisible")
+        noteVisibleLaunchList()
+        if view.isUserInteractionEnabled, view.window?.isKeyWindow == true {
+            StartupTimings.shared.markOnce("launch.tabsInteractive")
+        }
+        #if DEBUG
         guard !debugTabMotionStarted else { return }
         debugTabMotionStarted = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.debugTabMotion() }
+        #endif
     }
-    #endif
 
     /// `services.onConnectionChange` lands here. The Bots list's skeleton, offline empty state and "Offline" /
     /// "Reconnecting…" subtitle follow it.
@@ -655,23 +703,33 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         }
     }
 
-    /// Tab badges count unread bots and unread listed sessions (never messages: `message_count` includes tool rows;
-    /// hidden background runs excluded, spec 02 §9.3).
+    /// Count conversations, never messages. On mobile Hermes, when Sessions is hidden, Bots carries
+    /// both lists' unread and waiting conversations. Orange indicates an answer is needed.
     func updateBadges() {
-        var bots = BotList.unreadCount(services.bots)
-        var sessions = SessionList.unreadCount(services.sessions)
-        var needsYou = SessionList.needsYouCount(services.sessions)
+        let sessionsItem = controller(for: .sessions)?.tabBarItem
+        let combined = sessionsItem == nil ? BotsViewController.drawerApp(services) : nil
+        var bots: Int
+        var sessions: Int
+        var needsYou: Int
+        if let app = combined {
+            (bots, sessions, needsYou) = BotList.drawerBadge(bots: app.bots, chats: BotsViewController.drawerChats(app))
+        } else {
+            bots = BotList.unreadCount(services.bots)
+            sessions = SessionList.unreadCount(services.sessions)
+            needsYou = SessionList.needsYouCount(services.sessions)
+        }
         #if DEBUG
         // `-HQDebugTabBadges "<bots>,<sessions>"`: fixed counts for screenshots of the badges in the bars.
         if let forced = UserDefaults.standard.string(forKey: "HQDebugTabBadges")?.split(separator: ",").compactMap({ Int($0) }), forced.count == 2 {
             (bots, sessions, needsYou) = (forced[0], forced[1], 0)
         }
         #endif
-        let botsBadge = BadgeMath.backTitle(bots)
-        if let botsItem = controller(for: .bots)?.tabBarItem, botsItem.badgeValue != botsBadge {
-            botsItem.badgeValue = botsBadge
+        if let botsItem = controller(for: .bots)?.tabBarItem {
+            let badge = BadgeMath.backTitle(combined == nil ? bots : bots + sessions)
+            let color: UIColor? = combined != nil && needsYou > 0 ? HQPalette.orange : nil
+            if botsItem.badgeValue != badge { botsItem.badgeValue = badge }
+            if botsItem.badgeColor != color { botsItem.badgeColor = color }
         }
-        let sessionsItem = controller(for: .sessions)?.tabBarItem
         let nextSessionsBadge = needsYou > 0 ? BadgeMath.backTitle(needsYou) : BadgeMath.backTitle(sessions)
         let nextSessionsColor: UIColor? = needsYou > 0 ? HQPalette.orange : nil
         if let sessionsItem {

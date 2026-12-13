@@ -28,6 +28,8 @@ nonisolated struct HistoryPage: Sendable {
     var order: String
     /// [v1.0.0] Row id after which this branched session diverged from its parent (`fork_after_row_id`).
     var forkAfterRowId: Int? = nil
+    /// Native v4 supplies the current turn on chat.history, alongside the transcript.
+    var openClawRun: JSONValue? = nil
 
     /// Echoed `latest` (a page that ignored `order` is not a tail, §2.1).
     var isLatestTail: Bool { pagination == nil || pagination?.order == nil || pagination?.order == "latest" }
@@ -165,7 +167,8 @@ nonisolated enum HistoryAPI {
         let page = HistoryPage(sessionId: root["session_id"]?.string, profile: root["profile"]?.string, rows: rows,
                            pagination: pagination, requestedLimit: request.limit, requestedOffset: request.offset,
                            order: request.order,
-                           forkAfterRowId: root["fork_after_row_id"]?.positiveInt)
+                           forkAfterRowId: root["fork_after_row_id"]?.positiveInt,
+                           openClawRun: root["openclaw_run"])
         AppLog.trace("history", "page \(AppLog.tag(request.storedSessionId)) (answer \(AppLog.tag(page.sessionId))): asked limit \(request.limit.map(String.init) ?? "-") offset \(request.offset); \(rows.count) rows, pagination \(pagination.map { "limit \($0.limit.map(String.init) ?? "-") offset \($0.offset) returned \($0.returned) has_more \($0.hasMore.map { "\($0)" } ?? "-") next \($0.nextOffset.map(String.init) ?? "-") total \($0.total.map(String.init) ?? "-") order \($0.order ?? "-")" } ?? "none (complete)") → more=\(page.possiblyTruncated), next offset \(page.nextOffset)")
         return page
     }
@@ -204,7 +207,11 @@ nonisolated enum HistoryAPI {
                              cut: Bool) async throws -> (HistoryPage, HydratedPage, usedPlugin: Bool) {
         let (page, usedPlugin) = try await fetch(client: client, request: request, features: features)
         var mutable = page
-        if cut { _ = cutAtTurn(&mutable) }
+        // OpenClaw's physical offsets can span hidden or expanded rows. Don't shorten
+        // those pages by a display-row count or we may skip the beginning of a turn.
+        if cut && (!client.account.isOpenClaw || page.nextOffset == request.offset + page.rows.count) {
+            _ = cutAtTurn(&mutable)
+        }
         // [attachments] decoded inline images go to this account's media folder (docs/spec/1x-attachments.md §8.1)
         let folded = InlineMediaStore.$accountId.withValue(client.account.id) { Hydration.fold(mutable.rows) }
         return (mutable, folded, usedPlugin)
@@ -218,9 +225,22 @@ nonisolated enum HistoryAPI {
     static func fetch(client: any GatewayClient, request: HistoryRequest, features: PerformanceFeatures?,
                       gate: PluginRouteGate = .shared) async throws -> (HistoryPage, usedPlugin: Bool) {
         var attempt = request
+        var initialRun: JSONValue?
         while true {
             do {
-                return try await fetchOnce(client: client, request: attempt, features: features, gate: gate)
+                var (page, plugin) = try await fetchOnce(client: client, request: attempt, features: features, gate: gate)
+                if client.account.isOpenClaw {
+                    // A page of only hidden records has no row to join the next read on.
+                    // Advance the native offset until we have a visible row or reach the start.
+                    if attempt.offset == 0 { initialRun = page.openClawRun }
+                    if page.rows.isEmpty, page.possiblyTruncated, page.nextOffset > attempt.offset {
+                        try Task.checkCancellation()
+                        attempt.offset = page.nextOffset
+                        continue
+                    }
+                    if let initialRun { page.openClawRun = initialRun }
+                }
+                return (page, plugin)
             } catch where isResponseTooLarge(error) {
                 AppLog.note("history", "page \(AppLog.tag(request.storedSessionId)) too large at limit \(attempt.limit.map(String.init) ?? "-") inline images \(attempt.inlineImages != false); retrying smaller")
                 if let limit = attempt.limit, limit > 1 {

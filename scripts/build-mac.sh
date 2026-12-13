@@ -15,9 +15,18 @@ cd "$(dirname "$0")/.."
 ACTION=${1:-build}; CONFIG=${2:-Debug}
 [[ ${HQ_IDENTITY:-native} == original ]] && export HQ_ORIGINAL=YES || unset HQ_ORIGINAL
 DD=build/dd-mac${HQ_ORIGINAL:+-original}
+ENT_TMP=""
+trap 'rm -f "$ENT_TMP"' EXIT
 xcodegen generate -q
+RESOLVED_FLAGS=()
+if [[ -f Package.resolved ]]; then
+  mkdir -p HermesHQNative.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+  cp Package.resolved HermesHQNative.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  RESOLVED_FLAGS=(-onlyUsePackageVersionsFromResolvedFile)
+fi
 mkdir -p build
 AUTH=()
+KEYS=()
 ENVFILE=~/.appstoreconnect/dispatch.env
 if [[ -r $ENVFILE ]]; then
   KEYS=("${(@f)$(python3 -c '
@@ -33,9 +42,19 @@ fi
 # Builds and test runs step behind everything else on this Mac (it also runs Hermes: on 2026-11-18 a test run here
 # stalled the gateway for 25 minutes and both apps said they couldn't reach it). HQ_NICE=0 runs at full priority.
 NICE=(nice -n ${HQ_NICE:-10}); [[ ${HQ_NICE:-10} == 0 ]] && NICE=()
+set +e
 $NICE xcodebuild -project HermesHQNative.xcodeproj -scheme HermesHQNative -configuration $CONFIG \
-  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath $DD -allowProvisioningUpdates $AUTH \
-  build -quiet > build/last-mac-build.log 2>&1 && STATUS=0 || STATUS=$?
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath $DD $RESOLVED_FLAGS -allowProvisioningUpdates $AUTH \
+  build -quiet 2>&1 | HQ_REDACT_1="${KEYS[1]:-}" HQ_REDACT_2="${KEYS[2]:-}" HQ_REDACT_3="${KEYS[3]:-}" python3 -c '
+import os, sys
+secrets = sorted([os.environ.get(k, "") for k in ("HQ_REDACT_1", "HQ_REDACT_2", "HQ_REDACT_3") if os.environ.get(k)], key=len, reverse=True)
+for line in sys.stdin:
+    for s in secrets:
+        line = line.replace(s, "[REDACTED]")
+    sys.stdout.write(line)
+' > build/last-mac-build.log
+STATUS=${pipestatus[1]}
+set -e
 grep -v -E '^(note:|\s*$)|appintentsmetadataprocessor' build/last-mac-build.log | tail -80
 echo "xcodebuild mac build exit $STATUS"
 [[ $STATUS -eq 0 ]] || exit $STATUS
@@ -49,6 +68,7 @@ if [[ $CONFIG == Release ]]; then
     [[ -d "$APP/Contents/Frameworks/WebRTC.framework" ]] && codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none "$APP/Contents/Frameworks/WebRTC.framework"
     codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none --entitlements "$ENT_TMP" "$APP"
     rm -f "$ENT_TMP"
+    ENT_TMP=""
   fi
 fi
 echo "app: $APP"

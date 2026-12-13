@@ -6,6 +6,24 @@
 
 import Foundation
 
+/// Compare the whole gateway value, including order and hidden/argument metadata, without
+/// rebuilding the ranked drawer sections on every keystroke.
+nonisolated struct CommandRevision: Equatable {
+    let value: CommandsCatalog
+    init(_ value: CommandsCatalog) { self.value = value }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.value, b = rhs.value
+        return a.sessionAuthority == b.sessionAuthority && a.openClaw == b.openClaw
+            && a.commands == b.commands && a.canon == b.canon && a.skills == b.skills
+            && a.retired == b.retired && a.pluginBusyCommands == b.pluginBusyCommands && a.warning == b.warning
+            && (a.pairs ?? []).elementsEqual(b.pairs ?? [], by: { $0 == $1 })
+            && (a.categories ?? []).elementsEqual(b.categories ?? []) { left, right in
+                left.name == right.name && left.pairs.elementsEqual(right.pairs, by: { $0 == $1 })
+            }
+    }
+}
+
 nonisolated enum ComposerDrawerModel {
     // MARK: - Triggers
 
@@ -45,46 +63,38 @@ nonisolated enum ComposerDrawerModel {
     /// The drawer's trigger for `text` with the caret at `caret` (UTF-16 offset). Groups' rooms never call this.
     /// The @ trigger wins when the word under the caret starts with "@" (a ref typed into a command's argument).
     static func mode(text: String, caret: Int) -> Mode {
-        let units = Array(text.utf16)
-        let caret = max(0, min(caret, units.count))
-        let before = Array(units[..<caret])
-        if let at = atTrigger(before) { return at }
-        if caret == units.count, wholeFieldSlash(before) { return .slash(text: text) }
-        if let skill = inlineSkill(before) { return skill }
+        let units = text.utf16
+        let end = units.index(units.startIndex, offsetBy: max(0, caret), limitedBy: units.endIndex) ?? units.endIndex
+        var start = end
+        // Only the word at the caret can trigger a completion. Keep UTF-16 offsets even at a split surrogate.
+        while start > units.startIndex {
+            let previous = units.index(before: start)
+            if isSpace(units[previous]) { break }
+            start = previous
+        }
+        let word = units[start..<end]
+        if word.first == 64, !word.dropFirst().contains(64) {
+            return .at(word: String(decoding: word.dropFirst(), as: UTF16.self), range: NSRange(start..<end, in: text))
+        }
+        if end == units.endIndex, wholeFieldSlash(units) { return .slash(text: text) }
+        if start > units.startIndex, word.first == 47 {
+            let name = word.dropFirst()
+            if (name.first.map(isLetter) ?? true), name.allSatisfy({ isWord($0) || $0 == 45 }) {
+                return .skill(word: String(decoding: word, as: UTF16.self), range: NSRange(start..<end, in: text))
+            }
+        }
         return .closed
     }
 
-    /// `^(\/)((?:[a-zA-Z][\w-]*(?:\s+\S*)*)?)$`: "/" alone, or "/name" then anything after white space.
-    static func wholeFieldSlash(_ units: [UInt16]) -> Bool {
-        guard units.first == 47 else { return false }
-        if units.count == 1 { return true }
-        guard isLetter(units[1]) else { return false }
-        var i = 2
-        while i < units.count, isWord(units[i]) || units[i] == 45 { i += 1 }
-        return i == units.count || isSpace(units[i])
-    }
-
-    /// `[\s](\/)([a-zA-Z][\w-]*)?$`: a "/word" after white space, at the caret.
-    private static func inlineSkill(_ units: [UInt16]) -> Mode? {
-        var start = units.count
-        while start > 0, isWord(units[start - 1]) || units[start - 1] == 45 { start -= 1 }
-        guard start > 0, units[start - 1] == 47 else { return nil }
-        let slash = start - 1
-        guard slash > 0, isSpace(units[slash - 1]) else { return nil }
-        if start < units.count, !isLetter(units[start]) { return nil }
-        let word = String(utf16CodeUnits: Array(units[slash...]), count: units.count - slash)
-        return .skill(word: word, range: NSRange(location: slash, length: units.count - slash))
-    }
-
-    /// `(?:^|[\s])(@)([^\s@]*)$`: an "@word" at the start or after white space (never inside an e-mail address).
-    private static func atTrigger(_ units: [UInt16]) -> Mode? {
-        var start = units.count
-        while start > 0, !isSpace(units[start - 1]), units[start - 1] != 64 { start -= 1 }
-        guard start > 0, units[start - 1] == 64 else { return nil }
-        let at = start - 1
-        guard at == 0 || isSpace(units[at - 1]) else { return nil }
-        let word = String(utf16CodeUnits: Array(units[start...]), count: units.count - start)
-        return .at(word: word, range: NSRange(location: at, length: units.count - at))
+    static func wholeFieldSlash<Units: Collection>(_ units: Units) -> Bool where Units.Element == UInt16 {
+        var iterator = units.makeIterator()
+        guard iterator.next() == 47 else { return false }
+        guard let first = iterator.next() else { return true }
+        guard isLetter(first) else { return false }
+        while let unit = iterator.next() {
+            if !isWord(unit) && unit != 45 { return isSpace(unit) }
+        }
+        return true
     }
 
     // MARK: - Rows
@@ -198,6 +208,7 @@ nonisolated enum ComposerDrawerModel {
         var items: [Item]
         /// Python code-point offset into the asked text; nil when absent or not a usable number.
         var replaceFrom: Int?
+        var incomplete = false
     }
 
     static let maxItems = 200
@@ -211,7 +222,7 @@ nonisolated enum ComposerDrawerModel {
                         kind: item["kind"]?.string)
         }
         var replaceFrom: Int?
-        if case .number(let n)? = json?["replace_from"], n.isFinite, n == n.rounded(), n >= 0, Int(n) <= asked.unicodeScalars.count {
+        if case .number(let n)? = json?["replace_from"], n.isFinite, n == n.rounded(), n >= 0, n <= Double(asked.unicodeScalars.count) {
             replaceFrom = Int(n)
         }
         return Answer(items: items, replaceFrom: replaceFrom)
@@ -234,18 +245,25 @@ nonisolated enum ComposerDrawerModel {
     /// words start lead (§9.7).
     /// `starredOnce`: a bare "/" lists a starred command under Favorites only, not again in its own section (the Mac).
     static func slashSections(text: String, catalog: CommandsCatalog?, catalogLoading: Bool, catalogFailed: Bool = false,
-                              isBotChat: Bool, remote: Answer?, recent: [RecentChat], favorites: [String] = [],
+                              isBotChat: Bool, remote: Answer?, recent: @autoclosure () -> [RecentChat], favorites: [String] = [],
                               starredOnce: Bool = false) -> [Section]? {
         let afterSlash = String(text.dropFirst())
         if let space = afterSlash.firstIndex(where: { $0.isWhitespace }) {
             let name = afterSlash[..<space].lowercased()
-            if chatCommands.contains(name) {
+            if catalog?.openClaw == nil, chatCommands.contains(name) {
                 let query = afterSlash[space...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let rows = recent.filter { query.isEmpty || $0.title.lowercased().contains(query) }.prefix(8)
+                let rows = recent().lazy.filter { query.isEmpty || $0.title.lowercased().contains(query) }.prefix(8)
                     .map { Row(id: "chat.\($0.id)", title: $0.title, detail: "", action: .openChat($0.id)) }
                 return rows.isEmpty ? nil : [Section(title: "Chats", rows: Array(rows))]
             }
-            return optionSections(text: text, remote: remote)
+            var allowed = catalog?.openClaw?.options(for: text) ?? remote
+            if let catalog, catalog.sessionAuthority, let remote {
+                let prefix = optionPrefix(text: text, replaceFrom: remote.replaceFrom)
+                allowed = Answer(items: remote.items.filter {
+                    SlashCatalog.authorityRefusal(prefix + $0.text, catalog: catalog) == nil
+                }, replaceFrom: remote.replaceFrom)
+            }
+            return optionSections(text: text, remote: allowed)
         }
         guard let catalog else {
             if catalogLoading { return note(loadingCommands, spinner: true) }
@@ -271,7 +289,13 @@ nonisolated enum ComposerDrawerModel {
         }
         var sections: [Section] = []
         if let remote {
-            sections = remoteCommandSections(remote, catalog: catalog, isBotChat: isBotChat)
+            // A completion cannot reintroduce a command or skill removed from this scope.
+            let listed = Dictionary(grouping: all.flatMap(\.rows)) { SlashCatalog.normalize($0.command) }
+            var allowed = remote
+            allowed.items = remote.items.filter { item in
+                listed[SlashCatalog.normalize(commandName(item))]?.contains { $0.skill == (item.kind == "skill") } == true
+            }
+            sections = remoteCommandSections(allowed, catalog: catalog, isBotChat: isBotChat)
         }
         // [Mac UI check 2026-11-13] V2: a gateway answer with nothing usable (no items, or only ones the filters drop)
         // said "No matches." for "/s" while the catalog held /status and /stop; the commands already held are ranked.
@@ -310,9 +334,13 @@ nonisolated enum ComposerDrawerModel {
     /// Prefix matches first, then names that contain the query; within each, catalog order.
     static func rank(_ rows: [SlashCatalog.Row], query: String) -> [SlashCatalog.Row] {
         let q = query.lowercased()
-        func name(_ row: SlashCatalog.Row) -> String { String(row.command.dropFirst()).lowercased() }
-        let prefix = rows.filter { name($0).hasPrefix(q) }
-        let contains = rows.filter { !name($0).hasPrefix(q) && name($0).contains(q) }
+        var prefix: [SlashCatalog.Row] = []
+        var contains: [SlashCatalog.Row] = []
+        for row in rows {
+            let names = ([row.command] + row.aliases).map { $0.dropFirst().lowercased() }
+            if names.contains(where: { $0.hasPrefix(q) }) { prefix.append(row) }
+            else if names.contains(where: { $0.contains(q) }) { contains.append(row) }
+        }
         return prefix + contains
     }
 
@@ -346,8 +374,9 @@ nonisolated enum ComposerDrawerModel {
             let skill = item.kind == "skill"
             if !skill {
                 let name = SlashCatalog.bareName(command)
-                if SlashCatalog.phoneHidden.contains(name) || SlashCatalog.nativeUnsupported.contains(name) { return nil }
-                if let catalog, !SlashCatalog.isListed(command, catalog: catalog, isBotChat: isBotChat, forDrawer: true) { return nil }
+                if let catalog {
+                    guard SlashCatalog.isListed(command, catalog: catalog, isBotChat: isBotChat, forDrawer: true) else { return nil }
+                } else if SlashCatalog.phoneHidden.contains(name) || SlashCatalog.nativeUnsupported.contains(name) { return nil }
             }
             let described = SlashCatalog.desktopDescription(command, fallback: item.meta, catalog: catalog)
             return SlashCatalog.Row(command: command, description: SlashCatalog.plainDescription(command, described), skill: skill)
@@ -576,12 +605,11 @@ nonisolated struct CompletionGate: Equatable, Sendable {
 
 // MARK: - What the drawer remembers
 
-/// The drawer's gateway answers and failures, by query ("slash|/mo", "path|@src/"). A slash answer is kept while the
-/// chat is open (the commands don't change under it); an @ answer lists files, which the bot may add meanwhile, so it
-/// is asked again after `pathAnswerFor` (the old rows show until the new ones come). A failed query (a timeout on a
-/// slow link) is asked again after `failureFor`, never left dead for the rest of the chat.
+/// A scope-local preview. Exact hits can paint immediately, but the drawer still asks
+/// for the exact query; neither prefix nor exact rows survive a denial or a scope change.
 nonisolated struct CompletionMemory: Sendable {
     static let pathAnswerFor: TimeInterval = 30
+    static let slashAnswerFor: TimeInterval = 60
     static let failureFor: TimeInterval = 5
     static let maxAnswers = 100
 
@@ -591,16 +619,36 @@ nonisolated struct CompletionMemory: Sendable {
     /// The newest answer for `key`, fresh or not (shown while a fresh one is asked for).
     func answer(_ key: String) -> ComposerDrawerModel.Answer? { answers[key]?.answer }
 
+    /// Never replay a selection range or a command argument offset for another query.
+    /// Only narrow within one directory; an empty exact response supersedes broader hits.
+    func suggestion(_ key: String, now: Date = Date()) -> ComposerDrawerModel.Answer? {
+        let slash = key.hasPrefix("slash|/")
+        func fresh(_ at: Date) -> Bool {
+            (0..<(slash ? Self.slashAnswerFor : Self.pathAnswerFor)).contains(now.timeIntervalSince(at))
+        }
+        if let exact = answers[key] { return fresh(exact.at) ? exact.answer : nil }
+        guard !key.contains(where: \.isWhitespace), slash || key.hasPrefix("path|@") else { return nil }
+        let query = String(key.dropFirst(slash ? 6 : 5))
+        let boundary = key.lastIndex(where: { $0 == "/" || $0 == ":" }).map { key.distance(from: key.startIndex, to: $0) + 1 } ?? 0
+        guard let source = answers.keys.filter({ candidate in
+            candidate.count >= boundary && key.hasPrefix(candidate)
+        }).max(by: { $0.count < $1.count }), let entry = answers[source], fresh(entry.at) else { return nil }
+        let matches = entry.answer.items.filter { item in
+            slash ? ComposerDrawerModel.commandName(item).lowercased().hasPrefix(query.lowercased()) : item.text.hasPrefix(query)
+        }
+        return matches.isEmpty ? nil : .init(items: matches, replaceFrom: nil, incomplete: true)
+    }
+
     /// Whether `key` failed lately (the drawer says so instead of waiting).
     func failed(_ key: String, now: Date = Date()) -> Bool {
         failures[key].map { now.timeIntervalSince($0) < Self.failureFor } ?? false
     }
 
     /// Whether the gateway should be asked for `key` now.
-    func wantsAsk(_ key: String, now: Date = Date()) -> Bool {
+    func wantsAsk(_ key: String, now: Date = Date(), revalidate: Bool = false) -> Bool {
         if failed(key, now: now) { return false }
-        guard let kept = answers[key] else { return true }
-        return key.hasPrefix("path|") && now.timeIntervalSince(kept.at) >= Self.pathAnswerFor
+        guard !revalidate, let kept = answers[key] else { return true }
+        return now.timeIntervalSince(kept.at) >= (key.hasPrefix("path|") ? Self.pathAnswerFor : Self.slashAnswerFor)
     }
 
     mutating func remember(_ key: String, _ answer: ComposerDrawerModel.Answer, now: Date = Date()) {
@@ -609,5 +657,18 @@ nonisolated struct CompletionMemory: Sendable {
         failures[key] = nil
     }
 
-    mutating func fail(_ key: String, now: Date = Date()) { failures[key] = now }
+    mutating func discardSlash() {
+        answers = answers.filter { !$0.key.hasPrefix("slash|") }
+        failures = failures.filter { !$0.key.hasPrefix("slash|") }
+    }
+
+    mutating func discardPaths() {
+        answers = answers.filter { !$0.key.hasPrefix("path|") }
+        failures = failures.filter { !$0.key.hasPrefix("path|") }
+    }
+
+    mutating func fail(_ key: String, now: Date = Date()) {
+        if failures.count >= Self.maxAnswers { failures.removeAll() }
+        failures[key] = now
+    }
 }

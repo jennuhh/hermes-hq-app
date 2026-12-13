@@ -23,8 +23,10 @@ enum SettingsNavigator {
             guard let page = ConfigCatalog.page(pageKey), let pageController = ConfigScreens.makePage(page, router: router) else { return }
             var controllers = [pageController]
             // [mac] Only the setting's page, scrolled to its row and marked, not a page holding only the setting over it
-            // (Mac polish #39).
-            if DeviceWord.isMac, !ConfigCatalog.customPages.contains(pageKey) { ConfigFieldReveal.shared.pending = key }
+            // (Mac polish #39). `advanced.delegation` handles `ConfigFieldReveal` directly on both iOS and Mac.
+            if pageKey == "advanced.delegation" || (DeviceWord.isMac && !ConfigCatalog.customPages.contains(pageKey)) {
+                ConfigFieldReveal.shared.pending = key
+            }
             if !DeviceWord.isMac, !ConfigCatalog.customPages.contains(pageKey), let store = router.gatewaySettings?.configStore,
                store.field(key)?.control != .toggle,
                let editor = ConfigScreens.makeField(key, store: store, router: router) {
@@ -44,21 +46,8 @@ enum SettingsNavigator {
     /// [Mac UI check 2026-11-13] The category column's section a root page belongs to (the rows that open it are in
     /// that section of `SettingsRootView`); nil for a page with no one section (the gateway card heads the column).
     static func category(of id: String) -> SettingsCategory? {
-        if id.hasPrefix("openclaw:") { return openClawCategory(of: id) }
-        if id.hasPrefix("more:") { return .tools }
-        if id.hasPrefix("config:") || id.hasPrefix("background:") { return id.hasPrefix("config:") ? .gateway : .appearance }
-        switch id {
-        case "theme", "chat-bubbles", "backgrounds", "tab-order", SettingsSearch.kanbanTabTarget, "app-icon": return .appearance
-        case "notifications", "device-access", "sound-picker", "proactivity-beta": return .general
-        case let id where ProactivitySubpage.from(rootID: id) != nil: return .general   // [proactivity-080]
-        case "tool-calls": return .chat
-        case "attachment-limit": return .gateway
-        case "vault", "shopping", "providers", "keys", "billing": return .accounts
-        case "sessions", "auxiliary-models", "browser-use-cloud", "phone-calls", "tile-model", "backup-reset": return .gateway
-        case "capabilities", "skills", "connectors", "tools", "plugins", ComposioRow.id: return .tools
-        case "about", "diagnostics", "licenses", "about:whats-new", "about:perf-log", "about:detailed-log", "about:mark": return .about
-        default: return nil
-        }
+        guard let owner = SettingsDestination.section(forRootID: id), owner != .gateway else { return nil }
+        return owner.legacyCategory
     }
 
     static func openRoot(_ id: String, router: SettingsRouter) {
@@ -238,27 +227,40 @@ final class SettingsFileActions: NSObject, UIDocumentPickerDelegate {
         guard let store else { return }
         onStatus?(nil)
         Task {
+            let folder = FileManager.default.temporaryDirectory
+                .appending(path: "settings-export-\(UUID().uuidString)", directoryHint: .isDirectory)
             do {
                 let record = try await store.fresh()
                 let data = try SettingsFile.fileData(record)
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent(SettingsFile.exportFileName(profile: profileName))
-                try data.write(to: url, options: .atomic)
+                try FileManager.default.createDirectory(
+                    at: folder,
+                    withIntermediateDirectories: true,
+                    attributes: [.protectionKey: FileProtectionType.complete]
+                )
+                let url = folder.appendingPathComponent(SettingsFile.exportFileName(profile: profileName))
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
                 AppLog.note("settings", "settings exported")
-                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                if let presenter = router.presenter {
-                    if let popover = sheet.popoverPresentationController, let view = presenter.view {
-                        popover.sourceView = view
-                        let button = exportAnchor.isEmpty ? .null : view.convert(exportAnchor, from: nil)
-                        if button.isNull || !view.bounds.intersects(button) {
-                            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
-                            popover.permittedArrowDirections = []
-                        } else {
-                            popover.sourceRect = button
-                        }
-                    }
-                    presenter.present(sheet, animated: true)
+                guard let presenter = router.presenter else {
+                    try? FileManager.default.removeItem(at: folder)
+                    return
                 }
+                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                sheet.completionWithItemsHandler = { _, _, _, _ in
+                    try? FileManager.default.removeItem(at: folder)
+                }
+                if let popover = sheet.popoverPresentationController, let view = presenter.view {
+                    popover.sourceView = view
+                    let button = exportAnchor.isEmpty ? .null : view.convert(exportAnchor, from: nil)
+                    if button.isNull || !view.bounds.intersects(button) {
+                        popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+                        popover.permittedArrowDirections = []
+                    } else {
+                        popover.sourceRect = button
+                    }
+                }
+                presenter.present(sheet, animated: true)
             } catch {
+                try? FileManager.default.removeItem(at: folder)
                 AppLog.note("settings", "export failed: \(type(of: error))")
                 FailureAlert.present(title: "Couldn’t Export Settings", reason: SettingsErrorText.load(error), from: router.presenter)
             }

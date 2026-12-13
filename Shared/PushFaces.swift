@@ -13,8 +13,11 @@ import UserNotifications
 nonisolated enum PushFaces {
     static let service = "ai.hermes.ios.push-face"
     private static func name(_ account: String, _ profile: String) -> String { account + "\n" + profile.lowercased() }
-    private static func query(_ account: String, _ profile: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name(account, profile)]
+    private static func query(_ account: String, _ profile: String, group: String? = KeychainGroups.group(for: .push)) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: name(account, profile), kSecAttrSynchronizable as String: false]
+        if let group { q[kSecAttrAccessGroup as String] = group }
+        return q
     }
 
     /// A round PNG, at most 256 KB. Returns whether Keychain has it now.
@@ -22,11 +25,19 @@ nonisolated enum PushFaces {
         guard !account.isEmpty, !profile.isEmpty, !png.isEmpty, png.count <= 256 * 1024 else { return false }
         if face(account: account, profile: profile) == png { return true }
         let item = query(account, profile)
-        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: png] as CFDictionary) == errSecSuccess { return true }
-        var add = item
-        add[kSecValueData as String] = png
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let saved: Bool
+        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: png] as CFDictionary) == errSecSuccess {
+            saved = true
+        } else {
+            var add = item
+            add[kSecValueData as String] = png
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            saved = SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        }
+        if saved, let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) {
+            SecItemDelete(query(account, profile, group: legacy) as CFDictionary)
+        }
+        return saved
     }
 
     static func face(account: String, profile: String) -> Data? {
@@ -35,20 +46,46 @@ nonisolated enum PushFaces {
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        if SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
+            return data
+        }
+        guard let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) else { return nil }
+        var legacyItem = query(account, profile, group: legacy)
+        legacyItem[kSecReturnData as String] = true
+        legacyItem[kSecMatchLimit as String] = kSecMatchLimitOne
+        var legacyOut: CFTypeRef?
+        guard SecItemCopyMatching(legacyItem as CFDictionary, &legacyOut) == errSecSuccess,
+              let data = legacyOut as? Data else { return nil }
+        var add = query(account, profile)
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(add as CFDictionary, nil)
+        if added == errSecSuccess || added == errSecDuplicateItem {
+            SecItemDelete(query(account, profile, group: legacy) as CFDictionary)
+        }
+        return data
     }
 
     /// An account removed from this phone (or signed out): its bots' faces go with its seal key.
     static func remove(account: String) {
-        let all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                  kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(all as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
-        for item in items {
-            guard let stored = item[kSecAttrAccount as String] as? String, stored.hasPrefix(account + "\n") else { continue }
-            SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                           kSecAttrAccount as String: stored] as CFDictionary)
+        func removeAll(in group: String?) {
+            var all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                      kSecAttrSynchronizable as String: false,
+                                      kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+            if let group { all[kSecAttrAccessGroup as String] = group }
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(all as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
+            for item in items {
+                guard let stored = item[kSecAttrAccount as String] as? String, stored.hasPrefix(account + "\n") else { continue }
+                var del: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                          kSecAttrAccount as String: stored, kSecAttrSynchronizable as String: false]
+                if let group { del[kSecAttrAccessGroup as String] = group }
+                SecItemDelete(del as CFDictionary)
+            }
+        }
+        removeAll(in: KeychainGroups.group(for: .push))
+        if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) {
+            removeAll(in: legacy)
         }
     }
 

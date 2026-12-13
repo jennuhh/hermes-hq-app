@@ -294,17 +294,16 @@ import Testing
     private typealias W = ArrivalFirstWords
     private typealias A = OnboardingCopy.Arrival
 
-    @Test func theRestWaitsForTheGreetingsTurnToEnd() {
-        #expect(W.afterGreeting(ran: true, running: true, waited: 3, canAsk: true) == nil, "still writing")
-        #expect(W.afterGreeting(ran: false, running: false, waited: 3, canAsk: true) == nil, "not begun yet")
-        #expect(W.afterGreeting(ran: true, running: false, waited: 3, canAsk: true) == .ping)
-        #expect(W.afterGreeting(ran: true, running: false, waited: 3, canAsk: false) == .starters, "iOS was asked before: no card")
+    @Test func startersDoNotWaitForAMissingOrSlowGreeting() {
+        #expect(W.presentation(replied: false, running: false, engaged: false, canAsk: true) == .starters)
+        #expect(W.presentation(replied: true, running: true, engaged: false, canAsk: true) == .starters)
+        #expect(W.presentation(replied: true, running: false, engaged: false, canAsk: false) == .starters)
+        #expect(W.presentation(replied: true, running: false, engaged: false, canAsk: true) == .ping)
     }
 
-    @Test func aGreetingThatNeverComesHoldsNothingUpForLong() {
-        #expect(W.afterGreeting(ran: false, running: false, waited: W.greetingWait, canAsk: false) == .starters)
-        #expect(W.afterGreeting(ran: true, running: true, waited: W.greetingWait + 1, canAsk: true) == .ping)
-        #expect(W.greetingWait <= 30)
+    @Test func userInputWinsEvenIfGreetingArrivesLater() {
+        #expect(W.presentation(replied: false, running: true, engaged: true, canAsk: true) == .done)
+        #expect(W.presentation(replied: true, running: false, engaged: true, canAsk: true) == .done)
     }
 
     @Test func theAskIsForAnAgentAndSaysWhatToWrite() {

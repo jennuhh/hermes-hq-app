@@ -45,17 +45,60 @@ import UIKit
     @ObservationIgnored var pause: Duration = .milliseconds(1200)
     @ObservationIgnored private var job: String?
     @ObservationIgnored private var run: Task<Void, Never>?
+    @ObservationIgnored private let boundAccountId: String? = OnePasswordAllowModel.activeAccountId
+    @ObservationIgnored private let boundEpoch: Int = OnePasswordAllowModel.accountEpoch
 
-    /// The last answer about this gateway, so the unlock sheet is drawn right the first time it shows.
-    static var known = OnePasswordAllowWire.Status()
+    /// Per-account cache of the last 1Password add-on status so Account A's vaults never leak into Account B.
+    private static var activeAccountId: String?
+    private static var knownByAccount: [String: OnePasswordAllowWire.Status] = [:]
+    private static var anonymousKnown = OnePasswordAllowWire.Status()
+    private static var accountEpoch = 0
+
+    /// The last answer about the active gateway, so the unlock sheet is drawn right the first time it shows.
+    static var known: OnePasswordAllowWire.Status {
+        get {
+            if let activeAccountId { return knownByAccount[activeAccountId] ?? OnePasswordAllowWire.Status() }
+            return anonymousKnown
+        }
+        set {
+            if let activeAccountId { knownByAccount[activeAccountId] = newValue }
+            else { anonymousKnown = newValue }
+        }
+    }
+
+    static func setActiveAccount(_ accountId: String?) {
+        guard activeAccountId != accountId else { return }
+        activeAccountId = accountId
+        anonymousKnown = OnePasswordAllowWire.Status()
+        accountEpoch += 1
+    }
+
+    /// Clears cached status on sign-out, account switch, or gateway removal.
+    static func reset(accountId: String? = nil) {
+        if let accountId {
+            knownByAccount[accountId] = nil
+            if activeAccountId == accountId { accountEpoch += 1 }
+        } else {
+            activeAccountId = nil
+            anonymousKnown = OnePasswordAllowWire.Status()
+            accountEpoch += 1
+        }
+    }
 
     static func status(profile: String? = nil, call: PushRegistrar.Call? = PushRegistrar.shared.call) async -> OnePasswordAllowWire.Status {
         guard let call else { return OnePasswordAllowWire.Status() }
+        let expectedAccount = activeAccountId
+        let expectedEpoch = accountEpoch
         var path = OnePasswordAllowWire.route
-        if let profile, !profile.isEmpty, let named = profile.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            path += "?profile=\(named)"
+        if let profile, !profile.isEmpty {
+            var components = URLComponents()
+            components.queryItems = [URLQueryItem(name: "profile", value: profile)]
+            if let query = components.percentEncodedQuery { path += "?\(query)" }
         }
         let answer = await call(path, "GET", nil)
+        guard activeAccountId == expectedAccount, accountEpoch == expectedEpoch else {
+            return OnePasswordAllowWire.Status()
+        }
         guard answer.status == 200 else {
             if answer.status == 404 { known = OnePasswordAllowWire.Status() }   // an add-on without it
             return answer.status == 404 ? OnePasswordAllowWire.Status() : known
@@ -66,8 +109,14 @@ import UIKit
 
     static func disconnect(call: PushRegistrar.Call? = PushRegistrar.shared.call) async -> Bool {
         guard let call else { return false }
+        let expectedAccount = activeAccountId
+        let expectedEpoch = accountEpoch
         let answer = await call(OnePasswordAllowWire.route, "DELETE", nil)
-        if answer.status == 200 { known.connected = false; known.ours = false; known.vaults = [] }
+        if answer.status == 200, activeAccountId == expectedAccount, accountEpoch == expectedEpoch {
+            known.connected = false
+            known.ours = false
+            known.vaults = []
+        }
         return answer.status == 200
     }
 
@@ -188,10 +237,12 @@ import UIKit
         case .making: phase = .making
         case .moving(let moved, let total): phase = .moving(moved, total)
         case .done(let bots, let vaults):
-            Self.known.connected = true
-            Self.known.ours = true
-            Self.known.vaults = vaults
-            Self.known.bots = bots
+            if Self.activeAccountId == boundAccountId, Self.accountEpoch == boundEpoch {
+                Self.known.connected = true
+                Self.known.ours = true
+                Self.known.vaults = vaults
+                Self.known.bots = bots
+            }
             AppLog.note("vault", "1Password allowed for \(bots) bots, \(vaults.count) vaults")
             phase = .done(bots: bots, vaults: vaults)
         case .failed(let why, let code):

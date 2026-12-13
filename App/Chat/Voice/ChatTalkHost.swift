@@ -4,6 +4,16 @@
 
 import UIKit
 
+@MainActor final class TalkIntroIntent {
+    private var pending = true
+
+    func consume(current: TalkIntroIntent?, cancelled: Bool) -> Bool {
+        guard pending, self === current else { return false }
+        pending = false
+        return !cancelled
+    }
+}
+
 @MainActor final class ChatTalkHost: NSObject {
     private weak var screen: ChatViewController?
     private weak var voice: ChatVoiceHost?
@@ -16,7 +26,7 @@ import UIKit
     private var captionBase: CGFloat = 0
     private(set) var isOnScreen = false
     private var questionShown = false
-    private var introRetry = false
+    private var introIntent: TalkIntroIntent?
 
     init(screen: ChatViewController, voice: ChatVoiceHost) {
         self.screen = screen
@@ -98,6 +108,7 @@ import UIKit
 
     func screenLeft() {
         guard isOnScreen else { return }
+        introIntent = nil
         isOnScreen = false
         if chat?.canReopen == false {
             // Nothing could lead back to a brand-new chat with no saved id: its conversation and notice end here.
@@ -115,7 +126,9 @@ import UIKit
         guard isOnScreen, allowsTalk, !isLiveHere, let voice else { return }
         // Tapping Talk retires its tip (§5.1); any tip showing leaves before anything else is presented.
         MemoTips.finish(.talk)
-        voice.retireTip { [weak self] in self?.offerIntroOrStart() }
+        let intent = TalkIntroIntent()
+        introIntent = intent
+        voice.retireTip { [weak self] in self?.offerIntroOrStart(intent) }
     }
 
     private func plusItems() -> (memo: [UIMenuElement], talk: [UIMenuElement]) {
@@ -127,21 +140,33 @@ import UIKit
                                    talk: { [weak screen] in screen?.beginTalk() })
     }
 
-    private func offerIntroOrStart() {
-        guard let screen, isOnScreen, allowsTalk, !isLiveHere else { return }
+    private func current(_ intent: TalkIntroIntent) -> Bool {
+        guard introIntent === intent, let screen, let chat, screen.session === chat,
+              controller.front === chat, isOnScreen, allowsTalk, !isLiveHere,
+              screen.viewIfLoaded?.window != nil, !screen.isBeingDismissed, !screen.isMovingFromParent else { return false }
+        return true
+    }
+
+    private func offerIntroOrStart(_ intent: TalkIntroIntent, retry: Bool = false) {
+        guard current(intent), let screen else { return }
+        let begin = { [weak self] in
+            guard let self, self.current(intent), self.screen?.presentedViewController == nil else { return }
+            self.introIntent = nil
+            self.start()
+        }
         if TalkIntroSheet.seen {
-            start()
-            return
+            if screen.presentedViewController == nil { begin(); return }
+        } else if TalkIntroSheet.present(.intro, name: name, from: screen, onStart: begin) { return }
+        guard !retry else { introIntent = nil; return }
+        // UIKit may still report the departing sheet during the transition completion.
+        let resume: @MainActor (Bool) -> Void = { [weak self] cancelled in
+            guard let self, intent.consume(current: self.introIntent, cancelled: cancelled) else { return }
+            DispatchQueue.main.async { [weak self] in self?.offerIntroOrStart(intent, retry: true) }
         }
-        if TalkIntroSheet.present(.intro, name: name, from: screen, onStart: { [weak self] in self?.start() }) { return }
-        // Another presentation is in flight: one retry, then voice starts anyway and the key stays unset (§5.3).
-        guard !introRetry else { introRetry = false; start(); return }
-        introRetry = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self, self.introRetry else { return }
-            self.offerIntroOrStart()
-            self.introRetry = false
-        }
+        if let transition = screen.presentedViewController?.transitionCoordinator ?? screen.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { resume($0.isCancelled) }) { return }
+        // No coordinator accepted the callback: one bounded retry, never start behind another sheet.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { resume(false) }
     }
 
     private func start() {

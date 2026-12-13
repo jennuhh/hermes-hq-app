@@ -60,6 +60,11 @@ final class KanbanStore {
     private(set) var resolvedDefault = "default"
     /// True while the `/events` WebSocket for the current board is open and confirmed alive.
     private(set) var eventsLive = false
+    @ObservationIgnored private var lastEvent: ContinuousClock.Instant?
+    /// A pong only confirms transport. Lengthen the fallback only after actual delivery.
+    var eventsHealthy: Bool {
+        eventsLive && lastEvent.map { $0.duration(to: .now) < timing.poll } == true
+    }
     /// The chip the user picked, per board (memory only; survives tab switches).
     private var pickedStatus: [String: String] = [:]
 
@@ -130,6 +135,15 @@ final class KanbanStore {
         liveObservers[id] = nil
     }
 
+    func acknowledge(task id: String, board: String) {
+        guard board == slug, !id.isEmpty else { return }
+        notifyLiveObservers(LiveBatch(board: board, taskIds: [id], kinds: ["ack"], cursor: eventCursor))
+    }
+
+    private func resyncDetails() {
+        notifyLiveObservers(LiveBatch(board: slug, taskIds: [], kinds: ["resync"], cursor: eventCursor))
+    }
+
     private func notifyLiveObservers(_ batch: LiveBatch) {
         for observer in liveObservers.values { observer(batch) }
     }
@@ -189,7 +203,10 @@ final class KanbanStore {
             Task { [weak self] in
                 guard let self else { return }
                 await self.readBoard()
-                if self.visible && self.appActive { self.startEventsIfNeeded() }
+                if self.visible && self.appActive {
+                    self.resyncDetails()
+                    self.startEventsIfNeeded()
+                }
             }
         } else {
             pollTask?.cancel()
@@ -240,17 +257,31 @@ final class KanbanStore {
                 }
             }
         } else if appActive {
+            resyncDetails()
             restartEventsIfNeeded()
         }
         refreshLists(force: false)
     }
 
+    /// A healthy socket can silently stop delivering while pongs keep arriving.
+    /// Check at the ordinary fallback cadence, without doing a read on healthy ticks.
+    static func waitForPoll(timing: KanbanStoreTiming, healthy: () -> Bool,
+                            wait: (Duration) async -> Void = { await PowerPolls.wait($0, floor: .zero) }) async {
+        var remaining = healthy() ? timing.pollWhenLive : timing.poll
+        while !Task.isCancelled, remaining > .zero, timing.poll > .zero {
+            let step = min(remaining, timing.poll)
+            await wait(step)
+            remaining -= step
+            guard !Task.isCancelled, remaining > .zero, healthy() else { return }
+        }
+    }
+
     private func startPolling() {
         pollTask?.cancel()
-        let gap = eventsLive ? timing.pollWhenLive : timing.poll
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                await PowerPolls.wait(gap, floor: .zero)                  // [offline] §6.9
+                guard let timing = self?.timing else { return }
+                await Self.waitForPoll(timing: timing, healthy: { self?.eventsHealthy == true })
                 guard !Task.isCancelled, let self else { return }
                 if self.visible && self.appActive { await self.readBoard() }
             }
@@ -297,7 +328,11 @@ final class KanbanStore {
     private func setEventsLive(_ live: Bool) {
         guard live != eventsLive else { return }
         eventsLive = live
-        if visible && appActive { startPolling() }
+        if !live { lastEvent = nil }
+        if visible && appActive {
+            if live && eventFailures > 0 { resyncDetails() }
+            startPolling()
+        }
     }
 
     private func backoffDelay(attempt: Int) -> Duration {
@@ -340,8 +375,8 @@ final class KanbanStore {
                     guard generation == eventsGeneration, board == slug else { break }
                     guard let frame = KanbanEventsWire.parse(text) else { continue }
                     sawFrame = true
-                    eventFailures = 0
                     if !eventsLive { setEventsLive(true) }
+                    eventFailures = 0
                     handleEventsFrame(frame, board: board)
                 }
             } catch let failure as GatewayFailure where failure == .connectionChanged {
@@ -417,9 +452,24 @@ final class KanbanStore {
 
     private func handleEventsFrame(_ frame: KanbanEventsWire.Frame, board: String) {
         if let cursor = frame.cursor {
+            let previous = eventCursor
             eventCursor = max(eventCursor ?? cursor, cursor)
+            // Missing first, interior or trailing events (including cursor-only frames).
+            // Unknown IDs require resyncing open sheets, not fetching every board task.
+            if let previous, cursor > previous {
+                let received = Set(frame.events.lazy.map(\.id).filter { $0 > previous && $0 <= cursor })
+                let span = cursor.subtractingReportingOverflow(previous)
+                if span.overflow || span.partialValue != received.count {
+                    lastEvent = nil
+                    resyncDetails()
+                    pendingBoardsRefresh = true
+                    eventThrottle.mark()
+                    return
+                }
+            }
         }
         guard !frame.events.isEmpty else { return }
+        lastEvent = .now
         let taskIds = Set(frame.events.compactMap(\.taskId))
         let kinds = Set(frame.events.map(\.kind))
         notifyLiveObservers(LiveBatch(board: board, taskIds: taskIds, kinds: kinds, cursor: frame.cursor))
@@ -488,6 +538,11 @@ final class KanbanStore {
             boardError = nil
             loadingBoard = false
             if let latest = fresh.latestEventId {
+                // REST advanced beyond the socket: the socket can still answer pings while losing events.
+                if let cursor = eventCursor, latest > cursor || (previousBoardEventId.map { latest < $0 } ?? false) {
+                    lastEvent = nil
+                    resyncDetails()
+                }
                 boardEventId = latest
                 if let prev = previousBoardEventId, latest < prev {
                     // The board's event log reset to a lower id: re-baseline cursor.
@@ -611,6 +666,7 @@ final class KanbanStore {
         }
         do {
             try await write(started)
+            acknowledge(task: id, board: started)
             AppLog.trace("config", "kanban \(action) \(AppLog.tag(id)) ok in \(AppLog.ms(since: start)) ms")
             if !silent { onWriteSucceeded?() }
             return true

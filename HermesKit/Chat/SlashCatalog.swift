@@ -34,6 +34,9 @@ nonisolated struct CommandsCatalog: Sendable {
     /// [v0.23.6] `/old` (lowercase hyphen spelling) → notice naming its replacement.
     var retired: [String: String] = [:]
     var warning: String?
+    var openClaw: OpenClawCommands?
+    /// Negotiated by this connection, never inferred from optional catalog fields.
+    var sessionAuthority = false
 
     init(categories: [(name: String, pairs: [(String, String)])]? = nil, pairs: [(String, String)]? = nil,
          commands: [String: CommandCatalogMeta]? = nil, canon: [String: String]? = nil,
@@ -142,6 +145,8 @@ nonisolated enum SlashCatalog {
                   argumentMode: "mixed"),
         SlashSpec(name: "/compress", description: "Compress this conversation context", aliases: ["/compact"], surface: .action("compress"),
                   argumentMode: "text"),
+        SlashSpec(name: "/queue", description: "Queue a prompt for the next turn", aliases: ["/q"], surface: .action("queue"),
+                  argumentMode: "text"),
         SlashSpec(name: "/btw", description: "Ask a side question about this conversation without interrupting it", aliases: ["/side"], surface: .action("btw"),
                   argumentMode: "text"),
         SlashSpec(name: "/bg", description: "Run a prompt in a background session", aliases: ["/background"], surface: .action("background"),
@@ -150,7 +155,7 @@ nonisolated enum SlashCatalog {
                   argumentMode: "options"),
         SlashSpec(name: "/hatch", description: "Generate a new pet (opens the pet generator)", aliases: ["/generate-pet"],
                   surface: .action("hatch")),
-        SlashSpec(name: "/save", description: "Save the current transcript to JSON", surface: .rpc("session.save")),
+        SlashSpec(name: "/save", description: "Export transcript: [md|html|json] [filename] [redact]", surface: .action("save")),
         SlashSpec(name: "/status", description: "Show current session status", surface: .rpc("session.status")),
     ]
 
@@ -219,6 +224,38 @@ nonisolated enum SlashCatalog {
         return commands[c] ?? commands[n]
     }
 
+    /// Local/dedicated routes do not need permission from the generic executor.
+    static func authorityRefusal(_ command: String, catalog: CommandsCatalog?) -> String? {
+        guard catalog?.sessionAuthority == true else { return nil }
+        let name = canonical(command, catalog: catalog)
+        if AuthorityConvenienceSlash.executor.contains(name), catalogMeta(name, catalog: catalog)?.slashExec != true {
+            return "\(name) isn’t allowed by this gateway’s command catalog."
+        }
+        if ["/logs", "/mouse", "/density", "/details"].contains(name) {
+            return "\(name) is only available in the terminal interface."
+        }
+        // Text supplied to these dedicated actions is not an executor subcommand.
+        if ["/steer", "/s", "/title", "/save", "/compress", "/queue"].contains(name) { return nil }
+        let arg = SlashCommand.parse(command).arg
+        if !arg.isEmpty, let reason = AuthorityConvenienceSlash.refusal(name, arg: arg) { return reason }
+        let meta = catalogMeta(name, catalog: catalog)
+        if let allowed = meta?.desktopSubcommands, !arg.isEmpty,
+           !allowed.contains(arg.split(whereSeparator: { $0.isWhitespace }).first.map(String.init)?.lowercased() ?? "") {
+            return "\(name) only supports \(allowed.isEmpty ? "no subcommands" : allowed.joined(separator: ", ")) here."
+        }
+        // These read commands advertise CLI-only write forms without a narrower catalog slice.
+        if ["/usage", "/suggestions", "/suggest"].contains(name), !arg.isEmpty {
+            return "Use \(name) without arguments here. Its subcommands aren’t available on this gateway."
+        }
+        if let surface = resolve(name, catalog: catalog)?.surface {
+            switch surface {
+            case .action, .picker, .rpc: return nil
+            default: break
+            }
+        }
+        return meta?.slashExec == false ? "\(name) isn’t available in this app on this gateway. Use the relevant app control or terminal instead." : nil
+    }
+
     private static let unavailableReasons: Set<String> = ["advanced", "composer-voice", "messaging", "settings", "terminal"]
     private static let argumentModes: Set<String> = ["options", "text", "mixed"]
 
@@ -232,7 +269,8 @@ nonisolated enum SlashCatalog {
 
     /// A command's surface: the local table wins, else the catalog's metadata; nil = an extension (skill, quick, plugin).
     static func resolve(_ command: String, catalog: CommandsCatalog?) -> SlashSpec? {
-        specByName[canonical(command, catalog: catalog)] ?? specFromCatalog(command, catalog: catalog)
+        AuthorityConvenienceSlash.surface(command, catalog: catalog)
+            ?? specByName[canonical(command, catalog: catalog)] ?? specFromCatalog(command, catalog: catalog)
     }
 
     static func isAlias(_ command: String, catalog: CommandsCatalog?) -> Bool {
@@ -258,6 +296,7 @@ nonisolated enum SlashCatalog {
     /// Offered in the list (`isDesktopSlashSuggestion`): not retired, not an alias, not unavailable, not hidden — or an extension.
     static func isSuggestion(_ command: String, catalog: CommandsCatalog?) -> Bool {
         let n = normalize(command)
+        if authorityRefusal(command, catalog: catalog) != nil { return false }
         if retiredNotice(n, catalog: catalog) != nil { return false }
         if isAlias(n, catalog: catalog) { return false }
         if let spec = resolve(n, catalog: catalog) {
@@ -311,7 +350,6 @@ nonisolated enum SlashCatalog {
         "/bg": "Run a prompt in a separate background session",
         "/btw": "Ask a side question about this conversation without interrupting it",
         "/agents": "Show active agents and running tasks", "/journey": "Open the memory graph — skills + memories over time",
-        "/queue": "Queue a prompt for the next turn, or list/edit/rm/move/clear queued prompts",
         "/steer": "Inject a message after the next tool call without interrupting",
         "/goal": "Set a standing goal Hermes works on across turns until achieved",
         "/heartbeat": "Set a recurring prompt that re-enters this session when idle",
@@ -429,6 +467,7 @@ nonisolated enum SlashCatalog {
         var command: String          // "/status"
         var description: String
         var skill: Bool
+        var aliases: [String] = []
     }
 
     nonisolated struct Section: Hashable, Sendable {
@@ -456,12 +495,20 @@ nonisolated enum SlashCatalog {
         if forDrawer, drawerPickers.contains(name), catalog.commands?[withSlash(name)] != nil || resolve(withSlash(name), catalog: catalog) != nil {
             return true
         }
-        return isSuggestion(command, catalog: catalog) && !phoneHidden.contains(name) && !nativeUnsupported.contains(name)
+        let supported = AuthorityConvenienceSlash.surface(command, catalog: catalog) != nil
+        return isSuggestion(command, catalog: catalog) && !phoneHidden.contains(name) && (supported || !nativeUnsupported.contains(name))
     }
 
     /// The catalog as the Commands sheet's sections: its own categories, then "Skills" (ranked by use, never-used
     /// bundled skills dropped). `isBotChat`: the bot's own chat (no /title).
     static func sections(_ catalog: CommandsCatalog, isBotChat: Bool = false, forDrawer: Bool = false) -> [Section] {
+        if let native = catalog.openClaw {
+            return native.sections.map { group in
+                Section(title: group.title, rows: group.rows.filter {
+                    (forDrawer || $0.command != "/help") && (!isBotChat || $0.command != "/title")
+                })
+            }.filter { !$0.rows.isEmpty }
+        }
         var seen = Set<String>()
         func row(_ command: String, _ meta: String, skill: Bool) -> Row {
             seen.insert(withSlash(command).lowercased())
@@ -535,7 +582,7 @@ nonisolated enum SlashCatalog {
         guard !words.isEmpty else { return sections }
         return sections.map { section in
             Section(title: section.title, rows: section.rows.filter { row in
-                let text = "\(row.command) \(row.description)".lowercased()
+                let text = "\(row.command) \(row.description) \(row.aliases.joined(separator: " "))".lowercased()
                 return words.allSatisfy { text.contains($0) }
             })
         }.filter { !$0.rows.isEmpty }
@@ -554,7 +601,7 @@ nonisolated enum SlashCatalog {
         func rank(_ row: Row?, _ offset: Int) -> (Int, Int, Int) {
             guard let row else { return (4, 0, offset) }
             let name = bareName(row.command)
-            if name.hasPrefix(q) { return starred[normalize(row.command)].map { (0, $0, offset) } ?? (1, 0, offset) }
+            if name.hasPrefix(q) || row.aliases.contains(where: { bareName($0).hasPrefix(q) }) { return starred[normalize(row.command)].map { (0, $0, offset) } ?? (1, 0, offset) }
             return (name.contains(q) ? 2 : 3, 0, offset)
         }
         let ordered = sections.map { section in
@@ -571,6 +618,7 @@ nonisolated enum SlashCatalog {
     /// What a pick does (`pickAction`, S:ui-chat/commands.ts:52-56): a skill or a command that takes more inserts
     /// "/cmd "; /model opens the Models sheet; anything else sends.
     static func pickAction(_ row: Row, catalog: CommandsCatalog?) -> PickAction {
+        if let native = catalog?.openClaw { return native.pick(row.command) }
         if row.skill { return .insert }
         let surface = resolve(row.command, catalog: catalog)?.surface
         if surface == .picker("model") { return .models }

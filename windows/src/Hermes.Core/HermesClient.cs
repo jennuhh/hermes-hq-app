@@ -66,20 +66,35 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
     /// A roster read answered (on a background thread).
     public event Action? BotsChanged;
 
-    /// profiles.list: can take 18–107 s on a busy gateway, so 120 s and single flight.
-    public async Task<IReadOnlyList<Bot>> BotsAsync(CancellationToken ct = default)
+    internal sealed record RosterRead(JsonNode Raw, IReadOnlyList<Bot> Bots, DateTimeOffset Issued, DateTimeOffset ReadAt, int Socket);
+    private volatile RosterRead? _roster;
+    internal bool HasLaunchRoster => _roster is { } read && read.Socket == Rpc.SocketEpoch
+        && DateTimeOffset.UtcNow - read.ReadAt < TimeSpan.FromSeconds(5);
+
+    /// All full reads share one flight. The shell may also consume the just-finished
+    /// launch response once. Preserve its original issue time for local write fences.
+    public async Task<IReadOnlyList<Bot>> BotsAsync(CancellationToken ct = default) =>
+        (await ReadRosterAsync(false, TimeSpan.FromSeconds(120), ct)).Bots;
+
+    internal async Task<RosterRead> ReadRosterAsync(bool launch, TimeSpan timeout, CancellationToken ct,
+        DateTimeOffset? requestedAt = null)
     {
-        var asked = DateTimeOffset.UtcNow;
+        var asked = requestedAt ?? DateTimeOffset.UtcNow;
         await _rosterGate.WaitAsync(ct);
         try
         {
-            // Another read finished while this one waited (the launch's first read): its answer is this one's.
-            if (Bots is { } fresh && BotsReadAt >= asked) return fresh;
-            var bots = Roster.Parse(await Rpc.RequestAsync("profiles.list", new JsonObject(), TimeSpan.FromSeconds(120), ct));
+            if (_roster is { } read && read.Socket == Rpc.SocketEpoch
+                && (read.ReadAt >= asked || (launch && HasLaunchRoster))) return read;
+            var issued = DateTimeOffset.UtcNow;
+            var socket = Rpc.SocketEpoch;
+            var raw = await Rpc.RequestAsync("profiles.list", new JsonObject(), timeout, ct);
+            var bots = Roster.Parse(raw);
             Bots = bots;
             BotsReadAt = DateTimeOffset.UtcNow;
+            var result = new RosterRead(raw, bots, issued, BotsReadAt, socket);
+            _roster = result;
             BotsChanged?.Invoke();
-            return bots;
+            return result;
         }
         finally { _rosterGate.Release(); }
     }

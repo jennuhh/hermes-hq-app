@@ -105,6 +105,7 @@ extension JobsStore {
             var fresh = CronJob(json: json)
             if fresh != nil, fresh?.profile == nil { fresh?.profile = job.profile }
             supersedeListRead()
+            acknowledge(job.key)
             if let fresh { replace(fresh) }
             Task { await refresh() }
             AppLog.trace("config", "job update \(AppLog.tag(job.id)) ok in \(AppLog.ms(since: start)) ms")

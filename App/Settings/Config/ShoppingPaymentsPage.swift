@@ -128,6 +128,7 @@ nonisolated enum ShoppingVaultSummary {
     }
 
     func loadLink() async {
+        linkWallet = LinkWalletModel.known
         linkWallet = await LinkWalletModel.status()
         linkLoaded = true
     }

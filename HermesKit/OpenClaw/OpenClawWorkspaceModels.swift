@@ -663,7 +663,7 @@ nonisolated enum OpenClawWorkspaceParser {
             return OpenClawCustomGroup(
                 id: id,
                 name: name,
-                order: raw["order"]?.int ?? idx,
+                order: raw["position"]?.int ?? raw["order"]?.int ?? idx,
                 defaultDirectory: RosterText.trimmed(raw["defaultDirectory"] ?? raw["cwd"]),
                 defaultCheckoutMode: RosterText.trimmed(raw["defaultCheckoutMode"] ?? raw["checkoutMode"])
             )

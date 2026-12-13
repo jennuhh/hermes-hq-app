@@ -65,7 +65,7 @@ final class TalkIntroSheet: UIViewController {
     private var sideInset: CGFloat = 24
 
     /// Presents the sheet. `onStart` runs after Start Talking has dismissed it. Returns false when nothing could be
-    /// presented (no window, another presentation in flight): the caller starts anyway and the key stays unset.
+    /// presented (no window, another presentation in flight): the caller can retry after dismissal.
     @discardableResult
     static func present(_ form: Form, name: String, from presenter: UIViewController, onStart: (() -> Void)? = nil) -> Bool {
         guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return false }

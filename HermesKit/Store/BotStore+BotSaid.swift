@@ -195,12 +195,18 @@ extension BotStore {
             guard let data = try? await client.get(path, query), let root = try? JSONValue.parseFast(data) else { return nil }
             return root["messages"]?.array ?? []
         }
+        var attemptedDeep = false
+        func deepTail() async -> [JSONValue]? {
+            guard !attemptedDeep else { return nil }
+            attemptedDeep = true
+            return await tail(BotSaidRules.deepTail)
+        }
         var rows = await tail(BotSaidRules.tail)
         var shown = rows.map { BotSaidRules.shown(rows: $0, own: own, seats: seats) }
         // The newest reply's turn began before these rows (or they hold no reply at all) and the chat goes
         // further back: what the reply answers is read too, once.
         if let short = rows, let first = shown, !first.settled, short.count >= BotSaidRules.tail,
-           let deep = await tail(BotSaidRules.deepTail), deep.count > short.count {
+           let deep = await deepTail(), deep.count > short.count {
             rows = deep
             shown = BotSaidRules.shown(rows: deep, own: own, seats: seats)
         }
@@ -209,7 +215,7 @@ extension BotStore {
         var asked = rows.map { $0.count > BotSaidRules.tail ? BotSaidRules.deepTail : BotSaidRules.tail } ?? BotSaidRules.tail
         if let since, let short = rows, asked == BotSaidRules.tail, short.count >= asked,
            !short.contains(where: { ($0["timestamp"]?.double ?? .infinity) <= since }),
-           let deep = await tail(BotSaidRules.deepTail), deep.count > short.count {
+           let deep = await deepTail(), deep.count > short.count {
             rows = deep
             shown = BotSaidRules.shown(rows: deep, own: own, seats: seats)
             asked = BotSaidRules.deepTail
@@ -222,7 +228,7 @@ extension BotStore {
         // reply was written to another bot hangs on what this bot asked that bot earlier, which a tail that
         // starts inside a long turn doesn't hold (the reply then read as that bot's own request answered).
         if let since, news == false, let short = rows, asked == BotSaidRules.tail, short.count >= asked,
-           let deep = await tail(BotSaidRules.deepTail), deep.count > short.count {
+           let deep = await deepTail(), deep.count > short.count {
             rows = deep
             shown = BotSaidRules.shown(rows: deep, own: own, seats: seats)
             whole = deep.count < BotSaidRules.deepTail

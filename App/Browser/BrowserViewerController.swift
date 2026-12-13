@@ -67,6 +67,40 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     private var session: BrowserWatchSession?
     private var own: OwnBrowser?? = .none
     private var ownPoll: Task<Void, Never>?
+    private var discoveryWake = DiscoveryWake()
+
+    @MainActor final class DiscoveryWake {
+        private(set) var generation = 0
+        private var delay: Task<Void, Never>?
+
+        func signal() {
+            generation &+= 1
+            delay?.cancel()
+        }
+
+        // A signal during the read is just as important as one during the sleep.
+        func wait(after read: Int, seconds: Double) async -> Bool {
+            guard generation == read, !Task.isCancelled else { return true }
+            let sleep = Task<Void, Never> { await PowerPolls.wait(.seconds(seconds), floor: .zero) }
+            delay = sleep
+            await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+            delay = nil
+            return generation != read
+        }
+    }
+
+    private var knownBrowsers = Set<String>()
+    private var wasConnected = false
+
+    static func discoveryChanged(connected: Bool, previouslyConnected: Bool, ids: Set<String>, known: Set<String>) -> Bool {
+        connected && (!previouslyConnected || !ids.isSubset(of: known))
+    }
+
+    private func refreshDiscovery() {
+        // Wake the backoff without overlapping an in-flight read.
+        discoveryWake.signal()
+        updateOwnPoll()
+    }
     /// [last-page] The last page this bot's browser showed on this phone (kept from the frames drawn here, or saved
     /// from an earlier watch). Shown still, with the time, once the browser has closed, in place of "Browser Closed".
     private var lastPage: BrowserLastPage?
@@ -153,7 +187,8 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         #if targetEnvironment(macCatalyst)
         // [browser-dock] Dock Watch Browser directly beside the chat in MacInspector (auto-collapsing the Sessions/Bots
         // list for breathing room), with Pop Out to a standalone ViewerWindow whenever wanted.
-        if let inspector = MacInspector.beside(presenter) {
+        // Keep the shared web tabs available while the person watches a separate bot session.
+        if let inspector = MacInspector.beside(presenter), !(inspector.shownBrowser is PreviewTabController) {
             viewer.isDocked = true
             let chat = presenter as? ChatViewController
             viewer.onDockedClose = { [weak inspector, weak chat] in
@@ -481,7 +516,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stage.covered = false; self?.appActive = true; self?.updateShown() }
+            MainActor.assumeIsolated { self?.stage.covered = false; self?.appActive = true; self?.updateShown(); self?.refreshDiscovery() }
         })
         #if !targetEnvironment(macCatalyst)
         // Audit 09-2: the bot's page out of the app switcher (Control Centre, the switcher, a call). [mac] No switcher.
@@ -650,6 +685,14 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
     private func rowsChanged() {
         let row = self.row
+        // Activity publishes lists. Matching rows attach immediately below.
+        let ids = Set(service.activity.rows.map(\.id))
+        let connected = service.activity.connected
+        if row == nil, Self.discoveryChanged(connected: connected, previouslyConnected: wasConnected, ids: ids, known: knownBrowsers) {
+            discoveryWake.signal()
+        }
+        knownBrowsers = ids
+        wasConnected = connected
         // [last-page] A browser that ended and is listed again with a newer use (the same id opened once more) is
         // watched afresh, not left on its last page.
         let reopened = session?.ended == true && row.map { $0.agentAt > (endedAgentAt ?? .infinity) } == true
@@ -673,17 +716,23 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         let wanted = setup == .ready && row == nil && session == nil && isShown
         if !wanted { ownPoll?.cancel(); ownPoll = nil; return }
         guard ownPoll == nil else { return }
+        // A cancelled poll may still be unwinding when the viewer becomes visible again.
+        let wake = DiscoveryWake()
+        discoveryWake = wake
         ownPoll = Task { [weak self] in
             var step = 0
             while !Task.isCancelled {
                 guard let self else { return }
+                let read = wake.generation
                 let previous = self.own
-                if let found = try? await self.service.ownBrowser(profile: self.scope.profile) { self.own = .some(found) }
+                let found = try? await self.service.ownBrowser(profile: self.scope.profile)
+                guard !Task.isCancelled else { return }
+                if let found { self.own = .some(found) }
                 else if self.own == nil { self.own = .some(nil) }
                 if self.own != previous { step = 0 } else { step = min(step + 1, 3) }
                 self.render()
                 let waitSeconds: Double = [4, 8, 15, 30][step]
-                await PowerPolls.wait(.seconds(waitSeconds), floor: .zero)          // [offline] §6.9
+                if await wake.wait(after: read, seconds: waitSeconds) { step = 0 }
             }
         }
     }
@@ -800,6 +849,9 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
                     } else if why.action == .plugins, openPlugins != nil {
                         action = EmptyAction("Open \(name)’s Plugins", { [weak self] in self?.showPlugins() })
                     }
+                    if action == nil && !why.waiting {
+                        action = EmptyAction("Refresh", { [weak self] in self?.refreshDiscovery() })
+                    }
                     emptyState = EmptyState(why.waiting, !why.waiting, why.title, why.body, action)
                 }
             } else if !live {
@@ -885,7 +937,15 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             }
         } else {
             dockedTabsButton.isHidden = true
-            navigationItem.rightBarButtonItem = nil
+            if !isDocked, session == nil, setup == .ready {
+                let refresh = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in
+                    self?.refreshDiscovery()
+                })
+                refresh.accessibilityLabel = "Refresh Browser"
+                navigationItem.rightBarButtonItem = refresh
+            } else {
+                navigationItem.rightBarButtonItem = nil
+            }
         }
         followFieldFocus()
         renderBar(live: live, hasPage: hasPage, last: last ? lastPage.map { BrowserLastPage.caption(name: name, at: $0.at) } : nil)

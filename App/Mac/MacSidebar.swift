@@ -13,6 +13,16 @@
 
 import UIKit
 
+/// Hold the *selection*, not the pressed appearance. Keyboard/accessibility activations
+/// have no tap count and must never pay the double-click delay.
+nonisolated enum TasksClick {
+    enum Action { case activate, waitForSecondClick, handledByDoubleClick }
+    static func action(count: Int, changesPlace: Bool) -> Action {
+        if count >= 2 { return .handledByDoubleClick }
+        return count == 1 && changesPlace ? .waitForSecondClick : .activate
+    }
+}
+
 #if targetEnvironment(macCatalyst)
 final class MacSidebar: UIView {
     /// In the iPad points the Mac draws at 77 %: 228 at 100 % is about 176 pt on the screen, Mail's sidebar. It grows
@@ -23,7 +33,9 @@ final class MacSidebar: UIView {
     /// width is kept across launches (in points at 100 %, so UI Scale still grows it), and a window too narrow for it
     /// squeezes it back toward `narrowestOpen` before anything folds.
     static var openWidth: CGFloat {
-        let wanted = openDragWidth ?? (savedOpenWidth * uiScale).rounded()
+        fittedOpenWidth(openDragWidth ?? (savedOpenWidth * uiScale).rounded())
+    }
+    private static func fittedOpenWidth(_ wanted: CGFloat) -> CGFloat {
         let room = windowWidth > 0 ? windowWidth - PaneLayout.minWidth : .greatestFiniteMagnitude
         return max(narrowestOpen, min(wanted, widestOpen, room))
     }
@@ -64,7 +76,7 @@ final class MacSidebar: UIView {
     /// The open sidebar's width while its edge is dragged (nil otherwise).
     private(set) static var openDragWidth: CGFloat?
     /// The window's width at the last layout pass (0 before the first).
-    private static var windowWidth: CGFloat = 0
+    private(set) static var windowWidth: CGFloat = 0
     /// [mac] Stress test 2026-10-28 #64: the sidebar's own scale, the UI Scale percent alone. Through `HQFont.scale` it
     /// took each look's Mac base too (× 1.3 / × 1.15), so it was 248 pt wide in one look and 238 in the other, with
     /// 59 pt rows and ~20 pt names where a Mac sidebar has 28–32 pt rows and 13 pt names. Now both looks match.
@@ -130,12 +142,8 @@ final class MacSidebar: UIView {
     /// [rail-names] The rail's width while its edge is dragged (nil otherwise): it follows the pointer, then settles.
     private(set) static var railDragWidth: CGFloat?
     static let collapsedKey = "HQMacSidebarCollapsed"
-    /// [bots-place] Owner 2026-11-18 (the Mac UX review): "I don't like having the bots visible with the sessions visible
-    /// … now I have 2 paths to do a thing and have to make a subconscious choice every time I move my cursor to that
-    /// side of the app". Then: "an option inside the app to have your bot faces in the sidebar or have them in an icon
-    /// where you open them up into the first panel where the sessions are now". On (as it was, and unless turned off):
-    /// the bots are in the sidebar. Off: Bots is a row above Sessions, and its list opens beside the sidebar as
-    /// Sessions' does, so one list shows at a time. Held here for the launch, as the fold is (`storedCollapsed`).
+    /// [bots-place] The slim rail defaults to a Bots button that opens the list beside the sidebar.
+    /// Turning on Bots in Sidebar puts the list in the sidebar itself. This choice survives updates.
     static let botsInSidebarKey = "HQMacBotsInSidebar"
     static let botsInSidebarChanged = Notification.Name("HQMacBotsInSidebarChanged")
     private static var storedBotsInSidebar: Bool = { _ = didMigrateSlimRailDefaults; return UserDefaults.standard.bool(forKey: botsInSidebarKey) }()
@@ -383,6 +391,7 @@ final class MacSidebar: UIView {
         return stack
     }()
     private var sessionsProjectRows: [MacSidebarProjectRow] = []
+    private var browsingProjects = false
     private var lastSessionsProjectsSignature = ""
     private var sessionsProjectsFolded: Bool {
         get { UserDefaults.standard.bool(forKey: Self.sessionsProjectsFoldKey) }
@@ -433,7 +442,7 @@ final class MacSidebar: UIView {
     /// The rows' and the toggle's gap from the strip's edges.
     static var contentInset: CGFloat { inset }
     private let toggle = UIButton(type: .system).hqPad()
-    /// [mac-sidebar] The foot's +: Add to Sidebar ▸ and Sidebar Settings…, the menu a right click on the sidebar gives.
+    /// The + button at the foot opens the list of destinations to add.
     private let addButton = UIButton(type: .system).hqPad()
     private var addTrailing: NSLayoutConstraint!
     private var addSize: [NSLayoutConstraint] = []
@@ -775,14 +784,17 @@ final class MacSidebar: UIView {
         themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.recolor() }
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(syncProjectShortcuts),
+                                               name: Self.neighbourMayChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sessionsListChanged(_:)),
+                                               name: DetailPlaceholderViewController.listStateChanged, object: nil)
         // [chats-under] Chats Under Bots or its line style changed (the right click, a bot's menu, Settings).
         chatsToken = [BotChatsPrefs.changed, BotChatsStyle.changed].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.botsChanged() }
             }
         }
-        // [bots-place] Bots in Sidebar flipped (Settings › Sidebar, the sidebar's own menu): the rows again, and the
-        // Bots list comes beside the sidebar or folds back into it.
+        // Rebuild both columns when Bots in Sidebar changes in Settings › Appearance › Sidebar.
         sceneTokens.append(NotificationCenter.default.addObserver(forName: Self.botsInSidebarChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -815,8 +827,7 @@ final class MacSidebar: UIView {
         })
         SidebarUsageStore.shared.attach(tabs.services)
         #if DEBUG
-        // `-HQDebugBotsInSidebarFlip <s>`: Bots in Sidebar flips that many seconds after the sidebar is made, as the
-        // menu's item does (pair it with `-HQDebugMacShots <name> -HQDebugMacShotsWait <more s>` for the picture after).
+        // `-HQDebugBotsInSidebarFlip <s>` simulates changing the Settings switch after the sidebar is made.
         let flip = UserDefaults.standard.double(forKey: "HQDebugBotsInSidebarFlip")
         if flip > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + flip) { Self.botsInSidebar.toggle() } }
         #endif
@@ -870,9 +881,9 @@ final class MacSidebar: UIView {
     }
 
     /// The tabs changed (Kanban or Artifacts, a gateway switch): the rows are made again.
-    /// [macpass-sidebar] A Tool row is a Tools page that is not one of the places: Move to Places adds it to Settings ›
+    /// [macpass-sidebar] A Tool row is a Tools page that is not one of the places: Move to Sidebar adds it to Settings ›
     /// Tabs, and the tab controller then puts it among them (`MainTabController.setViewControllers`), but asked only
-    /// `PagesTabs.isTool` the sidebar still drew it in Tools, now first under the heading, with Move to Places again.
+    /// `PagesTabs.isTool` the sidebar still drew it in Tools, now first under the heading, with Move to Sidebar again.
     func isTool(_ controller: UIViewController) -> Bool {
         guard tabs?.pages?.isTool(controller) == true else { return false }
         return TabChoice(tag: controller.tabBarItem.tag).map { !TabOrder.tabs(for: tabs?.services.account?.id).contains($0) } ?? true
@@ -1035,49 +1046,44 @@ final class MacSidebar: UIView {
             footEdgeHeight.constant = folded ? 9 + foot.spacing : 10
         }
         scroll.contentInset.bottom = showsBots && !folded ? 1 : 6
-        // [slim-rail] In the slim Places rail (folded, Bots out of sidebar), keep Chats (Sessions) and Bots pinned
-        // together at the very top, separated by a crisp hairline from workspace places (Tasks, Jobs, Kanban, Files…).
+        // [sidebar-one-list] The places are one list in Settings › Tabs' order: no line between the main places and the
+        // pages added later (the 2026-11-22 divider read as a second list, "Places", with rules of its own).
+        // [sidebar-separators] With the separators the user put between them.
+        var unplaced = placeRows
+        // The folded rail keeps upstream's Chats/Bots pair and its chrome hairline. This is not the retired
+        // main-place/page divider: the open sidebar and its editable separators still follow the saved order.
         if folded && !showsBots {
-            let sessionsIdx = placeRows.firstIndex { $0.item.tag == HQTab.sessions.rawValue }
-            let botsIdx = placeRows.firstIndex { $0.item.tag == HQTab.bots.rawValue }
             var messaging: [Row] = []
-            if let s = sessionsIdx { messaging.append(placeRows[s]) }
-            if let b = botsIdx { messaging.append(placeRows[b]) }
-            if !messaging.isEmpty {
-                let messagingSet = Set(messaging.map(ObjectIdentifier.init))
-                placeRows = messaging + placeRows.filter { !messagingSet.contains(ObjectIdentifier($0)) }
+            for tag in [HQTab.sessions.rawValue, HQTab.bots.rawValue] {
+                if let index = unplaced.firstIndex(where: { $0.item.tag == tag }) {
+                    messaging.append(unplaced.remove(at: index))
+                }
             }
-        }
-        // [sidebar-divider] Owner 2026-11-22: "a little divider line … to separate them from the main icons". The pages
-        // added to the sidebar come after the main places (`MainTabController.setViewControllers`), under a faint line,
-        // the one between the bots' groups, open or folded. No line while only main places (or only pages) show.
-        var sawMain = false, lined = false, messagingLined = false
-        for (idx, row) in placeRows.enumerated() {
-            let isMessaging = row.item.tag == HQTab.sessions.rawValue || row.item.tag == HQTab.bots.rawValue
-            if folded && !showsBots && !isMessaging && idx > 0 && !messagingLined {
+            for row in messaging { addPlaceRow(row, folded: folded, into: nav) }
+            if !messaging.isEmpty && !unplaced.isEmpty {
                 let line = MacRailLine(wide: false)
                 line.accessibilityIdentifier = "mac-sidebar.messaging-line"
                 nav.addArrangedSubview(line)
-                messagingLined = true
-            }
-            let added = SidebarEditing.isAddedPage(row.item.tag)
-            if added, sawMain, !lined {
-                let line = MacRailLine(wide: !folded)
-                line.accessibilityIdentifier = "mac-sidebar.added-pages-line"
-                nav.addArrangedSubview(line)
-                lined = true
-            }
-            if !added { sawMain = true }
-            if !folded, row.item.tag == HQTab.sessions.rawValue {
-                row.setDisclosure(open: !sessionsProjectsFolded) { [weak self] in
-                    self?.toggleSessionsProjectsFold()
-                }
-            }
-            nav.addArrangedSubview(row)
-            if !folded, row.item.tag == HQTab.sessions.rawValue {
-                nav.addArrangedSubview(sessionsProjectsStack)
             }
         }
+        separators = []
+        for entry in SidebarLayout.entries(for: tabs.services.account?.id, openClaw: tabs.services.account?.isOpenClaw == true) {
+            if entry.isSeparator {
+                let separator = SeparatorRow(entry: entry, folded: folded)
+                separator.addInteraction(UIContextMenuInteraction(delegate: self))
+                if !folded {
+                    let drag = UIDragInteraction(delegate: self)
+                    drag.isEnabled = true
+                    separator.addInteraction(drag)
+                }
+                separators.append(separator)
+                nav.addArrangedSubview(separator)
+                continue
+            }
+            guard let index = unplaced.firstIndex(where: { TabChoice(tag: $0.item.tag) == entry.place }) else { continue }
+            addPlaceRow(unplaced.remove(at: index), folded: folded, into: nav)
+        }
+        for row in unplaced { addPlaceRow(row, folded: folded, into: nav) }   // a row Settings › Tabs doesn't order
         addTools(toolRows, folded: folded, into: nav)
         if showsBots { botsChangedNow() }
         sessionsProjectsChanged(force: true)
@@ -1101,9 +1107,84 @@ final class MacSidebar: UIView {
         superview?.setNeedsLayout()   // the width follows UI Scale (RootSplitController places it)
     }
 
+    private func addPlaceRow(_ row: Row, folded: Bool, into nav: UIStackView) {
+        if !folded, row.item.tag == HQTab.sessions.rawValue {
+            row.setDisclosure(open: !sessionsProjectsFolded) { [weak self] in
+                self?.toggleSessionsProjectsFold()
+            }
+        }
+        nav.addArrangedSubview(row)
+        if !folded, row.item.tag == HQTab.sessions.rawValue {
+            nav.addArrangedSubview(sessionsProjectsStack)
+        }
+    }
+
+    /// [sidebar-separators] The separators drawn now, top to bottom.
+    private var separators: [SeparatorRow] = []
+
+    /// [sidebar-separators] A separator the user put among the places: the faint line between the bots' groups, in a
+    /// row tall enough to take a right click or a drag.
+    final class SeparatorRow: UIView {
+        let entry: SidebarEntry
+        let line: MacRailLine
+        init(entry: SidebarEntry, folded: Bool) {
+            self.entry = entry
+            line = MacRailLine(wide: !folded)
+            super.init(frame: .zero)
+            line.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(line)
+            NSLayoutConstraint.activate([
+                line.centerYAnchor.constraint(equalTo: centerYAnchor),
+                line.leadingAnchor.constraint(equalTo: leadingAnchor),
+                line.trailingAnchor.constraint(equalTo: trailingAnchor),
+                heightAnchor.constraint(equalToConstant: dp(9)),   // the old divider's room (MacRailLine)
+            ])
+            isAccessibilityElement = true
+            accessibilityLabel = SidebarLayout.separatorTitle
+            accessibilityIdentifier = "mac-sidebar.separator"
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    }
+
     /// [mac-layout] Owner 2026-11-03 (the layout study): More's working pages (Workspace, Insights) as the sidebar's Tools.
-    /// Open: under a "Tools" heading that folds, as the bots' groups do. Folded: one button whose menu lists them.
+    /// The heading and collapsed rail open the same panel. Right-click still offers the short menu.
     private weak var foldedTools: Row?
+
+    private func showTools() {
+        guard let tabs, let pages = tabs.pages, let host = window?.rootViewController else { return }
+        let tools = rows.filter(\.isTool)
+        let tags = Set(tools.map { $0.item.tag })
+        let ids = pages.toolIDs.filter { tags.contains(PagesTabs.placeTag($0)) }
+        let movable = MainTabController.current === tabs
+            ? SidebarEditing.addable().filter(\.fromTools).compactMap { SidebarEditing.toolID($0.choice) } : []
+        let items = MacTool.tools(ids: ids, sections: pages.moreSections(), details: MoreTileDetails.snapshot(pages: pages),
+                                  movable: Set(movable), current: tools.first(where: \.isMarked)?.item.tag,
+                                  openClaw: pages.account?.isOpenClaw == true)
+        MacToolsPanel.present(tools: items, from: host) { [weak self, weak pages] action in
+            // The gateway, its available tools and the user's Places can change while filtering.
+            guard let self, let pages, let tabs = self.tabs, tabs.pages === pages,
+                  tabs.services.account?.id == pages.account?.id else { return }
+            switch action {
+            case .close: break
+            case .open(let id):
+                guard pages.toolIDs.contains(id) else { return }
+                self.rows.first { $0.isTool && $0.item.tag == PagesTabs.placeTag(id) }?.sendActions(for: .touchUpInside)
+            case .move(let id):
+                guard MainTabController.current === tabs, pages.toolIDs.contains(id),
+                      let choice = SidebarEditing.choice(forMoreRow: id) else { return }
+                SidebarEditing.add(choice)
+            }
+        }
+    }
+
+    private func toolsButton() -> UIButton {
+        let button = UIButton(type: .custom).hqPad()
+        button.accessibilityIdentifier = "mac-sidebar.tools-menu"
+        button.accessibilityLabel = "All Tools"
+        button.toolTip = "All Tools"
+        button.addAction(UIAction { [weak self] _ in self?.showTools() }, for: .primaryActionTriggered)
+        return button
+    }
 
     private func addTools(_ toolRows: [Row], folded: Bool, into stack: UIStackView) {
         foldedTools = nil
@@ -1120,11 +1201,7 @@ final class MacSidebar: UIView {
             // themselves under the pointer.
             row.isAccessibilityElement = false
             row.toolTip = nil
-            let button = UIButton(type: .custom).hqPad()
-            button.accessibilityIdentifier = "mac-sidebar.tools-menu"
-            button.accessibilityLabel = "All Tools"
-            button.toolTip = "All Tools"
-            button.showsMenuAsPrimaryAction = true
+            let button = toolsButton()
             MacHover.drawsOwnHover(button)   // [Mac AAA 2026-11-16] the row under it draws the hover (as every rail row)
             button.menu = UIMenu(title: "Tools", children: [UIDeferredMenuElement.uncached { done in
                 done(toolRows.map { tool in
@@ -1162,7 +1239,11 @@ final class MacSidebar: UIView {
         let heading = MacSidebarHeading(title: toolsTitle, key: "tools", below: even) { [weak self] in self?.foldTools() }
         toolsHeading = heading
         moreToolsButton = nil
-        stack.addArrangedSubview(heading)
+        let grid = toolsButton()
+        grid.setImage(UIImage(systemName: "square.grid.2x2", withConfiguration: MacGlyph.close(weight: .medium)), for: .normal)
+        grid.tintColor = HQPalette.label2
+        grid.widthAnchor.constraint(equalToConstant: dp(38)).isActive = true
+        stack.addArrangedSubview(UIStackView(arrangedSubviews: [heading, grid]))
         let expanded = Self.toolsExpanded
         let overflowCount = max(0, toolRows.count - Self.pinnedToolsCount)
         for (idx, row) in toolRows.enumerated() {
@@ -1833,7 +1914,7 @@ final class MacSidebar: UIView {
         let switcher = switcherActive
         let switching = switcher ? gateways?.switchingTo.flatMap { id in rows.first { $0.id == id }?.title } : nil
         let allMode = switcher && AllGatewaysMode.effective(accounts: rows.map(\.account), activeAccount: tabs.services.account)
-        let allLabel = rows.contains(where: { $0.account.isOpenClaw }) ? "All Hermes Gateways" : "All Gateways"
+        let allLabel = rows.contains(where: { $0.account.isOpenClaw }) ? "All Hermes" : "All Gateways"
         let news = switcher && switching == nil && (gateways?.otherNews ?? 0) > 0
         let title = switching.map { "Switching to \($0)…" } ?? (allMode ? allLabel : current)
         let state = tabs.services.connection
@@ -1938,7 +2019,7 @@ final class MacSidebar: UIView {
         let nav = showsBots ? foot : stack
         return nav.arrangedSubviews.filter { !$0.isHidden }.map { view in
             if let row = view as? Row { return row.title ?? "?" }
-            if view is MacRailLine { return "|" }
+            if view is MacRailLine || view is SeparatorRow { return "|" }
             if view is MacSidebarHeading { return "Tools▾" }
             return ""
         }.filter { !$0.isEmpty }.joined(separator: " ")
@@ -2023,13 +2104,14 @@ final class MacSidebar: UIView {
     @objc private func railDragged(_ pan: UIPanGestureRecognizer) {
         // Open, every state of the drag is the open sidebar's (Mac 915 sent all but the first to the rail's code
         // below, which rebuilt the sidebar on each move: the drag all but froze, owner 2026-11-09).
-        guard Self.isCollapsed else { return openDragged(pan) }
+        let travel = (pan as? MacGripPan)?.travel(in: self) ?? pan.translation(in: self)
+        let moved = effectiveUserInterfaceLayoutDirection == .rightToLeft ? -travel.x : travel.x
+        guard Self.isCollapsed else { return openDragged(pan.state, moved: moved) }
         let compact = Self.compactRailWidth, named = Self.namedRailWidth
         switch pan.state {
         case .began:
             railDragStart = Self.railWidth
         case .changed:
-            let moved = ((pan as? MacGripPan)?.travel(in: self).x ?? pan.translation(in: self).x) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)   // [rest-hands 2026-11-17]
             let width = min(max(railDragStart + moved, compact - 12), named + 16)
             Self.railDragWidth = width
             MacWindow.cursor("resizeLeftRightCursor")
@@ -2053,27 +2135,26 @@ final class MacSidebar: UIView {
 
     /// [sidebar-width] The open sidebar's edge follows the pointer between its narrowest and widest; let go, the width
     /// is kept. A double click puts the usual width back.
-    private func openDragged(_ pan: UIPanGestureRecognizer) {
-        switch pan.state {
+    func openDragged(_ state: UIGestureRecognizer.State, moved: CGFloat) {
+        switch state {
         case .began:
             railDragStart = Self.openWidth
         case .changed:
-            let moved = ((pan as? MacGripPan)?.travel(in: self).x ?? pan.translation(in: self).x) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)   // [rest-hands 2026-11-17]
-            Self.openDragWidth = min(max(railDragStart + moved, Self.narrowestOpen), Self.widestOpen)
+            Self.openDragWidth = railDragStart + moved
             MacWindow.cursor("resizeLeftRightCursor")
             superview?.setNeedsLayout()
             superview?.layoutIfNeeded()
         default:
-            let moved = ((pan as? MacGripPan)?.travel(in: self).x ?? pan.translation(in: self).x) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)
             let asked = railDragStart + moved
             Self.openDragWidth = nil
             MacWindow.cursor("arrowCursor")
-            if pan.state == .ended, asked <= Self.narrowestOpen - MacPaneDivider.collapseOvershoot {
+            if state == .ended, asked <= Self.narrowestOpen - MacPaneDivider.collapseOvershoot {
                 toggleCollapsed()
                 return
             }
-            if pan.state == .ended {
-                Self.savedOpenWidth = Self.openWidth / max(Self.uiScale, 0.01)   // as the window let it be
+            if state == .ended {
+                // After clearing the live drag, openWidth reads the previous preference.
+                Self.savedOpenWidth = Self.fittedOpenWidth(asked) / max(Self.uiScale, 0.01)
                 AppLog.note("mac", "sidebar width \(Int(Self.openWidth))")
             }
             superview?.setNeedsLayout()
@@ -2245,6 +2326,34 @@ final class MacSidebar: UIView {
         rows.forEach { $0.cancelPendingTap() }
     }
 
+    /// Keep the sidebar steady from the directory through its project pages. Coming from a
+    /// sidebar shortcut instead keeps the shortcuts in place. A saved disclosure choice wins.
+    @objc private func syncProjectShortcuts() {
+        guard let tabs, !Self.isCollapsed, !sessionsProjectRows.isEmpty,
+              tabs.services.account?.isOpenClaw != true else { return }
+        let list = tabs.sessionsViewController
+        let selected = tabs.selectedViewController === tabs.controller(for: .sessions)
+        if !selected || (!list.isProjectDirectory && !list.isProjectPage) {
+            browsingProjects = false
+        } else if list.isProjectDirectory {
+            browsingProjects = true
+        }
+        let fold = browsingProjects && tabs.split?.listFolded == false && tabs.split?.isShowingMacSettings != true
+            && UserDefaults.standard.object(forKey: Self.sessionsProjectsFoldKey) == nil
+        guard sessionsProjectsStack.isHidden != fold else { return }
+        sessionsProjectsStack.isHidden = fold
+        rows.first { $0.item.tag == HQTab.sessions.rawValue }?.setDisclosure(open: !fold) { [weak self] in
+            self?.toggleSessionsProjectsFold()
+        }
+    }
+
+    // A project can change through the middle column, search or Back without changing tabs.
+    @objc private func sessionsListChanged(_ note: Notification) {
+        guard let tabs, note.object as? SessionsViewController === tabs.sessionsViewController,
+              tabs.selectedViewController === tabs.controller(for: .sessions) else { return }
+        selectionChanged()
+    }
+
     /// The selected tab changed (a click here, ⌘1…⌘5, a link that opened a chat, or opening/closing Settings).
     func selectionChanged() {
         cancelPendingRowTaps()
@@ -2253,7 +2362,10 @@ final class MacSidebar: UIView {
         let shown = inSettings ? nil : tabs.selectedViewController
         let sessionsSelected = !inSettings && shown === tabs.controller(for: .sessions)
         let activeProjectKey = sessionsSelected ? tabs.sessionsViewController.projectPageKey : nil
-        let hasChildHighlight = sessionsSelected && !sessionsProjectsStack.isHidden && !sessionsProjectRows.isEmpty
+        syncProjectShortcuts()
+        let allChats = sessionsSelected && activeProjectKey == nil && !tabs.sessionsViewController.isProjectDirectory
+        let hasChildHighlight = !sessionsProjectsStack.isHidden && !sessionsProjectRows.isEmpty
+            && (allChats || sessionsProjectRows.contains { $0.kind == activeProjectKey.map(MacSidebarProjectRow.Kind.project) })
         for row in rows {
             if hasChildHighlight, row.item.tag == HQTab.sessions.rawValue {
                 row.isMarked = false
@@ -2263,7 +2375,7 @@ final class MacSidebar: UIView {
         }
         for projRow in sessionsProjectRows {
             switch projRow.kind {
-            case .allChats: projRow.isMarked = sessionsSelected && activeProjectKey == nil
+            case .allChats: projRow.isMarked = allChats
             case .project(let key): projRow.isMarked = sessionsSelected && activeProjectKey == key
             case .newProject: projRow.isMarked = false
             }
@@ -2509,7 +2621,8 @@ final class MacSidebar: UIView {
         heads.values.forEach { $0.recolor() }   // [bots-rail]
         chatRows.values.forEach { $0.recolor() }   // [chats-under]
         railAdd?.recolor()
-        (stack.arrangedSubviews + botsStack.arrangedSubviews + foot.arrangedSubviews + footEdge.subviews).compactMap { $0 as? MacRailLine }.forEach { $0.recolor() }
+        (stack.arrangedSubviews + botsStack.arrangedSubviews + foot.arrangedSubviews + footEdge.subviews)
+            .compactMap { $0 as? MacRailLine ?? ($0 as? SeparatorRow)?.line }.forEach { $0.recolor() }
         footEdge.subviews.forEach { $0.isHidden = !Theme.isDesktop }   // [sidebar-foot-line]
         botsStack.arrangedSubviews.compactMap { $0 as? MacSidebarHeading }.forEach { $0.recolor() }
         botsStack.arrangedSubviews.compactMap { $0 as? MacSidebarEmptyHint }.forEach { $0.recolor() }
@@ -2529,24 +2642,29 @@ final class MacSidebar: UIView {
             return
         }
         let pills = store.pillProjects(order: tabs.sessionsViewController.chipBots.map(\.id)).filter { !$0.archived }
-        let liveSessions = store.sessions
+        let projects = store.displayProjectsByProfile
+        let bot = store.botFilter
+        var totalChats = 0
         var countsByProject: [String: (total: Int, needs: Int, busy: Int, ready: Int)] = [:]
-        for session in liveSessions {
-            let pKey = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.projectsByProfile)
+        for session in store.sessions where bot == nil || session.profile == bot {
+            totalChats += 1
+            let pKey = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projects)
             var entry = countsByProject[pKey] ?? (0, 0, 0, 0)
             entry.total += 1
-            if session.status == .needsInput { entry.needs += 1 }
-            else if session.isRunning || session.status == .working { entry.busy += 1 }
-            else if session.unread { entry.ready += 1 }
+            switch SessionProjectState.primary(session) {
+            case .needsYou: entry.needs += 1
+            case .ready: entry.ready += 1
+            case .working: entry.busy += 1
+            case .quiet: break
+            }
             countsByProject[pKey] = entry
         }
         let hasProjects = !pills.isEmpty
         let hidden = !hasProjects || sessionsProjectsFolded
-        let totalChats = liveSessions.count
         let sig = "\(hidden)|\(totalChats)|" + pills.map { pill in
             let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
             let look = store.projectLook(pill.key)
-            return "\(pill.key):\(pill.label):\(c.total):\(c.needs):\(c.busy):\(c.ready):\(look.emoji ?? ""):\(look.color.map(String.init) ?? "")"
+            return "\(pill.key):\(pill.entry.displayName):\(c.total):\(c.needs):\(c.busy):\(c.ready):\(look.emoji ?? ""):\(look.symbol ?? ""):\(look.color.map(String.init) ?? "")"
         }.joined(separator: ";")
         if !force, sig == lastSessionsProjectsSignature {
             return
@@ -2571,10 +2689,11 @@ final class MacSidebar: UIView {
         let expectedKinds: [MacSidebarProjectRow.Kind] = [.allChats] + pills.map { .project($0.key) } + [.newProject]
         if !force, sessionsProjectRows.count == expectedKinds.count,
            zip(sessionsProjectRows, expectedKinds).allSatisfy({ $0.kind == $1 }) {
+            syncProjectShortcuts()
             sessionsProjectRows[0].update(title: "All Chats", look: ProjectLook(), total: totalChats, needs: 0, busy: 0, ready: 0)
             for (idx, pill) in pills.enumerated() {
                 let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
-                sessionsProjectRows[idx + 1].update(title: pill.label, look: store.projectLook(pill.key),
+                sessionsProjectRows[idx + 1].update(title: pill.label, pathSuffix: pill.pathSuffix, look: store.projectLook(pill.key),
                                                     total: c.total, needs: c.needs, busy: c.busy, ready: c.ready)
             }
             return
@@ -2591,7 +2710,7 @@ final class MacSidebar: UIView {
 
         for pill in pills {
             let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
-            let row = MacSidebarProjectRow(kind: .project(pill.key), title: pill.label, projectKey: pill.key,
+            let row = MacSidebarProjectRow(kind: .project(pill.key), title: pill.label, pathSuffix: pill.pathSuffix, projectKey: pill.key,
                                            look: store.projectLook(pill.key), total: c.total,
                                            needs: c.needs, busy: c.busy, ready: c.ready)
             row.addAction(UIAction { [weak self] _ in self?.openSidebarProject(pill.key) }, for: .touchUpInside)
@@ -2613,7 +2732,7 @@ final class MacSidebar: UIView {
     }
 
     private func toggleSessionsProjectsFold() {
-        sessionsProjectsFolded.toggle()
+        sessionsProjectsFolded = !sessionsProjectsStack.isHidden
         sessionsProjectsChanged(force: true)
     }
 
@@ -2705,6 +2824,10 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
                 }
             }
         }
+        if let separator = interaction.view as? SeparatorRow {   // [sidebar-separators]
+            let entry = separator.entry
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in SidebarEditing.separatorMenu(entry) }
+        }
         let hit = row(at: interaction.view.map { $0.convert(location, to: self) } ?? location)
         // [mac-layout] A tool's menu: make it one of the places (it leaves Tools for Settings › Tabs' list).
         if let hit, let controller = rows[hit.index].controller, isTool(controller), let choice = hit.choice {
@@ -2715,7 +2838,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
                         MacTasksWindow.open()
                     })
                 }
-                items.append(UIAction(title: "Move to Places", image: UIImage(systemName: "arrow.up.to.line")) { _ in
+                items.append(UIAction(title: "Move to Sidebar", image: UIImage(systemName: "arrow.up.to.line")) { _ in
                     SidebarEditing.add(choice)
                 })
                 return UIMenu(children: items)
@@ -2752,9 +2875,14 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
             item.localObject = MacBotsRail.DragBox(key: head.item.key)
             return [item]
         }
+        if let separator = interaction.view as? SeparatorRow {   // [sidebar-separators]
+            let item = UIDragItem(itemProvider: NSItemProvider())
+            item.localObject = SidebarEditing.DragBox(entry: separator.entry, sourceAccountID: tabs?.services.account?.id)
+            return [item]
+        }
         guard let row = interaction.view as? Row, let tag = row.controller?.tabBarItem.tag, let choice = TabChoice(tag: tag) else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = SidebarEditing.DragBox(choice: choice)
+        item.localObject = SidebarEditing.DragBox(entry: .place(choice), sourceAccountID: tabs?.services.account?.id)
         return [item]
     }
 
@@ -2819,25 +2947,31 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
             return
         }
         if showsBots, interaction.view !== foot { return }
-        guard let box = session.localDragSession?.items.first?.localObject as? SidebarEditing.DragBox, let gap = dropGap(session) else { return }
-        let placed = dropRows.compactMap { $0.controller.flatMap { TabChoice(tag: $0.tabBarItem.tag) } }
-        SidebarEditing.move(box.choice, before: gap < placed.count ? placed[gap] : nil)
+        guard let box = session.localDragSession?.items.first?.localObject as? SidebarEditing.DragBox,
+              box.sourceAccountID == tabs?.services.account?.id,
+              box.sourceAccountID == MainTabController.current?.services.account?.id,
+              let gap = dropGap(session) else { return }
+        let placed = dropRows
+        SidebarEditing.move(box.entry, before: gap < placed.count ? placed[gap].entry : nil)
     }
 
-    /// The place rows a dragged place can land between: the ones on show that Settings › Tabs orders. Bots' row is
-    /// built but never shown here and the Tools keep their own order, so neither counts (with Bots first in the list,
-    /// its missing superview cancelled every drop).
-    private var dropRows: [Row] {
-        let order = TabOrder.tabs(for: tabs?.services.account?.id)
-        return rows.filter { row in
-            guard row.superview != nil, !row.isTool, let choice = row.controller.flatMap({ TabChoice(tag: $0.tabBarItem.tag) }) else { return false }
-            return order.contains(choice)
+    /// The rows a dragged place or separator can land between, top to bottom: the places on show that Settings › Tabs
+    /// orders, and the separators. Bots' row is built but never shown here and the Tools keep their own order, so
+    /// neither counts (with Bots first in the list, its missing superview cancelled every drop).
+    private var dropRows: [(view: UIView, entry: SidebarEntry)] {
+        let order = TabOrder.displayed(TabOrder.tabs(for: tabs?.services.account?.id), openClaw: tabs?.services.account?.isOpenClaw == true)
+        let places: [(view: UIView, entry: SidebarEntry)] = rows.compactMap { row in
+            guard row.superview != nil, !row.isTool, let choice = row.controller.flatMap({ TabChoice(tag: $0.tabBarItem.tag) }),
+                  order.contains(choice) else { return nil }
+            return (row, .place(choice))
         }
+        let lines: [(view: UIView, entry: SidebarEntry)] = separators.filter { $0.superview != nil }.map { ($0, $0.entry) }
+        return (places + lines).sorted { $0.view.frame.minY < $1.view.frame.minY }
     }
 
     /// The gap between Settings › Tabs places (More stays last) nearest the pointer: 0 above the first, n below the last.
     private func dropGap(_ session: UIDropSession) -> Int? {
-        let placed = dropRows
+        let placed = dropRows.map(\.view)
         guard !placed.isEmpty else { return nil }
         guard let host = placed[0].superview else { return nil }
         let y = session.location(in: host).y   // the foot's stack, or the scrolling one
@@ -2845,7 +2979,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
     }
 
     private func showDropLine(at gap: Int) {
-        let placed = dropRows
+        let placed = dropRows.map(\.view)
         guard !placed.isEmpty else { return }
         guard let host = placed[0].superview as? UIStackView else { return }
         let y = gap < placed.count ? placed[gap].frame.minY - host.spacing / 2 : placed[placed.count - 1].frame.maxY + host.spacing / 2
@@ -3060,7 +3194,9 @@ private final class Row: UIControl {
     #endif
     private var labelBeforeCount: NSLayoutConstraint?
     private var labelBeforeEdge: NSLayoutConstraint?
-    private var pendingSingleTap: DispatchWorkItem?
+    private var pendingSingleTap: DispatchWorkItem? {
+        didSet { if (oldValue == nil) != (pendingSingleTap == nil) { recolor() } }
+    }
     private var doubleClickActivate: (() -> Void)?
     private var doubleClickAction: (() -> Void)?
     private var deferSingleClick: (() -> Bool)?
@@ -3190,6 +3326,7 @@ private final class Row: UIControl {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(rowDoubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delaysTouchesBegan = false
+        doubleTap.delaysTouchesEnded = false
         addGestureRecognizer(doubleTap)
     }
 
@@ -3201,18 +3338,26 @@ private final class Row: UIControl {
     @objc private func rowTouchDown(_ sender: Row, forEvent event: UIEvent?) {
         if (event?.allTouches?.first?.tapCount ?? 1) >= 2 {
             cancelPendingTap()
+            return
+        }
+        // Press now, keep the fill through click arbitration, and warm only the detached destination.
+        isHighlighted = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isHighlighted || self.pendingSingleTap != nil,
+                  let controller = self.controller, self.deferSingleClick?() == true else { return }
+            controller.loadViewIfNeeded()
+            (controller as? UINavigationController)?.topViewController?.loadViewIfNeeded()
         }
     }
 
     @objc private func rowTouchUpInside(_ sender: Row, forEvent event: UIEvent?) {
         let tapCount = event?.allTouches?.first?.tapCount ?? 0
-        if tapCount >= 2 { return }
-        if tapCount == 0 || deferSingleClick?() != true {
-            cancelPendingTap()
-            doubleClickActivate?()
-            return
-        }
         cancelPendingTap()
+        switch TasksClick.action(count: tapCount, changesPlace: deferSingleClick?() == true) {
+        case .handledByDoubleClick: return
+        case .activate: doubleClickActivate?(); return
+        case .waitForSecondClick: break
+        }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingSingleTap = nil
@@ -3327,10 +3472,10 @@ private final class Row: UIControl {
         // [mac] Stress test 2026-10-28 #54: the window's one source-list mark (`MacSelection`), its corners too.
         if tiled {
             // [rail-tile] The heads' tile and its three states (`MacRailHead.recolor`).
-            tile.backgroundColor = isMarked ? MacBotsRail.tileFill : isHighlighted ? MacSelection.grey : hovered ? MacSidebar.rowHover : .clear
+            tile.backgroundColor = isMarked ? MacBotsRail.tileFill : (isHighlighted || pendingSingleTap != nil) ? MacSelection.grey : hovered ? MacSidebar.rowHover : .clear
             backgroundColor = .clear
         } else {
-            backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)   // [Mac AAA 2026-11-16] one hover fill (four copies of it before)
+            backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted || pendingSingleTap != nil, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
         }
         layer.cornerRadius = MacSelection.radius
         accessibilityTraits = isMarked ? [.button, .selected] : .button
@@ -3356,6 +3501,9 @@ private final class MacSidebarProjectRow: UIControl {
     private var busy: Int
     private var ready: Int
     private var currentTitle: String
+    private var pathSuffix: String?
+    private let pathLabel = UILabel()
+    private lazy var rowHeight = heightAnchor.constraint(equalToConstant: 0)
     private let glyphView = UIImageView()
     private let emojiLabel = UILabel()
     private let titleLabel = UILabel()
@@ -3363,9 +3511,10 @@ private final class MacSidebarProjectRow: UIControl {
     private var hovered = false
     var isMarked = false { didSet { if isMarked != oldValue { recolor() } } }
 
-    init(kind: Kind, title: String, projectKey: String?, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
+    init(kind: Kind, title: String, pathSuffix: String? = nil, projectKey: String?, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
         self.kind = kind
         self.projectKey = projectKey
+        self.pathSuffix = pathSuffix
         self.look = look
         self.total = total
         self.needs = needs
@@ -3374,29 +3523,30 @@ private final class MacSidebarProjectRow: UIControl {
         self.currentTitle = title
         super.init(frame: .zero)
         isAccessibilityElement = true
-        accessibilityLabel = title
-        toolTip = title
         switch kind {
         case .allChats: accessibilityIdentifier = "mac-sidebar.sessions.allChats"
         case .project(let key): accessibilityIdentifier = "mac-sidebar.sessions.project.\(key)"
         case .newProject: accessibilityIdentifier = "mac-sidebar.sessions.newProject"
         }
         layer.cornerCurve = .continuous
-        heightAnchor.constraint(equalToConstant: (30 * MacSidebar.chrome).rounded()).isActive = true
+        rowHeight.isActive = true
 
         glyphView.contentMode = .scaleAspectFit
         glyphView.translatesAutoresizingMaskIntoConstraints = false
         glyphView.isUserInteractionEnabled = false
 
-        emojiLabel.font = .systemFont(ofSize: dp(13))   // a11y-font-ok: sized to sidebar icon slot
+        emojiLabel.adjustsFontSizeToFitWidth = true
+        emojiLabel.minimumScaleFactor = 0.72
         emojiLabel.textAlignment = .center
         emojiLabel.translatesAutoresizingMaskIntoConstraints = false
         emojiLabel.isUserInteractionEnabled = false
 
-        titleLabel.text = title
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.isUserInteractionEnabled = false
+        updateLabels()
+        let labels = UIStackView(arrangedSubviews: [titleLabel, pathLabel])
+        labels.axis = .vertical
+        labels.isUserInteractionEnabled = false
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        pathLabel.lineBreakMode = .byTruncatingMiddle
 
         badgeLabel.textAlignment = .right
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -3406,7 +3556,7 @@ private final class MacSidebarProjectRow: UIControl {
 
         addSubview(glyphView)
         addSubview(emojiLabel)
-        addSubview(titleLabel)
+        addSubview(labels)
         addSubview(badgeLabel)
 
         let indent = MacSidebar.projectRowIndent
@@ -3419,10 +3569,11 @@ private final class MacSidebarProjectRow: UIControl {
 
             emojiLabel.centerXAnchor.constraint(equalTo: glyphView.centerXAnchor),
             emojiLabel.centerYAnchor.constraint(equalTo: glyphView.centerYAnchor),
+            emojiLabel.widthAnchor.constraint(equalToConstant: iconSide),
 
-            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(6)),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -dp(6)),
+            labels.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(6)),
+            labels.centerYAnchor.constraint(equalTo: centerYAnchor),
+            labels.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -dp(6)),
 
             badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
             badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -3435,19 +3586,40 @@ private final class MacSidebarProjectRow: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func update(title: String, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
-        guard currentTitle != title || self.look != look || self.total != total
+    func update(title: String, pathSuffix: String? = nil, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
+        guard currentTitle != title || self.pathSuffix != pathSuffix || self.look != look || self.total != total
                 || self.needs != needs || self.busy != busy || self.ready != ready else { return }
         currentTitle = title
+        self.pathSuffix = pathSuffix
         self.look = look
         self.total = total
         self.needs = needs
         self.busy = busy
         self.ready = ready
-        if titleLabel.text != title { titleLabel.text = title }
-        accessibilityLabel = title
-        toolTip = title
+        updateLabels()
         recolor()
+    }
+
+    private func updateLabels() {
+        titleLabel.text = currentTitle
+        // The path is what distinguishes duplicate names. Keep it out of the title's truncation.
+        pathLabel.text = pathSuffix
+        pathLabel.isHidden = pathSuffix == nil
+        rowHeight.constant = ((pathSuffix == nil ? 30 : 46) * MacSidebar.chrome).rounded()
+        accessibilityLabel = pathSuffix.map { "\(currentTitle) · \($0)" } ?? currentTitle
+        if let path = projectKey, path.hasPrefix("/") || path.hasPrefix("~/") {
+            toolTip = "\(currentTitle)\n\(path)"
+        } else {
+            toolTip = currentTitle
+        }
+        guard kind != .newProject else { return }
+        var details: [String] = []
+        if needs > 0 { details.append(needs == 1 ? "1 needs you" : "\(needs) need you") }
+        if ready > 0 { details.append("\(ready) new") }
+        if busy > 0 { details.append("\(busy) working") }
+        if total > 0 { details.append(total == 1 ? "1 chat" : "\(total) chats") }
+        accessibilityValue = details.isEmpty ? nil : details.joined(separator: ", ")
+        if let accessibilityValue { toolTip = [toolTip, accessibilityValue].compactMap { $0 }.joined(separator: "\n") }
     }
 
     override var isHighlighted: Bool { didSet { recolor() } }
@@ -3462,6 +3634,8 @@ private final class MacSidebarProjectRow: UIControl {
     func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let cfg = UIImage.SymbolConfiguration(pointSize: dp(12), weight: .medium)
+        pathLabel.font = MacSidebar.font(dp(11), weight: .regular)
+        pathLabel.textColor = isMarked ? MacSidebar.nameInk(marked: true) : HQPalette.label2
         switch kind {
         case .allChats:
             emojiLabel.isHidden = true
@@ -3471,15 +3645,23 @@ private final class MacSidebarProjectRow: UIControl {
             titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked ? .medium : .regular)
             titleLabel.textColor = MacSidebar.nameInk(marked: isMarked)   // [portal] the rail's ink in Portal
         case .project(let key):
+            let explicit = look.color.map { SessionsOrganizer.uiColor($0) }
+            let folderColor = isMarked || hovered ? explicit ?? ProjectTileTint.uiColor(for: key, dark: dark) : HQPalette.label2
             if let emoji = look.emoji {
                 glyphView.isHidden = true
                 emojiLabel.isHidden = false
                 emojiLabel.text = emoji
+                emojiLabel.font = .systemFont(ofSize: dp(13))   // a11y-font-ok: sized to sidebar icon slot
+            } else if key != SessionProjects.homeKey, look.symbol == nil,
+                      let mark = SessionProjects.initials(currentTitle) {
+                glyphView.isHidden = true
+                emojiLabel.isHidden = false
+                emojiLabel.text = mark
+                emojiLabel.font = MacSidebar.font(dp(10), weight: .bold)
+                emojiLabel.textColor = folderColor
             } else {
                 emojiLabel.isHidden = true
                 glyphView.isHidden = false
-                let explicit = look.color.map { SessionsOrganizer.uiColor($0) }
-                let folderColor = explicit ?? ProjectTileTint.uiColor(for: key, dark: dark)
                 let symbol = look.symbol ?? (key == SessionProjects.homeKey ? "house" : "folder.fill")
                 glyphView.image = UIImage(systemName: symbol, withConfiguration: cfg)
                 glyphView.tintColor = key == SessionProjects.homeKey ? HQPalette.label2 : folderColor
@@ -3495,30 +3677,17 @@ private final class MacSidebarProjectRow: UIControl {
             titleLabel.textColor = MacSidebar.quietInk
         }
 
-        if needs > 0 {
-            badgeLabel.isHidden = false
-            badgeLabel.text = "◆ \(needs)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
-            badgeLabel.textColor = HQPalette.orange
-        } else if busy > 0 {
-            badgeLabel.isHidden = false
-            badgeLabel.text = "◌ \(busy)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .regular)
-            badgeLabel.textColor = HQPalette.label2
-        } else if ready > 0 {
-            badgeLabel.isHidden = false
-            badgeLabel.text = "\(ready)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
-            badgeLabel.textColor = HQPalette.tint
-        } else if total > 0 {
-            badgeLabel.isHidden = false
-            badgeLabel.text = "\(total)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .regular)
-            badgeLabel.textColor = MacSidebar.quietInk
-        } else {
-            badgeLabel.isHidden = true
-            badgeLabel.text = nil
-        }
+        // The selected project shows its own activity. Keep the sidebar focused on unread
+        // work elsewhere, with the full breakdown in the tooltip and VoiceOver value.
+        let signal: String? = if isMarked || kind == .allChats { nil }
+        else if needs > 0 { needs == 1 ? "Needs you" : "\(needs) need you" }
+        else if ready > 0 { "\(ready) new" }
+        else if busy > 0 && hovered { "Working" }
+        else { nil }
+        badgeLabel.text = signal
+        badgeLabel.isHidden = signal == nil
+        badgeLabel.font = MacSidebar.font(dp(11), weight: .regular)
+        badgeLabel.textColor = needs > 0 ? HQPalette.orange : HQPalette.label2
 
         backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
         layer.cornerRadius = MacSelection.radius

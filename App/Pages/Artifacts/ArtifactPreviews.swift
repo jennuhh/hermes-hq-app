@@ -11,6 +11,73 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
+/// The grid, full viewer and share actions consume exactly the same bytes.
+/// Session refresh explicitly invalidates rewritten paths with unchanged timestamps.
+@MainActor
+final class ArtifactOriginals {
+    static let shared = ArtifactOriginals()
+    private final class Read {
+        let task: Task<Data, Error>
+        var waiters = Set<UUID>()
+        init(client: any GatewayClient, record: ArtifactRecord) {
+            task = Task { try await ArtifactFiles.imageData(client, record) }
+        }
+    }
+    private let bytes = NSCache<NSString, NSData>()
+    private var reads: [String: Read] = [:]
+
+    init() {
+        bytes.countLimit = 24
+        bytes.totalCostLimit = 24 << 20
+    }
+
+    private func key(_ account: GatewayAccount, _ record: ArtifactRecord) -> String {
+        "\(account.id)\u{1f}\(record.profile ?? "")\u{1f}\(record.sessionId)\u{1f}\(record.timestamp.bitPattern)\u{1f}\(record.id)"
+    }
+
+    func invalidate(_ account: GatewayAccount, _ record: ArtifactRecord) {
+        let id = key(account, record)
+        reads.removeValue(forKey: id)?.task.cancel()
+        bytes.removeObject(forKey: id as NSString)
+    }
+
+    func purge(accountId: String) {
+        bytes.removeAllObjects()
+        for (id, read) in reads where id.hasPrefix(accountId + "\u{1f}") {
+            read.task.cancel()
+            reads[id] = nil
+        }
+    }
+
+    func data(_ client: any GatewayClient, _ account: GatewayAccount, _ record: ArtifactRecord) async throws -> Data {
+        try Task.checkCancellation()
+        // Inline bytes are already local and can be very large cache keys.
+        if record.value.hasPrefix("data:") { return try await ArtifactFiles.imageData(client, record) }
+        let id = key(account, record)
+        if let hit = bytes.object(forKey: id as NSString) { return hit as Data }
+        let read = reads[id] ?? Read(client: client, record: record)
+        reads[id] = read
+        let waiter = UUID()
+        read.waiters.insert(waiter)
+        defer { leave(id, read, waiter) }
+        let result = try await withTaskCancellationHandler {
+            try await read.task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.leave(id, read, waiter) }
+        }
+        try Task.checkCancellation()
+        guard reads[id] === read else { throw CancellationError() }
+        if result.count <= 12 << 20 { bytes.setObject(result as NSData, forKey: id as NSString, cost: result.count) }
+        return result
+    }
+
+    private func leave(_ id: String, _ read: Read, _ waiter: UUID) {
+        guard read.waiters.remove(waiter) != nil, read.waiters.isEmpty, reads[id] === read else { return }
+        read.task.cancel()
+        reads[id] = nil
+    }
+}
+
 @MainActor
 final class ArtifactPreviews {
     enum State { case loading, image(UIImage), failed(String, missing: Bool, hosted: Bool) }
@@ -23,6 +90,7 @@ final class ArtifactPreviews {
     private var waiting: [(String, () -> Void)] = []
     /// Disk reads started by this page (an id and size), so a miss goes to the gateway once.
     private var diskAsked: Set<String> = []
+    private var diskReads: Set<String> = []
     private var running = 0
     private let slots = 4
     /// Called on the main actor when an artifact's preview landed or failed.
@@ -48,9 +116,11 @@ final class ArtifactPreviews {
         guard !thumbs.isFresh(account, id, size), failures[id] == nil, inFlight[id] == nil,
               !waiting.contains(where: { $0.0 == id }) else { return }
         if !thumbs.isStale(account, id), diskAsked.insert(id + "|" + size.rawValue).inserted {
+            diskReads.insert(id)
             inFlight[id] = Task { [weak self, account, thumbs] in
                 let kept = await thumbs.fromDisk(account, id, size)
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
+                self.diskReads.remove(id)
                 self.inFlight[id] = nil
                 if kept != nil { self.onUpdate?(id) } else { self.request(record, pixels: pixels) }
             }
@@ -62,15 +132,20 @@ final class ArtifactPreviews {
 
     /// A tile left the screen: its read, if still queued, is dropped (asked again when it shows).
     func drop(_ id: String) {
+        if diskReads.remove(id) != nil {
+            inFlight.removeValue(forKey: id)?.cancel()
+            for size in ArtifactThumbs.Size.allCases { diskAsked.remove(id + "|" + size.rawValue) }
+        }
         waiting.removeAll { $0.0 == id }
     }
 
     private func load(_ record: ArtifactRecord, size: ArtifactThumbs.Size) {
         running += 1
-        let client = self.client, started = Date()
+        let client = self.client, account = self.account, started = Date()
         inFlight[record.id] = Task { [weak self] in
             do {
-                let data = try await ArtifactFiles.imageData(client, record)
+                let data = try await ArtifactOriginals.shared.data(client, account, record)
+                try Task.checkCancellation()
                 let image = await Self.decode(data, maxPixels: ArtifactThumbs.pixels(size))
                 guard let self else { return }
                 // A failure is recorded even under a kept picture (`state` shows the picture first): it stops the
@@ -80,6 +155,8 @@ final class ArtifactPreviews {
                 } else {
                     self.failures[record.id] = ("This image could not be decoded.", false, false, false)
                 }
+            } catch is CancellationError {
+                // An invalidated revision should be eligible for the next request.
             } catch {
                 guard let self else { return }
                 // [offline] A link failure is still recorded (the tile shows it, and asking again at once would spin
@@ -102,12 +179,13 @@ final class ArtifactPreviews {
 
     /// The image's own bytes (the viewer's Save to Photos, Share… and Copy Image).
     func imageData(_ record: ArtifactRecord) async throws -> Data {
-        try await ArtifactFiles.imageData(client, record)
+        try await ArtifactOriginals.shared.data(client, account, record)
     }
 
     /// Full size for the viewer (not cached beyond the tile's own).
     func fullImage(_ record: ArtifactRecord) async throws -> UIImage {
-        let data = try await ArtifactFiles.imageData(client, record)
+        let data = try await imageData(record)
+        try Task.checkCancellation()
         guard let image = await Self.decode(data, maxPixels: 4096) else { throw PagesMessageError("This image could not be decoded.") }
         return image
     }
@@ -118,6 +196,7 @@ final class ArtifactPreviews {
     func forget(sessions: [ArtifactSessionRow], in records: [ArtifactRecord], keptBefore: Date = .distantFuture) {
         let ids = Set(sessions.map(\.id))
         for record in records where ids.contains(record.sessionId) && !thumbs.keptSince(account, record.id, keptBefore) {
+            ArtifactOriginals.shared.invalidate(account, record)
             thumbs.markStale(account, record.id)
             failures[record.id] = nil
         }
@@ -137,7 +216,7 @@ final class ArtifactPreviews {
 
     @concurrent
     nonisolated static func decode(_ data: Data, maxPixels: CGFloat) async -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

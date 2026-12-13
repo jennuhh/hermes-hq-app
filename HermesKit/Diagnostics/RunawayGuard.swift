@@ -1,4 +1,4 @@
-// [diagnostics] Tester 2026-11-14 (a tester, Mac 970): a click on Sessions sent the main thread into a layout loop that
+// [diagnostics] A tester (2026-11-14, Mac 970): a click on Sessions sent the main thread into a layout loop that
 // never ended, and every turn of it kept memory the loop never gave back. Ninety minutes later the app held 111 GB,
 // macOS paused it and asked to quit apps ("Your system has run out of application memory"), and the only record was
 // one 2-second hang line with the eight innermost frames. On the Mac nothing stops a runaway app before the whole

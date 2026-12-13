@@ -440,8 +440,31 @@ public sealed class HermesUpdateApi(IGatewayRest rest)
 {
     public IGatewayRest Rest { get; } = rest;
 
-    public async Task<HermesUpdateCheck> CheckAsync(bool force) =>
-        HermesUpdateCheck.Parse(await Rest.JsonAsync(HttpMethod.Get, "/api/hermes/update/check", force ? [new("force", "true")] : null, null, TimeSpan.FromSeconds(45)));
+    public async Task<HermesUpdateCheck> CheckAsync(bool force, string? profile = null, CancellationToken ct = default)
+    {
+        var query = new List<KeyValuePair<string, string>>();
+        if (force) query.Add(new("force", "true"));
+        if (!string.IsNullOrWhiteSpace(profile)) query.Add(new("profile", profile));
+        return HermesUpdateCheck.Parse(await Rest.JsonAsync(HttpMethod.Get, "/api/hermes/update/check",
+            query.Count > 0 ? query : null, null, TimeSpan.FromSeconds(45), ct));
+    }
+
+    /// [v1.0.2] Persists the source install's update channel (`stable` | `canary` | `main`) via
+    /// `POST /api/hermes/update/channel` and returns the fresh forced update check payload.
+    public async Task<HermesUpdateCheck> SetChannelAsync(HermesUpdateChannel channel, string? profile = null, CancellationToken ct = default)
+    {
+        List<KeyValuePair<string, string>>? query = string.IsNullOrWhiteSpace(profile) ? null : [new("profile", profile)];
+        var body = new JsonObject { ["channel"] = channel.Wire() };
+        try
+        {
+            var answer = await Rest.JsonAsync(HttpMethod.Post, "/api/hermes/update/channel", query, body, TimeSpan.FromSeconds(45), ct);
+            return HermesUpdateCheck.Parse(answer);
+        }
+        catch (Net.GatewayException e) when (e.Status is 404 or 405)
+        {
+            throw new Net.GatewayException("unsupported", "This Hermes gateway does not support switching update channels yet.", e.Status);
+        }
+    }
 
     /// [v1.0.0] Active work units that would hold an in-place update (`GET /api/hermes/update/active-work`).
     /// Returns empty on older gateways (HTTP 404).

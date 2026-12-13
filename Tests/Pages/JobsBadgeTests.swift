@@ -107,9 +107,44 @@ import Testing
         #expect(JobsBadge.nextChange([inGrace], now: now) == PagesDate.parse("2026-11-20T11:50:00Z")!.addingTimeInterval(JobWords.overdueGrace + 1))
     }
 
+    @Test func dismissingAFailureStillLetsTheNextRunBecomeOverdue() throws {
+        let item = failed("a")
+        let failure = try #require(JobAttention(item, now: now).failure)
+        let dismissed = [failure.key: failure.run]
+        let due = try #require(PagesDate.parse(item.nextRunAt)).addingTimeInterval(JobWords.overdueGrace + 1)
+        #expect(JobsBadge.nextChange([item], now: now, dismissedFailures: dismissed) == due)
+        #expect(JobsBadge.marks([item], now: now, dismissedFailures: dismissed).isEmpty)
+        let late = JobAttention(item, now: due, dismissedFailures: dismissed)
+        #expect(late.section == .needsAttention && !late.failed && late.overdue != nil)
+        #expect(JobsBadge.count([item], now: due, clear: .whenSeen, seen: [], dismissedFailures: dismissed) == 1)
+        let seen = JobsBadge.marks([item], now: due)
+        #expect(JobsBadge.count([item], now: due, clear: .whenSeen, seen: seen, dismissedFailures: dismissed) == 0)
+        #expect(JobsBadge.count([item], now: due, clear: .whenFixed, seen: seen, dismissedFailures: dismissed) == 1)
+    }
+
+    @Test func onlyFailedScheduledRunsCanBeDismissed() {
+        var running = failed("running")
+        running.latestRunStatus = "claimed"
+        for item in [job("ok"), overdue("late"), failed("paused", state: "paused"), failed("off", state: "disabled"),
+                     failed("done", state: "completed"), failed("error", state: "error"), running] {
+            #expect(JobAttention(item, now: now).failure == nil)
+        }
+        var item = job("no-time", state: "enabled", lastStatus: nil, lastRunAt: nil)
+        item.lastError = "First failure"
+        let first = JobFailure(item)
+        #expect(!first.run.contains("First failure"))
+        #expect(JobAttention(item, now: now, dismissedFailures: [first.key: first.run]).section == .scheduled)
+        item.lastError = "Another failure"
+        #expect(JobAttention(item, now: now, dismissedFailures: [first.key: first.run]).failed)
+        item.latestRunClaimedAt = "2026-11-20T11:30:00Z"
+        let claimed = JobFailure(item)
+        item.latestRunClaimedAt = "2026-11-20T11:45:00Z"
+        #expect(JobAttention(item, now: now, dismissedFailures: [claimed.key: claimed.run]).failed)
+    }
+
     @Test func theFooterSaysWhatCountsAndWhenItClears() {
         #expect(SettingsWords.jobsBadgeFooter(.whenFixed) == SettingsWords.jobsBadgeLead
-                + " When Fixed: a job counts until it runs without a problem, or you pause or delete it.")
+                + " When Fixed keeps the count until the problem clears. You can also dismiss a failed run in Jobs.")
         #expect(SettingsWords.jobsBadgeFooter(.whenSeen) == SettingsWords.jobsBadgeLead
                 + " When Seen: the number clears once you open Jobs, and a job counts again if it fails or runs late again.")
         #expect(SettingsWords.jobsBadgeLead.contains("Paused jobs never count."))
@@ -127,6 +162,69 @@ import Testing
             ["id": "c", "name": "Inbox check", "profile": "default", "enabled": true, "state": "scheduled",
              "last_status": "ok", "last_run_at": "2026-11-20T11:30:00Z", "next_run_at": "2026-11-20T12:30:00Z"],
         ])
+    }
+
+    @Test func dismissAndRestoreAreLocalToOneAccountProfileAndRun() async throws {
+        func makeAccount() -> GatewayAccount {
+            GatewayAccount(id: UUID().uuidString, baseURL: URL(string: "https://example.com")!,
+                           kind: .password, username: "demo", label: "Demo")
+        }
+        let account = makeAccount(), other = makeAccount()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "jobs-\(UUID().uuidString)")
+        defer {
+            PagesTabs.forgetDefaults(account)
+            PagesTabs.forgetDefaults(other)
+            PagesCache.flush()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let client = PagesFakeClient { request in
+            guard request.path == JobsStore.listPath else { return .object([:]) }
+            return .array(["otto", "ivy"].map { bot in
+                ["id": "a", "profile": .string(bot), "state": "scheduled", "last_status": "error",
+                 "last_error": "Timed out", "last_run_at": "2026-11-20T11:00:00Z", "next_run_at": "2026-11-21T09:00:00Z"]
+            })
+        }
+        let store = JobsStore(client: client, account: account, directory: directory)
+        store.readOnlyGateway = true
+        await store.refresh()
+        let original = store.jobs
+        let item = try #require(store.job(key: "otto|a"))
+        let failure = try #require(store.attention(item, now: now).failure)
+        var changes = 0
+        store.onChange = { changes += 1 }
+        store.setFailuresDismissed(true, for: [failure])
+        #expect(changes == 1)
+        #expect(store.jobs == original && JobWords.lastRunFailed(item))
+        #expect(store.attention(item, now: now).section == .scheduled)
+        #expect(store.attentionCount(clear: .whenFixed, now: now) == 1)
+        #expect(store.attentionCount(clear: .whenSeen, now: now) == 1)
+        #expect(store.attentionSeen.isEmpty)
+        await store.refresh()
+        #expect(store.attention(item, now: now).dismissed)
+
+        PagesCache.flush()
+        let again = JobsStore(client: client, account: account, directory: directory)
+        #expect(again.hasList && again.jobs == original, "the cached run history is intact before a read")
+        #expect(again.attention(item, now: now).dismissed)
+        let elsewhere = JobsStore(client: client, account: other, directory: nil)
+        #expect(!elsewhere.attention(item, now: now).dismissed)
+        again.setFailuresDismissed(false, for: [failure])
+        #expect(again.attentionCount(clear: .whenFixed, now: now) == 2)
+
+        // A new failure arrives while the bulk confirmation is up. Only the unchanged job is dismissed.
+        let captured = again.jobs.compactMap { again.attention($0, now: now).failure }
+        var newer = item
+        newer.lastRunAt = "2026-11-20T11:55:00Z"
+        again.replace(newer)
+        again.setFailuresDismissed(true, for: captured)
+        #expect(again.attention(newer, now: now).failed)
+        #expect(again.attentionCount(clear: .whenFixed, now: now) == 1)
+        #expect(again.dismissedFailures.keys.sorted() == ["ivy|a"])
+        #expect(client.log.allSatisfy { $0.method == "GET" })
+        again.reset()
+        PagesTabs.forgetDefaults(account)
+        #expect(again.dismissedFailures.isEmpty)
+        #expect(UserDefaults.standard.object(forKey: JobsBadge.dismissedKey(account)) == nil)
     }
 
     @Test func theStoreRemembersWhatTheListShowedForEachAccount() async {

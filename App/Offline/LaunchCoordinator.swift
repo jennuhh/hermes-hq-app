@@ -1,9 +1,5 @@
-// [offline] What the window shows from launch until the app is worth showing (docs/spec/3x-offline.md §3): the launch
-// screen while the saved sign-in is read and, with nothing saved to show, until the gateway is open and a first list
-// has content (§3.1, §3.2); the offline screen when the saved sign-in cannot be opened, or nothing is saved and the
-// gateway cannot be reached (§3.5–§3.7); the storage check and the "couldn't start" route (§3.4). The scene delegate
-// keeps building the app and the sign-in form; this decides when.
-
+// Keep account data covered through credential and storage checks. A validated shell owns
+// roster refresh, offline recovery and the visible chat while the network catches up.
 import UIKit
 
 @MainActor protocol LaunchHost: AnyObject {
@@ -35,6 +31,7 @@ import UIKit
     /// The active account the launch or offline screen waits on (nil while the saved sign-in cannot be opened).
     private var account: GatewayAccount?
     private var generation = 0
+    private weak var firstListButton: UIButton?
     private var onShown: (() -> Void)?
 
     // The saved sign-in cannot be opened (§3.5 case A): this screen owns the retry ladder.
@@ -85,7 +82,7 @@ import UIKit
         launchScreen = screen
         gate = LaunchGate(blocker: { [weak self] in
             // Not `?? .cover`: nil is an answer here (content is on show).
-            guard let self else { return .cover }
+            guard let self, let account = self.account, self.model.canRevealLaunch(account) else { return .cover }
             return self.model.launchBlocker
         }, throughTailscale: { [weak self] in
             guard let url = self?.knownGateway.flatMap({ URL(string: $0.url) }) else { return false }
@@ -157,36 +154,48 @@ import UIKit
 
     // MARK: Signed in
 
-    /// An account with a saved session (launch restore, a typed sign-in, a sign-in from the offline screen). The app
-    /// shows at once when something saved is on show; otherwise the launch screen waits for a first list.
     /// `adopting`: the app model holds another gateway's stores (a sign-in to a different gateway).
     func signedIn(_ account: GatewayAccount, typed: Bool = false, adopting: Bool = false, then shown: (() -> Void)? = nil) {
         generation += 1
         let run = generation
         stopPreparing(discardChat: true)
         stopOffline()
+        // Do not let activation callbacks complete an earlier account's waiting gate.
+        stage = .booting
+        self.account = nil
         if typed { phase = .signingIn }
         onShown = shown
         Task { [weak self] in
             // §3.4: this phone's saved app data must open for the account before the stores are made.
+            let directory = AppModel.listsCacheDirectory
+            async let restore = LaunchStoreSnapshot.load(account: account, directory: directory)
+            async let drafts: Void = AttachmentCenter.prepareDrafts(accountId: account.id)
             let failure = await Self.storageFailure(account)
+            let (snapshot, _) = await (restore, drafts)
             guard let self, run == self.generation else { return }
             if let failure { return self.startupFailed(failure) }
+            guard self.model.signIn.store.current?.id == account.id,
+                  self.model.signIn.store.storedCurrent?.hasSession == true else {
+                self.host?.restore()
+                return
+            }
             if adopting, self.model.account != nil, self.model.account?.id != account.id {
                 self.model.adoptSignedInAccount(account)
             } else {
-                self.model.activate(account)
+                self.model.activate(account, snapshot: snapshot)
                 if typed {
                     self.model.settingsHub.switcher.switched(to: account.id)
                     self.model.settingsHub.accountsChanged()
                 }
             }
+            guard self.generation == run else { return }
             self.account = account
-            // §3.2: with cached content on disk, catch up the opening chat or list behind the launch cover before
-            // revealing so fresh messages and layout land on frame 0 (never stalling offline).
-            if self.model.launchBlocker == nil {
+            let remembered = !typed && !adopting ? self.recallLaunchChat(for: account) : nil
+            self.model.launchNeedsSessions = remembered.map { !$0.botChat } ?? (Self.openingList(account) == .sessions)
+            StartupTimings.shared.markOnce("launch.storesReady")
+            if self.model.canRevealLaunch(account) {
                 if !typed && !adopting {
-                    return self.beginPreparing(account, run: run, remembered: self.recallLaunchChat(for: account))
+                    return self.beginPreparing(account, run: run, remembered: remembered)
                 }
                 return self.handOver(account)
             }
@@ -222,6 +231,10 @@ import UIKit
     }
 
     private func handOver(_ account: GatewayAccount) {
+        guard self.account?.id == account.id, model.canRevealLaunch(account) else {
+            stopPreparing(discardChat: true)
+            return
+        }
         stopPreparing(discardChat: false)
         stage = .app
         phase = .mounted
@@ -231,12 +244,137 @@ import UIKit
         gate?.hide()
         AppLog.note("launch", "app shown")
         host?.showApp(account)
+        if let tabs = AppRoot.tabs(host?.window), tabs.services as? AppModel === model {
+            ownRestoredChat(in: tabs, account: account, run: generation)
+        }
         // Drop any prepared chat that `MainTabController` did not claim (e.g. external launch or removed target).
         model.discardPreparedLaunchChat()
         model.offlineHub.setAppShown(true)
+        if model.launchBlocker == .loading { showFirstListStatus(account, run: generation) }
         let shown = onShown
         onShown = nil
         shown?()
+    }
+
+    static func shouldRetireRestoredChat(owned: Bool, gone: Bool, listed: Bool?) -> Bool {
+        owned && (gone || listed == false)
+    }
+
+    /// Taking a prepared chat clears its readiness callback. The tabs' original
+    /// verification watches only lists, expires after 30s and stops on a positive
+    /// list even if resume is still outstanding. Keep both answers on the exact
+    /// restored controller; the normal intent/switch cancellation token still wins.
+    private func ownRestoredChat(in tabs: MainTabController, account: GatewayAccount, run: Int) {
+        guard let watch = tabs.launchChatWatch else { return }
+        if case .awaiting(let chat, _) = watch, let place = model.onLaunchListsChange {
+            // The existing callback owns the deadline and the untouched-list check.
+            model.onLaunchListsChange = { [weak self, weak tabs] in
+                guard let self, let tabs, self.generation == run, self.stage == .app,
+                      AppRoot.tabs(self.host?.window) === tabs, self.model.canRevealLaunch(account),
+                      case .awaiting? = tabs.launchChatWatch else { return }
+                let previous = tabs.chatOnShow
+                place()
+                guard previous == nil, tabs.launchChatWatch == nil, let screen = tabs.chatOnShow,
+                      let live = screen.session as? LiveChatSession, live.profile == chat.profile,
+                      live.menus.isBotChat == chat.botChat,
+                      chat.botChat || live.storedSessionId == chat.storedId else { return }
+                tabs.launchChatWatch = .verifying(chat, screen: WeakBox(screen), until: .distantFuture)
+                self.ownRestoredChat(in: tabs, account: account, run: run)
+            }
+            return
+        }
+        guard case .verifying(let chat, let box, _) = watch,
+              let screen = box.value as? ChatViewController, let live = screen.session as? LiveChatSession else { return }
+        let verify: () -> Void = { [weak self, weak tabs, weak screen, weak live] in
+            guard let self, let tabs, self.generation == run, self.stage == .app,
+                  AppRoot.tabs(self.host?.window) === tabs, self.model.canRevealLaunch(account),
+                  case .verifying(_, let target, _)? = tabs.launchChatWatch, target.value === screen else { return }
+            guard let screen, let live, screen.session === live, live.account.id == account.id else {
+                tabs.launchChatWatch = nil
+                self.model.onLaunchListsChange = nil
+                return
+            }
+            let fresh = chat.botChat ? self.model.launchBotsFresh : self.model.launchSessionsFresh
+            let listed = fresh ? !self.isRememberedChatGone(chat) : nil
+            let owned = tabs.chatOnShow === screen && screen.navigationController?.topViewController === screen
+            let retire = Self.shouldRetireRestoredChat(owned: owned, gone: live.chatGone, listed: listed)
+            guard retire || !owned || (fresh && live.openFinished) else { return }
+            tabs.launchChatWatch = nil
+            self.model.onLaunchListsChange = nil
+            live.onOpenStateChange = nil
+            if retire {
+                screen.retireRestoredChat()
+                tabs.leave(screen, animated: true)
+            }
+        }
+        model.onLaunchListsChange = verify
+        live.onOpenStateChange = verify
+        verify()
+    }
+
+    // The menu belongs to this root only. Do not replace tabs (or a draft) on a late failure.
+    private func showFirstListStatus(_ account: GatewayAccount, run: Int) {
+        guard let root = host?.window?.rootViewController?.view else { return }
+        let button = UIButton(configuration: .tinted())
+        button.configuration?.cornerStyle = .capsule
+        button.configuration?.image = UIImage(systemName: "chevron.down")
+        button.configuration?.imagePlacement = .trailing
+        button.configuration?.imagePadding = 6
+        button.backgroundColor = .systemBackground
+        button.layer.cornerRadius = 22
+        button.accessibilityIdentifier = "launch.firstList"
+        button.showsMenuAsPrimaryAction = true
+        let switches: [UIMenuElement] = model.settingsHub.accounts.compactMap { gateway in
+            guard !gateway.isCurrent, gateway.id != account.id, gateway.hasSession else { return nil }
+            return UIAction(title: "Switch to \(gateway.title)") { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == run, self.stage == .app, self.model.canRevealLaunch(account) else { return }
+                    do { try await self.model.settingsHub.switchTo(gateway.id) }
+                    catch {
+                        guard self.generation == run, self.model.canRevealLaunch(account) else { return }
+                        FailureAlert.present(error, fallbackTitle: "Couldn’t Switch Gateway", from: self.host?.window?.rootViewController)
+                    }
+                }
+            }
+        }
+        button.menu = UIMenu(children: switches + [
+            UIAction(title: RosterStateCopy.tryAgain) { [weak self] _ in
+                guard let self, self.generation == run, self.stage == .app,
+                      self.model.canRevealLaunch(account), self.model.launchBlocker == .loading else { return }
+                self.model.retryFirstLaunchList()
+            },
+            UIAction(title: "Use a Different Gateway") { [weak self] _ in
+                guard let self, self.generation == run, self.stage == .app,
+                      self.model.canRevealLaunch(account) else { return }
+                self.differentGateway()
+            },
+            UIAction(title: "Dismiss") { [weak button] _ in button?.removeFromSuperview() }
+        ])
+        button.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: root.safeAreaLayoutGuide.centerXAnchor),
+            button.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 56),
+            button.widthAnchor.constraint(lessThanOrEqualTo: root.safeAreaLayoutGuide.widthAnchor, constant: -16),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+        firstListButton = button
+        refreshFirstListStatus()
+    }
+
+    private func refreshFirstListStatus() {
+        guard let button = firstListButton else { return }
+        guard stage == .app, let account, model.canRevealLaunch(account), model.launchBlocker == .loading else {
+            button.removeFromSuperview()
+            return
+        }
+        let title: String
+        switch model.connection {
+        case .ready: title = LaunchGate.Status.loading
+        case .offline: title = "Offline"
+        default: title = "Connecting…"
+        }
+        if button.configuration?.title != title { button.configuration?.title = title }
     }
 
     // MARK: Cold-launch fresh readiness
@@ -247,6 +385,12 @@ import UIKit
         let memory = LaunchChatMemory.shared
         guard memory.resume(account: account.id) else { return nil }
         return memory.recall(account: account.id)
+    }
+
+    private static func openingList(_ account: GatewayAccount) -> HQTab? {
+        let tag = PagesTabs.savedTabTag(for: account) ?? HQTab.bots.rawValue
+        if tag == HQTab.bots.rawValue { return account.isOpenClaw ? .sessions : .bots }
+        return tag == HQTab.sessions.rawValue ? .sessions : nil
     }
 
     private func beginPreparing(_ account: GatewayAccount, run: Int, remembered: RememberedChat?) {
@@ -261,9 +405,10 @@ import UIKit
             _ = model.prepareLaunchChat(remembered)
             AppLog.note("launch", "preparing restored chat (\(remembered.origin.rawValue)) behind launch cover")
         } else {
-            let tag = PagesTabs.savedTabTag(for: account) ?? HQTab.bots.rawValue
-            let listTab: HQTab? = tag == HQTab.bots.rawValue ? .bots : tag == HQTab.sessions.rawValue ? .sessions : nil
-            guard let listTab else { return handOver(account) }
+            guard let listTab = Self.openingList(account) else { return handOver(account) }
+            let updated = listTab == .bots ? model.botStore?.lastUpdated : model.sessionStore?.lastUpdated
+            let hasRows = listTab == .bots ? !model.bots.isEmpty : model.sessionStore?.holdsRows == true
+            if hasRows, LaunchReadinessGate.isRecentList(updated) { return handOver(account) }
             if listTab == .bots ? model.launchBotsDone : model.launchSessionsDone {
                 return handOver(account)
             }
@@ -288,6 +433,8 @@ import UIKit
     }
 
     private func readinessChanged() {
+        if model.launchNeedsSessions, stage == .waiting || stage == .offline { stateChanged(); return }
+        if stage == .app { return refreshFirstListStatus() }
         guard stage == .preparing else { return }
         if let chat = preparingChat {
             if isRememberedChatGone(chat) {
@@ -309,6 +456,10 @@ import UIKit
     }
 
     private func readinessInput() -> LaunchReadinessInput {
+        guard let account, model.canRevealLaunch(account) else {
+            return LaunchReadinessInput(target: .list(listDone: false), offline: false, signedOut: true)
+        }
+        let shellAvailable = model.launchBlocker != .cover
         let offline: Bool
         let signedOut: Bool
         switch model.connection {
@@ -333,7 +484,7 @@ import UIKit
                 target: .chat(hasCachedMessages: hasCached, listDone: listDone,
                               chatSettled: chatSettled, chatFinished: chatFinished, chatGone: gone),
                 offline: offline,
-                signedOut: signedOut)
+                signedOut: signedOut, shellAvailable: shellAvailable)
         }
         let listDone: Bool
         switch preparingListTab {
@@ -341,7 +492,7 @@ import UIKit
         case .sessions: listDone = model.launchSessionsDone
         default: listDone = true
         }
-        return LaunchReadinessInput(target: .list(listDone: listDone), offline: offline, signedOut: signedOut)
+        return LaunchReadinessInput(target: .list(listDone: listDone), offline: offline, signedOut: signedOut, shellAvailable: shellAvailable)
     }
 
     private func stopPreparing(discardChat: Bool) {
@@ -349,6 +500,7 @@ import UIKit
         readinessGate = nil
         preparingChat = nil
         preparingListTab = nil
+        firstListButton?.removeFromSuperview()
         if discardChat { model.discardPreparedLaunchChat() }
     }
 
@@ -390,7 +542,8 @@ import UIKit
             }
         case .preparing:
             readinessChanged()
-        case .booting, .signIn, .app:
+        case .app: refreshFirstListStatus()
+        case .booting, .signIn:
             break
         }
     }
@@ -576,16 +729,14 @@ import UIKit
         }
         keychainTimer?.invalidate(); keychainTimer = nil
         keychainReading = true
-        screenModel?.setStatus(due: nil, connecting: true)
         let run = generation
+        screenModel?.setStatus(due: nil, connecting: false)
         Task { [weak self] in
-            guard let self else { return }
-            let began = ContinuousClock.now
-            let state = await self.restoreState()
-            // "Connecting…" stays long enough to be read.
-            let shown = began.duration(to: .now)
-            if shown < .milliseconds(600) { try? await Task.sleep(for: .milliseconds(600) - shown) }
-            guard run == self.generation, self.stage == .offline else { return }
+            guard let self, let state = await KeychainRetry.read(
+                current: { self.generation == run && self.stage == .offline && self.keychainReading },
+                connecting: { self.screenModel?.setStatus(due: nil, connecting: true) },
+                restore: { await self.restoreState() }
+            ) else { return }
             self.keychainReading = false
             AppLog.note("launch", "restore again: \(state.logLabel)")
             switch state {
@@ -619,15 +770,17 @@ import UIKit
         guard model.settingsHub.switcher.hasUsableSession(other) else {
             return signInSheet(address: other.baseURL.absoluteString, username: other.kind == .password ? (other.username ?? "") : "")
         }
+        let run = generation
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.generation == run else { return }
             do {
                 // [offline] §3.4, as Settings switches: this phone's saved app data must open first, or nothing changes
                 // (review: the saved current gateway moved before the check, so a failed switch relaunched on it).
                 try await AccountStorage.checkOffMain(other, switching: true)
-                guard self.stage == .offline else { return }
+                guard self.generation == run, self.stage == .offline else { return }
                 guard try self.model.signIn.switchTo(other) else { throw GatewayFailure.accountMissing }
             } catch {
+                guard self.generation == run else { return }
                 AppLog.note("launch", "offline switch failed: \(type(of: error))")
                 let title = self.model.settingsHub.accounts.first(where: { $0.id == id })?.title ?? GatewayNaming.unnamed
                 FailureAlert.present(error, fallbackTitle: "Couldn’t Switch to \(title)", from: self.host?.window?.rootViewController)
@@ -644,13 +797,15 @@ import UIKit
     func switchFromSignIn(_ id: String) {
         guard stage == .signIn, let other = model.signIn.store.accounts.first(where: { $0.id == id }),
               model.settingsHub.switcher.hasUsableSession(other) else { return }
+        let run = generation
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.generation == run else { return }
             do {
                 try await AccountStorage.checkOffMain(other, switching: true)
-                guard self.stage == .signIn else { return }
+                guard self.generation == run, self.stage == .signIn else { return }
                 guard try self.model.signIn.switchTo(other) else { throw GatewayFailure.accountMissing }
             } catch {
+                guard self.generation == run else { return }
                 AppLog.note("launch", "sign-in form switch failed: \(type(of: error))")
                 let title = self.model.settingsHub.accounts.first(where: { $0.id == id })?.title ?? GatewayNaming.unnamed
                 FailureAlert.present(error, fallbackTitle: "Couldn’t Switch to \(title)", from: self.host?.window?.rootViewController)
@@ -679,5 +834,19 @@ import UIKit
                let current = self.model.client, self.model.signIn.isActiveClient(current, for: account) { return }
             self.signedIn(account, typed: true, adopting: true)
         }
+    }
+}
+/// Delay only the transient status. Account ownership is checked before and after the read,
+/// and again when the clock fires, even if the underlying Keychain request can't cancel.
+@MainActor enum KeychainRetry {
+    static func read<Value>(clock: any FlightClock = LiveFlightClock.shared,
+                            current: @escaping @MainActor () -> Bool,
+                            connecting: @escaping @MainActor () -> Void,
+                            restore: @MainActor () async -> Value) async -> Value? {
+        guard current() else { return nil }
+        let timer = clock.schedule(after: 0.18) { if current() { connecting() } }
+        defer { timer.cancel() }
+        let value = await restore()
+        return current() ? value : nil
     }
 }

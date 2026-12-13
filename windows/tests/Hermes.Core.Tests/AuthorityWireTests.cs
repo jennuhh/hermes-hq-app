@@ -72,7 +72,7 @@ public class AuthorityWireTests
     [Fact]
     public void TurnControlsNameTheRunningTurn()
     {
-        foreach (var method in new[] { "session.redirect", "session.interrupt" })
+        foreach (var method in new[] { "session.redirect", "session.steer", "session.interrupt" })
         {
             var output = AuthorityWire.Adapt(method, new JsonObject { ["session_id"] = "rt-1", ["text"] = "also this" }, authority: true, generation: 4);
             Assert.Equal(method, output.Method);

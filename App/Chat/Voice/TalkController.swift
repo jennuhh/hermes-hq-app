@@ -49,6 +49,7 @@ import UIKit
         var engine: TalkEngine = .standard
         var liveState = LiveTalkState()
         var transport: (any LiveVoiceTransport)?
+        var seedTask: Task<Void, Never>?
         /// The bot's question already handed to the live voice.
         var voicedQuestion: String?
         var lastTool: String?
@@ -138,6 +139,7 @@ import UIKit
     private var resumes: [String: LiveTalkResume] = [:]
     /// The chat whose screen is in front (set by its host).
     private(set) weak var front: (any ChatVoiceTurns)?
+    private var warmSeed: Task<LiveChatSession.LocalVoiceSeed?, Never>?
     private var ticker: Timer?
     private var shuttingDown: Task<Void, Never>?
     private var inputs: [Queued] = []
@@ -556,9 +558,24 @@ import UIKit
     func setFront(_ chat: (any ChatVoiceTurns)?, onScreen: Bool) {
         if onScreen {
             front = chat
+            warmSeed?.cancel()
+            warmSeed = nil
+            // No extra history request on screen appearance. Warm just the current authorized page.
+            if let session = chat as? LiveChatSession, session.allowsTalk {
+                warmSeed = Task { [weak session] in
+                    guard let session else { return nil }
+                    let deadline = ContinuousClock.now + LiveChatSession.seedOpenWait
+                    while !session.voiceHistoryAuthorized, !session.openFinished, ContinuousClock.now < deadline {
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+                    }
+                    return await session.localVoiceSeed()
+                }
+            }
             if let live, live.chat === chat { live.problemAway = false }
         } else if front === chat {
             front = nil
+            warmSeed?.cancel()
+            warmSeed = nil
         }
         publish(force: true)
     }
@@ -792,6 +809,8 @@ import UIKit
         clearWords(conversation)
         let capture = conversation.capture
         let transport = conversation.transport   // [gpt-live] asks OpenAI to close, so the billed time stops
+        conversation.seedTask?.cancel()
+        conversation.seedTask = nil
         conversation.transport = nil
         let previous = shuttingDown
         shuttingDown = Task {
@@ -994,6 +1013,8 @@ import UIKit
         endedCaptions.removeAll()
         resumes.removeAll()
         front = nil
+        warmSeed?.cancel()
+        warmSeed = nil
         inputs.removeAll()
     }
 
@@ -1111,6 +1132,28 @@ extension TalkController {
         }
     }
 
+    /// Only an explicit size refusal merits a second, billable exchange. The gateway can
+    /// wrap a provider's context_length_exceeded in a 502; a bare 400/502 is ambiguous.
+    static func rejectsSeed(_ error: any Error) -> Bool {
+        let status: Int?, message: String
+        switch error {
+        case LiveVoiceError.refused(let code, let detail):
+            status = code
+            message = detail
+        case let failure as VoiceFailure:
+            let detail = failure.detail ?? ""
+            status = detail.hasPrefix("HTTP ") ? Int(detail.dropFirst(5).prefix(3)) : nil
+            message = failure.reason + " " + detail
+        default: return false
+        }
+        if status == 413 { return true }
+        if let status, ![400, 422, 502].contains(status) { return false }
+        let text = message.lowercased().replacingOccurrences(of: "_", with: " ")
+        return ["context length exceeded", "maximum context length", "context window exceeded",
+                "history too long", "history is too long", "history too large", "history is too large",
+                "seed too large", "seed is too large"].contains { text.contains($0) }
+    }
+
     fileprivate func startLive(_ conversation: Conversation, engine: TalkEngine) async {
         let chat = conversation.chat
         conversation.engine = engine
@@ -1130,10 +1173,50 @@ extension TalkController {
         let transport = engine == .grokLive ? makeGrokTransport() : makeLiveTransport()
         conversation.transport = transport
         wireLive(conversation, transport)
-        // The chat finishes loading first, and is read further back when little of it is on screen (`spokenSeed`).
-        // GPT-Live needs the seed only with the offer, so the read runs beside the microphone and the peer's setup.
-        let seed = Task { @MainActor in await chat.spokenSeed() }
-        let seeded: @MainActor ([(assistant: Bool, text: String)]) -> (wide: JSONValue, narrow: JSONValue) = { [weak conversation] turns in
+        // Race optional backfill against transport setup. A valid local page is enough when
+        // the peer is ready; a cold chat must still settle before either provider sees history.
+        let session = chat as? LiveChatSession
+        let warm = front === chat ? warmSeed : nil
+        var prepared: LiveChatSession.LocalVoiceSeed?
+        var turns: [(assistant: Bool, text: String)]?
+        // A one-shot gate: finish on the first usable local snapshot or completion (including failure).
+        let available = AsyncStream<Void>.makeStream()
+        let deadline = ContinuousClock.now + LiveChatSession.seedOpenWait
+        let seed = Task { @MainActor in
+            defer { available.continuation.finish() }
+            if let session {
+                let local = await warm?.value
+                if let result = await session.prepareVoiceSeed(local: local, deadline: deadline, ready: {
+                    prepared = $0
+                    available.continuation.finish()   // the peer need not wait for the optional older page
+                }) {
+                    prepared = result
+                }
+            } else {
+                turns = await chat.spokenSeed()
+            }
+        }
+        conversation.seedTask = seed
+        defer { seed.cancel(); conversation.seedTask = nil }
+        let validate: @MainActor () throws -> Void = { [weak self, weak conversation, weak transport] in
+            guard let conversation, let transport, self?.live === conversation,
+                  conversation.transport === transport, !Task.isCancelled else { throw CancellationError() }
+            guard chat.allowsTalk else { self?.finish(conversation, .gone); throw CancellationError() }
+        }
+        let resolve: @MainActor () async throws -> (wide: JSONValue, narrow: JSONValue) = { [weak conversation] in
+            var signal = available.stream.makeAsyncIterator()
+            _ = await signal.next()
+            seed.cancel()   // the history selected here must not change under a retry
+            try validate()
+            if let session {
+                if prepared?.matches(session) != true { prepared = await session.localVoiceSeed() }
+                try validate()
+                guard let result = prepared, result.matches(session), !result.turns.isEmpty || !session.hasOlder else {
+                    throw LiveVoiceError.failed("Couldn’t load this chat’s voice history.")
+                }
+                turns = result.turns
+            }
+            guard let turns else { throw CancellationError() }
             let wide = LiveVoiceWire.history(turns)
             conversation?.liveState.seeded = wide.array?.isEmpty == false
             AppLog.trace("talk", "voice seed \(AppLog.tag(chat.memoScope)): \(wide.array?.count ?? 0) of \(turns.count) turns")
@@ -1141,19 +1224,26 @@ extension TalkController {
         }
         let exchange = exchangeLive, openGrok = openGrokSession
         do {
+            try validate()
             if engine == .grokLive {
-                let history = seeded(await seed.value).wide
-                guard live === conversation, conversation.transport === transport else { return }
-                // [grok-live] no offer: the add-on's answer is the session (client secret, socket address, voice).
-                try await transport.start(history: history) { _ in try await openGrok(chat) }
+                let open: @MainActor (String) async throws -> String = { _ in
+                    try validate()
+                    return try await openGrok(chat)
+                }
+                if let grok = transport as? any GrokSeedTransport {
+                    try await grok.start(resolveHistory: { try await resolve().wide }, exchange: open)
+                } else {
+                    try await transport.start(history: try await resolve().wide, exchange: open)
+                }
             } else {
                 try await transport.start(history: .array([])) { sdp in
-                    let history = seeded(await seed.value)
+                    let history = try await resolve()
                     do {
                         return try await exchange(chat, sdp, history.wide)
-                    } catch where !(error is CancellationError) && history.narrow != history.wide {
-                        // No limit is published for the seed: a refusal is asked again with the desktop's smaller one.
-                        AppLog.note("talk", "gpt-live session with the wide seed failed; asked again with the narrow one")
+                    } catch where Self.rejectsSeed(error) && history.narrow != history.wide {
+                        try validate()
+                        if let session, prepared?.matches(session) != true { throw error }
+                        AppLog.note("talk", "gpt-live context refused; retrying with the narrow seed")
                         return try await exchange(chat, sdp, history.narrow)
                     }
                 }
@@ -1161,7 +1251,7 @@ extension TalkController {
         } catch is CancellationError {
             return
         } catch {
-            guard live === conversation else { return }
+            guard live === conversation, conversation.transport === transport else { return }
             switch error {
             // The standard engine needs the microphone too: nothing to fall back to.
             case LiveVoiceError.denied: failStart(conversation, .microphoneDenied)
@@ -1188,6 +1278,8 @@ extension TalkController {
         conversation.chat.setLiveVoiceActive(false)
         conversation.chat.onDelegationRefused = nil
         let transport = conversation.transport
+        conversation.seedTask?.cancel()
+        conversation.seedTask = nil
         conversation.transport = nil
         let previous = shuttingDown
         let closeTask = Task {
@@ -1250,7 +1342,10 @@ extension TalkController {
         transport.onEvent = { [weak self, weak conversation] event in
             guard let self, let conversation, self.live === conversation else { return }
             switch event {
-            case .started: self.sendLive(.sessionReady)
+            case .started:
+                let ms = Int((self.now() - conversation.startedAt) * 1_000)
+                AppLog.trace("talk", "\(conversation.engine.rawValue) start to ready: \(ms) ms")
+                self.sendLive(.sessionReady)
             case .transcript(let fragment):
                 self.liveWords(fragment, in: conversation)   // [live words]
                 VoiceChatRecord.add(fragment, to: &conversation.record)   // [voice record]

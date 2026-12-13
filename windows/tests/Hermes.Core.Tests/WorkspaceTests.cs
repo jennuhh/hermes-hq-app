@@ -195,6 +195,23 @@ public class WorkspaceTests
     }
 
     [Fact]
+    public async Task ProjectFilesUseTheWorkingFolderWithoutChangingSavedPreferences()
+    {
+        var (visit, _, prefs) = Visit(WorkspaceVisit.Kind.Files);
+        visit.SetChosen("/previous");
+        Assert.False(visit.OpenProject(new("other", "ivy", "/project")));
+        Assert.False(visit.OpenProject(new("acct", "missing", "/project")));
+        Assert.False(visit.OpenProject(new("acct", "ivy", "relative")));
+        Assert.True(visit.OpenProject(new("acct", "ivy", "/project/")));
+        Assert.Equal("/project", (await visit.ResolveRootAsync())!.Path);
+        Assert.Equal("ivy", visit.Profile);
+        Assert.Equal("default", WorkspaceVisit.ReadBot(prefs, "acct", visit.Bots));
+        Assert.Null(WorkspaceRoot.Chosen(prefs, "acct", "ivy"));
+        visit.SetProfile("default");
+        Assert.Equal("/previous", visit.Chosen);
+    }
+
+    [Fact]
     public async Task FilesListsTheGatewaysDefaultFolder()
     {
         var (visit, rest, _) = Visit(WorkspaceVisit.Kind.Files);

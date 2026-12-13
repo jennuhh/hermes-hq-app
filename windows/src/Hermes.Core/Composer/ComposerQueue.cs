@@ -2,8 +2,8 @@ using Hermes.Core.Chat;
 
 namespace Hermes.Core.Composer;
 
-/// A message waiting for the running reply to finish (spec 04 §6.2 M1: a local FIFO shown as a queue card, never as
-/// transcript rows; drained with `queued:true` after the turn ends). HermesKit/Contracts.swift QueuedMessage.
+/// A message waiting for the running reply to finish. Automatic text follow-ups stay in the conversation
+/// even when the gateway needs to wait. Deliberate queue entries and paused work use the queue card.
 /// `Display`: what the bubble shows (a skill's invocation); `Text`: what prompt.submit carries. `Hidden`: a goal
 /// continuation (no bubble). `AttachmentCount`/`AttachedLabel`: what the attachments feature put beside the words.
 public sealed record QueuedMessage(string Id, string Text, string? Display = null, bool Hidden = false,
@@ -11,31 +11,43 @@ public sealed record QueuedMessage(string Id, string Text, string? Display = nul
     bool Automation = false, string? ClientLabel = null);
 
 /// What a steer into the running reply came to (HermesKit ReplySteerOutcome).
-public enum SteerOutcome { Redirected, NextTurn, Failed }
+public enum SteerOutcome { Redirected, NextTurn, Failed, Unconfirmed }
 
-/// What the queue needs from the open chat. ChatSession implements it through `ChatComposer`; tests use a fake.
+public enum SendMode { Auto, Steer, Queue }
+
+public readonly record struct QueueReceipt(SendOutcome Outcome, string? AdmissionId = null, bool Started = false);
+
+/// What the queue needs from the open chat. ChatSession implements it and tests use a fake.
 public interface IQueueHost
 {
     /// A reply is running (or a send is out).
     bool Busy { get; }
     /// Typed words may go into the running reply now (no Stop unwinding, nothing waiting on another process).
     bool CanSteerNow { get; }
+    bool ReportingHelper => false;
     /// The optimistic bubble, busy at once, then prompt.submit (with `queued:true` for queue drains).
     Task<SendOutcome> SendAsync(QueuedMessage message, bool queued);
     /// Stop, locally first (the chat raises its own Stopped, which parks the queue).
     void Stop();
     /// The pending bubble under the running reply; returns its local id.
     string BeginSteer(string shown);
+    string BeginTypedSteer(QueuedMessage row) => BeginSteer(row.Text);
     /// `session.redirect` for that bubble; `unsupported` is set when the gateway can't (4010, -32601).
     Task<(SteerOutcome Outcome, bool Unsupported)> FinishSteerAsync(string localId, string text);
     /// [v1.0.0] Releases a server-held queue (`prompt.resume_queue`) when the user clicks Resume.
-    Task ResumeServerQueueAsync() => Task.CompletedTask;
+    Task<bool> ResumeServerQueueAsync() => Task.FromResult(false);
+    bool CanQueueOnServer => false;
+    Task<QueueReceipt> QueueOnServerAsync(QueuedMessage message) => Task.FromResult(new QueueReceipt(SendOutcome.NotSent));
+    void MarkQueueUnconfirmed(QueuedMessage message) { }
+    void InlineStarted(string admissionId, string inputId, string text) { }
+    Task<System.Text.Json.Nodes.JsonNode?> ControlQueueAsync(string id, bool steer) =>
+        Task.FromResult<System.Text.Json.Nodes.JsonNode?>(null);
 }
 
 /// The chat's queue (HermesKit/Chat/LiveChatSession.swift "Queue", +QueueEdit.swift, Contracts+composer.swift):
 /// sends while a reply runs wait here, Send Now steers or sends, Stop parks it, Resume un-parks, Edit holds a row.
 /// Thread-safe; Changed fires on whatever thread changed it.
-public sealed class ComposerQueue
+public sealed partial class ComposerQueue
 {
     private readonly IQueueHost _host;
     private readonly object _lock = new();
@@ -44,16 +56,23 @@ public sealed class ComposerQueue
     private CancellationTokenSource? _drain;
     private Task _typedSteers = Task.CompletedTask;
     private int _stopEpoch;
-    private int _counter;
+    private SendMode? _sendChoice;
+    private bool _delivering;
 
     /// After a turn's message.complete, how long the queue waits for `session.info running:false` before draining.
     public TimeSpan DrainFallback { get; set; } = TimeSpan.FromMilliseconds(1500);
 
-    public ComposerQueue(IQueueHost host) => _host = host;
+    public ComposerQueue(IQueueHost host)
+    {
+        _host = host;
+        Changed += RefreshInlineMessages;
+    }
 
     public event Action? Changed;
     /// "Couldn’t add this to the running reply…" and the like: the screen shows it under the title.
     public event Action<string>? Notice;
+    /// A normal text or memo follow-up reached the running reply. One-message overrides never qualify.
+    public event Action? DefaultSteerAccepted;
     /// [WIN-MEMO-SEND-HOST] A row left the queue by the card's Remove (`discarded` false: its words go back to the field)
     /// or Delete (true: nothing comes back). A memo row's recording goes back to the draft chip, or leaves the PC.
     public event Action<QueuedMessage, bool>? Taken;
@@ -63,12 +82,64 @@ public sealed class ComposerQueue
     public string? EditingId { get; private set; }
     /// The gateway said it cannot redirect (4010, -32601): Send Now is not offered while busy from then on.
     public bool RedirectUnsupported { get; private set; }
-    /// Ctrl+Enter: the next send waits in the queue instead of going into the running reply (read once by Send).
-    public bool QueuesNextSend { get; set; }
+    /// The setting is read for each send. An explicit Steer never inherits Auto's model guidance.
+    public static SendMode PreferredMode => Settings.ChatPrefs.SendWhileBusy switch
+    {
+        "queue" => SendMode.Queue,
+        "steer" => SendMode.Steer,
+        _ => SendMode.Auto,
+    };
 
-    public bool IsSending(string id) { lock (_lock) return _steering.Contains(id); }
+    public static SendMode Alternate(SendMode mode) => mode == SendMode.Queue ? SendMode.Steer : SendMode.Queue;
 
-    private string NextId() => $"queued-{Interlocked.Increment(ref _counter)}-{Random.Shared.Next():x}";
+    public static IReadOnlyList<SendMode> SendOptions(string text, bool busy)
+    {
+        if (string.IsNullOrWhiteSpace(text) || SteerRule.IsSlashCommand(text.Trim())) return [];
+        return busy ? [SendMode.Auto, SendMode.Steer, SendMode.Queue] : [SendMode.Auto, SendMode.Steer];
+    }
+
+    public bool QueuesNextSend
+    {
+        get => (_sendChoice ?? PreferredMode) == SendMode.Queue;
+        set => _sendChoice = value ? SendMode.Queue : SendMode.Steer;
+    }
+
+    public void WithAlternateSend(Action send) => WithSendMode(Alternate(PreferredMode), send);
+
+    /// The page may intercept the send (editing, a blocked tray, a command). Never leak the override.
+    public void WithSendMode(SendMode mode, Action send)
+    {
+        _sendChoice = mode;
+        try { send(); }
+        finally { _sendChoice = null; }
+    }
+
+    internal SendMode TakeSendMode(out Action? onSteered)
+    {
+        var choice = _sendChoice ?? PreferredMode;
+        onSteered = _sendChoice == null && choice == SendMode.Steer ? DefaultSteerAccepted : null;
+        _sendChoice = null;
+        return choice;
+    }
+
+    public bool IsSending(string id) { lock (_lock) return _steering.Contains(id) || _submitting == id; }
+
+    // Preserve the presentation across an authority snapshot, including on another HQ device.
+    private const string InlinePrefix = "queued-inline-";
+    private const string AutoPrefix = InlinePrefix + "auto-";
+    internal static bool IsInlineLocalId(string localId) =>
+        localId.StartsWith("local-user-" + InlinePrefix, StringComparison.Ordinal);
+    internal static bool IsInlineSubmission(string? inputId) =>
+        inputId?.StartsWith("hq-local-user-" + InlinePrefix, StringComparison.Ordinal) == true;
+    internal static bool IsAutoSubmission(string? inputId) =>
+        inputId?.StartsWith("hq-local-user-" + AutoPrefix, StringComparison.Ordinal) == true;
+    private static bool IsInline(QueuedMessage item) => item.Id.StartsWith(InlinePrefix, StringComparison.Ordinal);
+    private static string NextId(SendMode mode = SendMode.Queue) => (mode switch
+    {
+        SendMode.Auto => AutoPrefix,
+        SendMode.Steer => InlinePrefix,
+        _ => "queued-",
+    }) + Guid.NewGuid().ToString("N");
 
     // ------------------------------------------------------------------ sending
 
@@ -86,28 +157,37 @@ public sealed class ComposerQueue
     public void Send(string text, string? display = null, int attachments = 0, string? attachedLabel = null, object? payload = null,
         bool steer = true)
     {
-        var toQueue = QueuesNextSend;
-        QueuesNextSend = false;
+        var mode = TakeSendMode(out var onSteered);
         if (text.Trim().Length == 0 && attachments == 0 && payload == null) return;
-        if (!toQueue && steer && SteersTyped(text, display, attachments))
+        var inline = mode != SendMode.Queue && steer && display == null && attachments == 0 && payload == null
+            && !SteerRule.IsSlashCommand(text.Trim());
+        // A redirect replaces a helper's report. Auto can instead submit a separate, inline follow-up.
+        if (inline && !(mode == SendMode.Auto && _host.ReportingHelper) && InlineMessages.Count == 0 && SteersTyped(text, display, attachments))
         {
-            SteerTyped(text);
+            SteerTyped(text, mode, onSteered);
             return;
         }
+        SendOrWait(new QueuedMessage(NextId(inline ? mode : SendMode.Queue), text, display, false, attachments, attachedLabel, payload));
+    }
+
+    internal void SendMemoOrWait(Voice.MemoFile memo, string typed, bool inline) =>
+        SendOrWait(new QueuedMessage(NextId(inline ? SendMode.Auto : SendMode.Queue), typed, Payload: memo));
+
+    private void SendOrWait(QueuedMessage message)
+    {
         bool waitInLine;
-        QueuedMessage message;
         lock (_lock)
         {
             // A fresh message is fresh intent: a park left by an earlier Stop never holds it back.
-            waitInLine = _host.Busy || (_items.Count > 0 && !Parked);
+            waitInLine = _host.Busy || _delivering || (_items.Count > 0 && !Parked);
             Parked = false;
-            message = new QueuedMessage(NextId(), text, display, false, attachments, attachedLabel, payload);
             if (waitInLine) _items.Add(message);
+            else _delivering = true;
         }
         if (waitInLine)
         {
             Changed?.Invoke();
-            if (!_host.Busy) DrainHead();
+            DrainHead();
             return;
         }
         Changed?.Invoke();
@@ -124,22 +204,26 @@ public sealed class ComposerQueue
 
     private async Task Deliver(QueuedMessage message, bool queued)
     {
+        var epoch = Volatile.Read(ref _stopEpoch);
         SendOutcome outcome;
         try { outcome = await _host.SendAsync(message, queued); }
         catch (Exception) { outcome = SendOutcome.Refused; }
-        // A queued drain that never left (offline / signed out) goes back to the head of the queue and parks.
-        if (queued && outcome == SendOutcome.NotSent)
+        var deferred = outcome == SendOutcome.Deferred;
+        lock (_lock)
         {
-            lock (_lock)
-            {
-                if (_items.All(m => m.Id != message.Id)) _items.Insert(0, message);
-            }
-            Park();
+            _delivering = false;
+            if ((deferred || (queued && outcome == SendOutcome.NotSent)) && _items.All(m => m.Id != message.Id))
+                _items.Insert(0, message);
+        }
+        if (deferred && epoch == Volatile.Read(ref _stopEpoch))
+        {
             Changed?.Invoke();
+            ScheduleDrain(DrainFallback);
             return;
         }
-        // A refused or unconfirmed send never cascades through the rest of the queue.
+        // An offline, refused or unconfirmed send never cascades through the rest of the queue.
         if (outcome != SendOutcome.Accepted) Park();
+        else DrainHead();
     }
 
     // ------------------------------------------------------------------ the turn's end, Stop
@@ -185,20 +269,37 @@ public sealed class ComposerQueue
         });
     }
 
-    /// The head goes out with `queued:true`: not while parked, busy, or held for an edit.
+    /// Only the head can be admitted. A local-only row, refusal, edit or Stop holds everything behind it.
     public void DrainHead()
     {
         QueuedMessage next;
+        bool busy;
+        var epoch = Volatile.Read(ref _stopEpoch);
         lock (_lock)
         {
-            if (_items.Count == 0 || Parked || _host.Busy || _items[0].Id == EditingId) return;
+            if (_items.Count == 0 || Parked || _delivering || _items[0].Id == EditingId ||
+                _steering.Count > 0 || _serverHeld || _submitting != null) return;
+            next = _items[0];
+            busy = _host.Busy;
+            if (busy)
+            {
+                if (!_host.CanQueueOnServer || next.Id == _refusedWhileBusy ||
+                    next.Display != null || next.Payload != null || !SteerRule.Steerable(next)) return;
+                _submitting = next.Id;
+            }
+            else
+            {
+                _refusedWhileBusy = null;
+                _items.RemoveAt(0);
+                _delivering = true;
+            }
             _drain?.Cancel();
             _drain = null;
-            next = _items[0];
-            _items.RemoveAt(0);
         }
+        // Install the real optimistic bubble before withdrawing the waiting projection.
+        if (!busy) _ = Deliver(next, queued: true);
         Changed?.Invoke();
-        _ = Deliver(next, queued: true);
+        if (busy) _ = AdmitAsync(next, epoch);
     }
 
     // ------------------------------------------------------------------ the card's actions
@@ -211,7 +312,7 @@ public sealed class ComposerQueue
         lock (_lock)
         {
             var at = _items.FindIndex(m => m.Id == id);
-            if (at < 0) return;
+            if (at < 0 || !CanActOnRow) return;
             var item = _items[at];
             _items.RemoveAt(at);
             _items.Insert(0, item);
@@ -237,14 +338,21 @@ public sealed class ComposerQueue
     {
         lock (_lock)
         {
-            if (!_host.Busy || RedirectUnsupported || _steering.Contains(id)) return false;
+            if (!CanActOnRow || !_host.CanSteerNow || RedirectUnsupported) return false;
             var item = _items.Find(m => m.Id == id);
             return item != null && SteerRule.Steerable(item);
         }
     }
 
     /// Whether the card offers Send Now for a row: idle, or busy and steerable (busy otherwise: only Stop and Send).
-    public bool CanSendNow(QueuedMessage item) => !_host.Busy || CanSteer(item.Id);
+    public bool CanSendNow(QueuedMessage item)
+    {
+        lock (_lock) return CanActOnRow && (!_host.Busy || CanSteer(item.Id));
+    }
+
+    private bool CanActOnRow => !Parked && !_serverHeld && EditingId == null && _submitting == null && _steering.Count == 0;
+
+    public bool CanStopAndSend { get { lock (_lock) return CanActOnRow && _host.Busy; } }
 
     /// The card's Send Now: steers while a reply runs, else sends now.
     public async Task SendNowFromCard(string id)
@@ -264,7 +372,7 @@ public sealed class ComposerQueue
         lock (_lock)
         {
             item = _items.Find(m => m.Id == id);
-            if (!_host.Busy || _steering.Count > 0 || item == null || !SteerRule.Steerable(item)) item = null;
+            if (item == null || !CanSteer(id)) item = null;
             else _steering.Add(id);
         }
         if (item == null)
@@ -288,21 +396,25 @@ public sealed class ComposerQueue
                 _items.RemoveAll(m => m.Id == id);
                 if (_items.Count == 0) Parked = false;
             }
-            return true;
+            return outcome != SteerOutcome.Unconfirmed;
         }
         finally
         {
             lock (_lock) _steering.Remove(id);
             Changed?.Invoke();
+            if (!_host.Busy) DrainHead();
         }
     }
 
-    /// Typed words steered into the running reply, one after another in typing order. Turned down, they join the
-    /// queue: idle by then → sent now; still busy → the notice; Stop meanwhile → a paused row.
-    public void SteerTyped(string text)
+    /// Typed words steered into the running reply in typing order. If the agent cannot take one,
+    /// keep it inline until it starts, unless Stop intervenes and pauses the queue.
+    public void SteerTyped(string text) => SteerTyped(text, SendMode.Steer);
+
+    private void SteerTyped(string text, SendMode mode, Action? onSteered = null)
     {
-        var local = _host.BeginSteer(text);
         var epoch = Volatile.Read(ref _stopEpoch);
+        var row = new QueuedMessage(NextId(mode), text);
+        var local = _host.BeginTypedSteer(row);
         lock (_lock)
         {
             var previous = _typedSteers;
@@ -311,30 +423,26 @@ public sealed class ComposerQueue
                 await previous;
                 var (outcome, unsupported) = await _host.FinishSteerAsync(local, text);
                 if (unsupported) RedirectUnsupported = true;
+                if (outcome == SteerOutcome.Redirected) onSteered?.Invoke();
                 if (outcome != SteerOutcome.Failed) return;
-                NotTaken(new QueuedMessage(NextId(), text), epoch);
+                NotTaken(row, epoch);
             });
         }
     }
 
-    /// A steer turned down joins the queue: idle by then → sent now; still busy → the notice; Stop meanwhile → a paused row.
+    /// A refusal can arrive after Stop. Add and park the row together so a drain can't take it in between.
     private void NotTaken(QueuedMessage row, int epoch)
     {
-        if (Volatile.Read(ref _stopEpoch) != epoch)
-        {
-            lock (_lock) _items.Add(row);
-            Park();
-            Changed?.Invoke();
-            return;
-        }
+        bool stopped;
         lock (_lock)
         {
             _items.Add(row);
-            Parked = false;
+            stopped = Parked = Volatile.Read(ref _stopEpoch) != epoch;
         }
         Changed?.Invoke();
-        if (_host.Busy) Notice?.Invoke(SteerRule.FailedNotice);
-        else DrainHead();
+        if (stopped) return;
+        if (_host.Busy && !IsInline(row)) Notice?.Invoke(SteerRule.FailedNotice);
+        DrainHead();
     }
 
     // ------------------------------------------------------------------ [WIN-MEMO-SEND-HOST] a memo into the running reply
@@ -345,7 +453,7 @@ public sealed class ComposerQueue
     /// and `row` (the memo as a queue item) joins the queue as turned-down typed words do, so nothing recorded is lost.
     /// Withdrawn by Stop: nothing (the memo is the draft chip already). Returns the chain's step (tests await it).
     public Task SteerStaged(string local, Task<(string? Prompt, bool Withdrawn)> staged, string typed, object payload,
-        Action<bool> taken)
+        Action<bool> taken, Action? onSteered = null)
     {
         var epoch = Volatile.Read(ref _stopEpoch);
         lock (_lock)
@@ -360,7 +468,13 @@ public sealed class ComposerQueue
                 {
                     var (outcome, unsupported) = await _host.FinishSteerAsync(local, prompt);
                     if (unsupported) RedirectUnsupported = true;
-                    if (outcome != SteerOutcome.Failed) { taken(true); return; }
+                    if (outcome == SteerOutcome.Unconfirmed) return; // its bubble and recording were kept by the session
+                    if (outcome != SteerOutcome.Failed)
+                    {
+                        taken(true);
+                        if (outcome == SteerOutcome.Redirected) onSteered?.Invoke();
+                        return;
+                    }
                 }
                 taken(false);
                 NotTaken(new QueuedMessage(NextId(), typed, Payload: payload), epoch);
@@ -376,7 +490,7 @@ public sealed class ComposerQueue
         lock (_lock)
         {
             item = _items.Find(m => m.Id == id);
-            if (item == null) return null;
+            if (item == null || IsSending(id)) return null;
             _items.Remove(item);
             if (_items.Count == 0) Parked = false;
         }
@@ -393,7 +507,7 @@ public sealed class ComposerQueue
         lock (_lock)
         {
             item = _items.Find(m => m.Id == id);
-            if (item == null) return;
+            if (item == null || IsSending(id)) return;
             _items.Remove(item);
             wasHeld = EditingId == id;
             if (wasHeld) EditingId = null;
@@ -420,12 +534,12 @@ public sealed class ComposerQueue
     {
         lock (_lock)
         {
-            if (!Parked && _items.Count == 0) return;
+            if (!Parked && _items.Count == 0 && !_serverHeld) return;
             Parked = false;
         }
-        _ = _host.ResumeServerQueueAsync();
+        if (ServerHeld) _ = ResumeHeldAsync();
         Changed?.Invoke();
-        if (!_host.Busy) DrainHead();
+        DrainHead();
     }
 
     /// A Return in the empty field while idle: the head goes now. Returns whether a message went out.
@@ -445,7 +559,7 @@ public sealed class ComposerQueue
         int count;
         lock (_lock)
         {
-            if (EditingId != null) return EmptyReturn.Nothing;
+            if (EditingId != null || (_items.Count > 0 && IsInline(_items[0]))) return EmptyReturn.Nothing;
             count = _items.Count;
             head = count > 0 ? _items[0] : null;
         }
@@ -453,7 +567,7 @@ public sealed class ComposerQueue
         switch (rule)
         {
             case EmptyReturn.SendNext: SendNextQueued(); break;
-            case EmptyReturn.SendNowHead when head != null: SendNow(head.Id); break;
+            case EmptyReturn.SendNowHead when head != null: _ = SendNowFromCard(head.Id); break;
         }
         return rule;
     }
@@ -466,7 +580,7 @@ public sealed class ComposerQueue
         lock (_lock)
         {
             var item = _items.Find(m => m.Id == id);
-            return item != null && !item.Hidden && item.Display == null && !_steering.Contains(id);
+            return item != null && !item.Hidden && item.Display == null && !IsSending(id);
         }
     }
 
@@ -478,7 +592,7 @@ public sealed class ComposerQueue
         {
             if (EditingId != null && EditingId != id) return null;
             var item = _items.Find(m => m.Id == id);
-            if (item == null || item.Hidden || item.Display != null || _steering.Contains(id)) return null;
+            if (item == null || item.Hidden || item.Display != null || IsSending(id)) return null;
             EditingId = id;
             text = item.Text;
         }

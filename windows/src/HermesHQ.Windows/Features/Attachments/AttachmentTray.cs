@@ -37,8 +37,11 @@ internal sealed class AttachmentTray
     /// The tray's items, in order; tiles are kept by id so a state change redraws only its tile.
     /// Deactivates active ProgressRings before removing tiles from the visual tree (matching UiTree.DeactivateProgressRings)
     /// and isolates per-tile updates so one tile error does not tear down the tray pass.
-    public void Show(IReadOnlyList<DraftAttachment> items)
+    private bool _directImages;
+
+    public void Show(IReadOnlyList<DraftAttachment> items, bool directImages = false)
     {
+        _directImages = directImages;
         var ids = items.Select(a => a.Id).ToHashSet();
         foreach (var gone in _tiles.Keys.Where(id => !ids.Contains(id)).ToList())
         {
@@ -141,7 +144,8 @@ internal sealed class AttachmentTray
                 _ = LoadThumb(a.LocalFile);
             }
             // States drawn on the tile.
-            _face.Opacity = a.Upload is UploadState.Waiting && !a.IsLink ? 0.6 : 1;
+            var waitsForConnection = !a.IsLink && !a.DefersUpload && !(a.Kind == DraftKind.Image && _tray._directImages);
+            _face.Opacity = a.Upload is UploadState.Waiting && waitsForConnection ? 0.6 : 1;
             string? status = null;
             if (a.Upload is UploadState.Uploading u)
             {
@@ -172,7 +176,7 @@ internal sealed class AttachmentTray
                         _overlay.Children.Add(new ProgressRing { IsActive = true, Width = 20, Height = 20 });
                         status = "Preparing";
                         break;
-                    case UploadState.Waiting when !a.IsLink:
+                    case UploadState.Waiting when waitsForConnection:
                         status = "Waiting for connection";
                         break;
                     case UploadState.Failed:

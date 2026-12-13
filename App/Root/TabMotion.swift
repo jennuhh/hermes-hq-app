@@ -298,6 +298,8 @@ enum TabMotion {
         case "key", "key.fill": return .bag   // [passwords-page] Passwords had no motion as a tab (TabMotionTests failed on main)
         case "slider.horizontal.3",
              "checkmark.shield", "checkmark.shield.fill",
+             "questionmark.bubble", "questionmark.bubble.fill",
+             "square.and.arrow.down", "square.and.arrow.down.fill",
              "waveform",
              "cpu", "cpu.fill",
              "globe", "globe.fill",

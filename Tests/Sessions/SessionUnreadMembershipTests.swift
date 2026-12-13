@@ -15,7 +15,8 @@ import Testing
         return SessionStore(client: client, account: .botsTestAccount, cacheDirectory: BotsTest.tempDirectory(), timing: timing)
     }
 
-    nonisolated static func handler(capable: Bool = true, unread: [JSONValue]) -> BotsFakeGatewayClient.RESTHandler {
+    nonisolated static func handler(capable: Bool = true, unread: [JSONValue],
+                                    firstRecentUnread: Bool = false) -> BotsFakeGatewayClient.RESTHandler {
         { method, path, query, _ in
             if path.hasSuffix("/status") { return try JSONValue.object(["sessionUnread": .bool(capable)]).encoded() }
             if path.hasSuffix("/sessions/unread") {
@@ -24,7 +25,8 @@ import Testing
                                              "has_more": .bool(offset + 200 < unread.count)]).encoded()
             }
             if method == "PATCH" { return try JSONValue.object(["ok": true]).encoded() }
-            return try JSONValue.object(["recents": ["sessions": .array((0..<50).map { row("recent-\($0)") })],
+            let recents = (0..<50).map { row("recent-\($0)", unread: $0 == 0 && firstRecentUnread) }
+            return try JSONValue.object(["recents": ["sessions": .array(recents)],
                                          "cron": ["sessions": []], "messaging": ["sessions": []]]).encoded()
         }
     }
@@ -89,6 +91,67 @@ import Testing
             await withCheckedContinuation { waiting.append($0) }
         }
         func release() { open = true; waiting.forEach { $0.resume() }; waiting = [] }
+    }
+
+    @Test(arguments: [true, false])
+    func olderMembershipCannotEraseNewerSidebarUnread(acknowledgedWrite: Bool) async throws {
+        let client = BotsFakeGatewayClient()
+        let gate = Gate()
+        let old = Self.handler(unread: [])
+        client.onREST { method, path, query, body in
+            if path.hasSuffix("/sessions/unread") { await gate.wait() }
+            return try await old(method, path, query, body)
+        }
+        let store = make(client)
+        defer { store.stop() }
+        #expect(await BotsTest.waitUntil { client.restCalls.contains { $0.path.hasSuffix("/sessions/unread") } })
+        if acknowledgedWrite {
+            // The next page confirms our optimistic change exactly, so only the write fence moves.
+            let ticket = store.beginUnreadWrite(true, row: try #require(store.recents.first))
+            store.settleUnreadWrite(ticket, error: nil)
+        }
+        let latest = Self.handler(unread: [], firstRecentUnread: true)
+        client.onREST { method, path, query, body in
+            if path.hasSuffix("/sessions/unread") { throw URLError(.timedOut) }
+            return try await latest(method, path, query, body)
+        }
+        let refresh = Task { await store.refresh() }
+        #expect(await BotsTest.waitUntil {
+            !store.isRefreshing && client.restCalls.filter { $0.path.hasSuffix("/sidebar") }.count == 2
+        })
+        await gate.release()
+        await refresh.value
+        #expect(client.restCalls.filter { $0.path.hasSuffix("/sessions/unread") }.count == 2)
+        #expect(store.recents.first?.unread == true)
+        #expect(store.unreadCount == 1)
+    }
+
+    @Test func blockedMembershipLetsAnotherSidebarReadStartAndCoalescesRefreshes() async {
+        let client = BotsFakeGatewayClient()
+        let gate = Gate()
+        let handler = Self.handler(unread: [Self.row("old", unread: true)])
+        client.onREST { method, path, query, body in
+            if path.hasSuffix("/sessions/unread") { await gate.wait() }
+            return try await handler(method, path, query, body)
+        }
+        let store = make(client)
+        defer { store.stop() }
+        #expect(await BotsTest.waitUntil { client.restCalls.contains { $0.path.hasSuffix("/sessions/unread") } })
+        for _ in 0..<5 {
+            let previous = client.restCalls.filter { $0.path.hasSuffix("/sidebar") }.count
+            store.readInFull()
+            let progressed = await BotsTest.waitUntil {
+                !store.isRefreshing && client.restCalls.filter { $0.path.hasSuffix("/sidebar") }.count > previous
+            }
+            #expect(progressed)
+            if !progressed { break }
+        }
+        #expect(client.restCalls.filter { $0.path.hasSuffix("/sessions/unread") }.count == 1)
+        // Only the initial scan succeeds. Repeated unchanged sidebar reads must let it finish.
+        client.onREST { _, _, _, _ in throw URLError(.timedOut) }
+        await gate.release()
+        #expect(await BotsTest.waitUntil { client.restCalls.filter { $0.path.hasSuffix("/sessions/unread") }.count == 2 })
+        #expect(store.unreadCount == 1)
     }
 
     @Test func olderAddOnKeepsPageOnlyBehavior() async {

@@ -1,4 +1,4 @@
-// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (head beside name, model and skills on their own lines,
+// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (head beside name, model and skills beside or under it,
 // search behind the bar's magnifier, pull to refresh, "N profiles") and a profile's page (facts, SOUL.md, Rename
 // Bot…, Delete Bot…). New Profile is not offered here: Bots › New Bot is the one way to make a bot (D-M9).
 
@@ -73,11 +73,12 @@ struct ProfilesListView: View {
                 .background(Color.hqGroupedPage)
                 .accessibilityIdentifier("profiles.search-miss")
         } else {
+            let entries = rows.map { (row: $0, content: model.rowContent($0)) }
             List { Group {
                 Section {
-                    ForEach(rows) { row in
-                        ProfileRowView(model: model, row: row)
-                            .listRowInsets(EdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(6)))
+                    ForEach(entries, id: \.row.id) { entry in
+                        ProfileRowView(model: model, row: entry.row, content: entry.content)
+                            .listRowInsets(EdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16)))
                     }
                 } footer: { HQSectionFooter {
                     VStack(alignment: .leading, spacing: dp(6)) {
@@ -96,6 +97,7 @@ struct ProfilesListView: View {
                     }
                     .font(Font.hq(.footnote))
                 } }
+                .hqFormGroup(entries.map { ($0.content.title, $0.content.detail) })
             }.hqMacSettingsRowInsets() }
             .listStyle(.insetGrouped)
             .hqMacForm()   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches
@@ -108,79 +110,36 @@ struct ProfilesListView: View {
     }
 }
 
+private extension ProfileRowContent {
+    var detail: String { [model, skills].compactMap { $0 }.joined(separator: " · ") }
+}
+
 struct ProfileRowView: View {
     var model: ProfilesModel
     var row: ProfileRow
-    @Environment(\.dynamicTypeSize) private var typeSize
+    var content: ProfileRowContent
 
     var body: some View {
-        let content = model.rowContent(row)
-        let trailingDetail = [content.model, content.skills].compactMap { $0 }.joined(separator: " · ")
-        HStack(spacing: 0) {
-            Button {
-                model.open(row)
-            } label: {
-                // Uniform row height and avatar size across Bot Profiles at standard sizes; stacks all rows together at AX sizes.
-                Group {
-                    if typeSize.isAccessibilitySize {
-                        HStack(alignment: .center, spacing: dp(12)) {
-                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(40))
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: dp(4)) {
-                                Text(content.title)
-                                    .font(Font.hq(.body))
-                                    .foregroundStyle(Color.hqLabel)
-                                if let model = content.model {
-                                    Text(model)
-                                        .font(Font.hq(.footnote))
-                                        .foregroundStyle(Color.hqLabel2)
-                                }
-                                if let skills = content.skills {
-                                    Text(skills)
-                                        .font(Font.hq(.footnote))
-                                        .foregroundStyle(Color.hqLabel2)
-                                }
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .multilineTextAlignment(.leading)
-                        }
-                        .padding(.vertical, dp(12))
-                    } else {
-                        HStack(alignment: .center, spacing: dp(12)) {
-                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
-                                .accessibilityHidden(true)
-                            Text(content.title)
-                                .font(Font.hq(.body))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(1)
-                                .layoutPriority(1)
-                            Spacer(minLength: 12)
-                            if !trailingDetail.isEmpty {
-                                Text(trailingDetail)
-                                    .font(Font.hq(.footnote))
-                                    .foregroundStyle(Color.hqLabel2)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                        }
-                        .padding(.vertical, dp(8))
-                    }
+        Button {
+            model.open(row)
+        } label: {
+            HStack(spacing: dp(12)) {
+                HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
+                    .accessibilityHidden(true)
+                HQFormRow(value: content.detail, valueFont: Font.hq(.footnote)) {
+                    Text(content.title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                 }
-                .contentShape(Rectangle())
+                SettingsChevron().fixedSize()
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(content.accessibilityLabel)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("profiles.row.\(row.name)")
-
-            // Item 3: every row opens its page by tapping, so every row ends in the same chevron, not a ⋯ on most
-            // rows and a chevron only on the one bot that can't be renamed or deleted. Rename and Delete move to a
-            // long press and a swipe, as on Bots and Sessions; the default bot's menu simply leaves them out.
-            SettingsChevron()   // [mac] Stress test 2026-10-31: the Mac's one quiet chevron (it drew iOS's here)
-                .frame(width: dp(44), height: dp(44))
+            .padding(.vertical, dp(8))
+            .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? nil : 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(content.accessibilityLabel)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("profiles.row.\(row.name)")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if model.canChange(row) {
                 Button(role: .destructive) { model.delete(row, from: model.host) } label: {
@@ -265,11 +224,17 @@ struct ProfileDetailView: View {
                         .accessibilityIdentifier("profiles.detail.model-scope")
                 }
             } }
+            .hqFormGroup([
+                ("Bot ID", row.name),
+                ("Default Model", model.canChangeModel(row) ? model.modelValue(row) : model.modelName(row)),
+                ("Provider", row.provider),
+                ("Skills Installed", !model.isOpenClaw || row.hasSkillCount ? String(row.skillCount) : nil)
+            ])
             Section {
                 link("Instructions", id: "profiles.detail.soul") { model.openSoul(row, from: state.host) }
                 if model.isOpenClaw {
-                    link("Agent Files & Workspace", id: "profiles.detail.openclaw-files") { model.openOpenClawAgentFiles(row, from: state.host) }
-                    link("Skills & Tools", id: "profiles.detail.openclaw-skills") { model.openOpenClawSkills(row, from: state.host) }
+                    link(OpenClawPageTitle.files, id: "profiles.detail.openclaw-files") { model.openOpenClawAgentFiles(row, from: state.host) }
+                    link(OpenClawPageTitle.skills, id: "profiles.detail.openclaw-skills") { model.openOpenClawSkills(row, from: state.host) }
                     link("Dreaming", id: "profiles.detail.openclaw-dreaming") { model.openOpenClawDreaming(row, from: state.host) }
                     link("Memory & Wiki", id: "profiles.detail.openclaw-memory") { model.openOpenClawMemory(row, from: state.host) }
                     link("Memory Import", id: "profiles.detail.openclaw-memory-import") { model.openOpenClawMemoryImport(row, from: state.host) }
@@ -344,29 +309,15 @@ struct ProfileDetailView: View {
     /// A row that pushes a page.
     private func link(_ title: String, id: String, open: @escaping () -> Void) -> some View {
         Button(action: open) {
-            HStack {
-                Text(title).foregroundStyle(Color.hqLabel)
-                Spacer()
-                SettingsChevron()
-            }
-            .contentShape(Rectangle())
+            SettingsDisclosureFace(title: title, systemImage: nil, value: nil)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
     }
 
     private func fact(_ label: String, _ value: String, id: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                Text(label).foregroundStyle(Color.hqLabel)
-                Spacer(minLength: 12)
-                Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
-            }
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text(label).foregroundStyle(Color.hqLabel)
-                Text(value).foregroundStyle(Color.hqLabel2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HQFormRow(value: value) {
+            Text(label).foregroundStyle(Color.hqLabel)
         }
         .font(Font.hq(.body))
         .profileRowPadding()

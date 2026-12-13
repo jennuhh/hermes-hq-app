@@ -17,6 +17,8 @@ final class ShareModel {
     }
 
     private(set) var phase: Phase = .loading
+    private(set) var receiptSaved = false
+    private let completion = ShareCompletion()
     private(set) var items: [SharedItem] = []
     var message = ""
     var selection: String?
@@ -41,6 +43,7 @@ final class ShareModel {
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var speechTimeout: Task<Void, Never>?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var faces: [String: UIImage?] = [:]
     @ObservationIgnored private var release: (@Sendable () -> Void)?
@@ -65,6 +68,7 @@ final class ShareModel {
         if let roster, let store {
             selection = ShareSheetState.selection(bots: bots, remembered: store.lastChoice(account: roster.account))
         }
+        guard !isBlocked else { return }
         let limit = limit
         loading = Task { [weak self, folder] in
             let loaded = await ShareItemLoader.load(inputs, into: folder, limit: limit, picture: { SharePictures.bitmap($0) })
@@ -129,7 +133,7 @@ final class ShareModel {
     }
 
     func send() {
-        guard canSend, let bot = selectedBot, let roster else { return }
+        guard !closed, canSend, let bot = selectedBot, let roster else { return }
         failure = nil
         move(to: .sending(.connecting))
         let request = ShareRequest(bot: bot, message: message, shared: items.compactMap(\.sharedText),
@@ -143,18 +147,20 @@ final class ShareModel {
             do {
                 let result = try await sender.send(request, roster: roster)
                 guard let self, !Task.isCancelled, !self.closed else { return }
-                self.letGo()
+                // Keep the expiring activity through the atomic write and its readback.
+                defer { self.letGo() }
                 self.store?.remember(choice: bot.key, account: roster.account)
-                self.store?.record(ShareSent(id: UUID().uuidString, account: roster.account, session: result.session,
-                                             profile: bot.profile, botName: bot.name, at: Date().timeIntervalSince1970))
+                let receipt = ShareSent(id: UUID().uuidString, account: roster.account, session: result.session,
+                                        profile: bot.profile, botName: bot.name, at: Date().timeIntervalSince1970)
+                self.store?.record(receipt)
+                // record is best effort. Never offer a second send after a confirmed delivery,
+                // even if the app-group note couldn't be saved; leave Done available instead.
+                self.receiptSaved = self.store?.lastSent?.id == receipt.id
                 ShareHaptics.finished(true)
-                UIAccessibility.post(notification: .announcement, argument: ShareSheetState.sent(to: bot.name))
                 self.move(to: .sent(bot.name))
-                try? await Task.sleep(nanoseconds: 900_000_000)
-                self.close(sent: true)
             } catch {
                 guard let self else { return }
-                self.letGo()
+                defer { self.letGo() }
                 guard !Task.isCancelled, !self.closed else { return }
                 let failure = error as? ShareFailure ?? .refused("")
                 if failure == .cancelled { self.move(to: .ready); return }
@@ -172,7 +178,32 @@ final class ShareModel {
         }
     }
 
+    /// Started by the success card, not the network callback. Give SwiftUI a frame to
+    /// present the checkmark; VoiceOver gets its own bounded completion path.
+    func successAppeared() async {
+        guard case .sent(let name) = phase, !closed else { return }
+        try? await Task.sleep(for: .milliseconds(80))
+        guard !Task.isCancelled, !closed else { return }
+        let message = ShareSheetState.sent(to: name)
+        guard completion.present(message, saved: receiptSaved, voiceOver: UIAccessibility.isVoiceOverRunning) else { return }
+        UIAccessibility.post(notification: .announcement, argument: message)
+        guard receiptSaved else { return }
+        guard completion.waitingForSpeech else { finishSuccess(.automatic); return }
+        // A SwiftUI card recreation must not cancel the only fallback for interrupted speech.
+        speechTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.finishSuccess(.automatic)
+        }
+    }
+
+    func finishSuccess(_ trigger: ShareCompletion.Trigger) {
+        guard case .sent = phase, !closed, completion.finish(trigger) else { return }
+        close(sent: true)
+    }
+
     func cancel() {
+        if case .sent = phase { finishSuccess(.done); return }
         loading?.cancel()
         sending?.cancel()
         letGo()
@@ -183,6 +214,7 @@ final class ShareModel {
     func abandon() {
         guard !closed else { return }
         closed = true
+        speechTimeout?.cancel()
         loading?.cancel()
         sending?.cancel()
         letGo()
@@ -192,6 +224,7 @@ final class ShareModel {
     private func close(sent: Bool) {
         guard !closed else { return }
         closed = true
+        speechTimeout?.cancel()
         try? FileManager.default.removeItem(at: folder)
         finish(sent)
     }

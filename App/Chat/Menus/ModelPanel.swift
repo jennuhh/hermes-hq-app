@@ -1082,8 +1082,9 @@ final class ModelPanelView: UIView {
 
     // MARK: Actions
 
-    private func refresh() {
-        guard let next = actions.state() else { return }
+    /// A quick swipe can finish saving after the user opens this panel.
+    func refresh() {
+        guard !closing, let next = actions.state() else { return }
         let switched = next.name != state.name || next.provider != state.provider
         apply(next, animated: true)
         layoutIfNeeded()
@@ -1718,6 +1719,16 @@ final class ThinkingBar: UIControl {
 
     // MARK: The level
 
+    /// A previous write may finish while the next gesture is already moving. In that
+    /// case only change where a cancelled drag returns, leaving the knob under the finger.
+    func reconcileStop(_ index: Int) {
+        if dragging {
+            startStop = index
+        } else if stop != index {
+            setStop(index, animated: true)
+        }
+    }
+
     func setStop(_ index: Int, animated: Bool) {
         let next = max(0, min(index, stops.count - 1))
         let changed = next != stop
@@ -1769,6 +1780,9 @@ final class ThinkingBar: UIControl {
     private var sliding = false
     /// The level when the finger landed: a drag the list or the page takes back puts it back.
     private var startStop = 0
+    /// Pinned quick thinking measures the finger in the window because the card itself moves at the ends.
+    private var pinnedTrackStart: CGFloat?
+    var onTrackOverscroll: ((CGFloat?) -> Void)?
 
     /// The bar keeps a touch it has taken from the list and the card's swipe down: on the bar always, on the words
     /// once the finger goes more sideways than up or down (an upward drag there still scrolls the list).
@@ -1786,13 +1800,18 @@ final class ThinkingBar: UIControl {
         let p = touch.location(in: self)
         startStop = stop
         lastTouch = p
+        if onTrackOverscroll != nil, let window {
+            pinnedTrackStart = convert(CGPoint(x: shape.from, y: shape.barY), to: window).x
+            lastTouch = touch.location(in: window)
+        }
+        rawScrubPosition = position
         travel = .zero
         velocity = 0
         AppLog.trace("thinking", "bar: touch down at level \(stop), drive \(drive.rawValue), draws \(drawsDrive)")
         engage()
         if p.y >= shape.barY - Self.knobSide / 2 - 6 {
             grip = .bar
-            setPosition(fraction(at: p.x))
+            trackTouch(at: lastTouch.x)
         } else {
             grip = .slide
             sliding = false
@@ -1802,26 +1821,32 @@ final class ThinkingBar: UIControl {
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        let p = touch.location(in: self)
+        let p = touch.location(in: pinnedTrackStart == nil ? self : window)
         let dx = p.x - lastTouch.x
         travel.width += dx
         travel.height += p.y - lastTouch.y
         lastTouch = p
         switch grip {
         case .bar:
-            setPosition(fraction(at: p.x))
+            trackTouch(at: p.x)
         case .slide:
             if !sliding {
                 guard abs(travel.width) > 6, abs(travel.width) > abs(travel.height) else { return true }
                 sliding = true
             }
-            setPosition(min(1, max(0, position + dx / max(1, shape.to - shape.from))))
+            let delta = dx / max(1, shape.to - shape.from)
+            if pinnedTrackStart != nil {
+                onTrackOverscroll?(setScrubPosition(rawScrubPosition + delta))
+            } else {
+                setPosition(min(1, max(0, position + delta)))
+            }
         }
         return true
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
         AppLog.trace("thinking", "bar: let go at level \(stop) (from \(startStop))")
+        finishTrackTouch()
         settle()
         sendActions(for: .primaryActionTriggered)
     }
@@ -1829,12 +1854,83 @@ final class ThinkingBar: UIControl {
     /// The list or the page took the touch: the level goes back to where it was.
     override func cancelTracking(with event: UIEvent?) {
         AppLog.trace("thinking", "bar: touch taken away at level \(stop) (back to \(startStop))")
+        finishTrackTouch()
         if stop != startStop {
             stop = startStop
             relabel(animated: true)
             sendActions(for: .valueChanged)
         }
         settle()
+    }
+
+    private func trackTouch(at x: CGFloat) {
+        if let pinnedTrackStart {
+            onTrackOverscroll?(setScrubPosition((x - pinnedTrackStart) / max(1, shape.to - shape.from)))
+        } else {
+            setPosition(fraction(at: x))
+        }
+    }
+
+    private func finishTrackTouch() {
+        guard pinnedTrackStart != nil else { return }
+        pinnedTrackStart = nil
+        onTrackOverscroll?(nil)
+    }
+
+    // MARK: External scrubbing ([quick-thinking])
+
+    private var externalScrubbing = false
+    private var rawScrubPosition: CGFloat = 0
+
+    /// Starts a scrub driven by an external gesture (e.g. swipe-up from the message box), engaging the drive and haptics.
+    func beginExternalScrub() {
+        guard isEnabled, stops.count > 1, !dragging else { return }
+        layoutIfNeeded()
+        startStop = stop
+        velocity = 0
+        externalScrubbing = true
+        rawScrubPosition = position
+        AppLog.trace("thinking", "bar: external scrub began at level \(stop), drive \(drive.rawValue), draws \(drawsDrive)")
+        engage()
+        startLink()
+    }
+
+    /// Advances the knob by a horizontal finger delta from the external gesture, starting from the current level so the
+    /// knob never jolts to the finger's absolute x coordinate on reveal.
+    /// Returns signed travel beyond the track, in fractions of the external sweep.
+    @discardableResult
+    func scrubExternal(byDeltaX dx: CGFloat) -> CGFloat {
+        guard externalScrubbing, isEnabled, stops.count > 1 else { return 0 }
+        let span = max(1, (shape.to - shape.from) * 0.65)
+        let overscroll = setScrubPosition(rawScrubPosition + dx / span)
+        if link == nil { draw() }
+        return overscroll
+    }
+
+    private func setScrubPosition(_ raw: CGFloat) -> CGFloat {
+        rawScrubPosition = raw
+        let clamped = min(1, max(0, raw))
+        setPosition(clamped)
+        return raw - clamped
+    }
+
+    /// Finishes an external scrub: commits the level (triggering `.primaryActionTriggered`) or reverts to `startStop`.
+    func endExternalScrub(commit: Bool) {
+        guard externalScrubbing else { return }
+        externalScrubbing = false
+        if commit {
+            AppLog.trace("thinking", "bar: external scrub committed at level \(stop) (from \(startStop))")
+            settle(snap: stop != startStop)
+            sendActions(for: .primaryActionTriggered)
+        } else {
+            AppLog.trace("thinking", "bar: external scrub ended without commit at level \(stop) (back to \(startStop))")
+            if stop != startStop {
+                stop = startStop
+                relabel(animated: true)
+                sendActions(for: .valueChanged)
+            }
+            settle()
+        }
     }
 
     /// A finger on the bar: the drive starts, its first beat at once.
@@ -1846,12 +1942,12 @@ final class ThinkingBar: UIControl {
         rev?.begin()
     }
 
-    private func settle() {
+    private func settle(snap: Bool = false) {
         dragging = false
         if script?.dropsOnLift == true { rev?.dropOut() }
         rev?.end()
         target = stopPosition(stop)
-        if HQMotion.reduced || link == nil {
+        if snap || HQMotion.reduced || link == nil {
             position = target
             draw()
         }
@@ -1892,6 +1988,7 @@ final class ThinkingBar: UIControl {
     override func accessibilityDecrement() { step(-1) }
 
     private func step(_ by: Int) {
+        guard isEnabled else { return }
         let next = max(0, min(stops.count - 1, stop + by))
         guard next != stop else { return }
         setStop(next, animated: true)
@@ -1985,11 +2082,11 @@ final class ThinkingBar: UIControl {
         position = 0
         velocity = 0
         setNeedsLayout()
-        let goal = target
         target = 0
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, window != nil, !dragging else { return }
-            target = goal
+            guard let self, window != nil, !dragging, target == 0 else { return }
+            // An in-flight swipe can roll back while the opening animation is waiting.
+            target = stopPosition(stop)
             energy = 1
             filling = true
             startLink()

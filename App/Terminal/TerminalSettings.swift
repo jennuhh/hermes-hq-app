@@ -4,6 +4,7 @@
 // has ended), with the names given to the tabs.
 
 import CoreText
+import CryptoKit
 import LocalAuthentication
 import SwiftTerm
 import UIKit
@@ -76,10 +77,11 @@ import UIKit
     }
 
     static func font(size chosen: CGFloat = fontSize, face: Face = TerminalSettings.face, bold: Bool = false) -> UIFont {
-        if face == .hack { registerHack() }
+        if face == .hack { _ = hack.start() }
         // [mac-idiom] The chosen size is kept in design points: 16 is still Terminal.app's 12 on the Mac's screen.
         let size = chosen * MacIdiom.design
-        if let names = face.names, let font = UIFont(name: bold ? names.bold : names.regular, size: size) { return font }
+        if face != .hack || hack.ready,
+           let names = face.names, let font = UIFont(name: bold ? names.bold : names.regular, size: size) { return font }
         return .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)   // a11y-font-ok: terminal font follows user-configured point size
     }
 
@@ -87,50 +89,116 @@ import UIKit
     /// Hack gets its own bold by name (the app has no Hack italic: italic text stays upright).
     static func applyFont(to view: TerminalView, size: CGFloat = fontSize) {
         let normal = font(size: size)
-        guard face == .hack else { view.font = normal; return }
+        if face != .hack || !hack.ready {
+            if view.font != normal { view.font = normal }
+            guard face == .hack else { return }
+            guard let pending = hack.start() else { return }
+            Task { [weak view] in
+                await pending.value
+                guard !Task.isCancelled, let view, face == .hack, view.font == normal, hack.ready else { return }
+                applyFont(to: view, size: size)
+            }
+            return
+        }
         let bold = font(size: size, bold: true)
+        guard normal.fontName == Face.hack.names?.regular, bold.fontName == Face.hack.names?.bold else {
+            view.font = font(size: size, face: .system)
+            hack.invalidate()
+            return
+        }
+        if appliedHack.object(forKey: view) == normal, view.font == normal { return }
         view.setFonts(normal: normal, bold: bold, italic: normal, boldItalic: bold)
+        appliedHack.setObject(normal, forKey: view)
     }
 
-    private static var hackRegistered = false
+    private static let appliedHack = NSMapTable<TerminalView, UIFont>.weakToStrongObjects()
+    private static let hack = HackPreparation()
 
-    /// Hack is registered for this run the first time it is asked for, not at launch. Shipped LZMA-compressed
-    /// (`.ttf.lzma`, ~1.4 MB a face instead of 2.8 MB) and unpacked once into Caches on first use.
-    private static func registerHack() {
-        guard !hackRegistered else { return }
-        hackRegistered = true
-        for name in ["HackNerdFontMono-Regular", "HackNerdFontMono-Bold"] {
-            guard let url = resolvedHackFontURL(named: name) else {
-                AppLog.note("terminal", "font \(name) is missing from the app")
-                continue
+    /// One shared attempt. Only success sticks; a later request can retry a failed cold load.
+    @MainActor final class HackPreparation {
+        private(set) var ready = false
+        private var pending: Task<Void, Never>?
+        private let load: @Sendable () -> Bool
+
+        init(load: @escaping @Sendable () -> Bool = { TerminalSettings.registerHack() }) {
+            self.load = load
+        }
+
+        func invalidate() { ready = false }
+
+        func start() -> Task<Void, Never>? {
+            guard !ready else { return nil }
+            if let pending { return pending }
+            let worker = Task.detached(priority: .userInitiated, operation: load)
+            let task = Task { [self] in
+                let registered = await worker.value
+                if registered, let names = Face.hack.names {
+                    ready = [names.regular, names.bold].allSatisfy { UIFont(name: $0, size: 13)?.fontName == $0 }
+                }
+                pending = nil
             }
-            var error: Unmanaged<CFError>?
-            if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error) {
-                AppLog.note("terminal", "font \(name) didn't register: \(error?.takeRetainedValue().localizedDescription ?? "unknown")")
-            }
+            pending = task
+            return task
         }
     }
 
-    private static func resolvedHackFontURL(named name: String) -> URL? {
-        if let rawURL = Bundle.main.url(forResource: name, withExtension: "ttf") { return rawURL }
+    static func prepareFont(_ face: Face) async {
+        if face == .hack { await prepareHack() }
+    }
+
+    static func prepareHack() async {
+        await hack.start()?.value
+    }
+
+    /// Check the exact PostScript name: Core Text silently substitutes an available face for an unknown one.
+    nonisolated private static func registerHack() -> Bool {
+        for weight in ["Regular", "Bold"] {
+            let expected = "HackNFM-\(weight)"
+            func available() -> Bool {
+                CTFontCopyPostScriptName(CTFontCreateWithName(expected as CFString, 13, nil)) as String == expected
+            }
+            if available() { continue } // A previous attempt may have registered only the regular face.
+            guard installHackFace(weight: weight, register: { url in
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+                return available()
+            }) else {
+                AppLog.note("terminal", "could not register \(expected)")
+                return false
+            }
+        }
+        return true
+    }
+
+    nonisolated static func installHackFace(weight: String, cacheDirectory: URL? = nil,
+                                            register: (URL) -> Bool) -> Bool {
+        let name = "HackNerdFontMono-\(weight)"
+        if let raw = Bundle.main.url(forResource: name, withExtension: "ttf") { return register(raw) }
         guard let lzmaURL = Bundle.main.url(forResource: "\(name).ttf", withExtension: "lzma"),
-              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        else { return nil }
-        let dir = caches.appendingPathComponent("HQFonts", isDirectory: true)
+              let caches = cacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        else { return false }
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+        let dir = caches.appendingPathComponent("HQFonts/v2-\(build)", isDirectory: true)
         let cached = dir.appendingPathComponent("\(name).ttf")
-        if let size = (try? cached.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 1_000_000 {
-            return cached
-        }
+        // A truncated or bit-flipped font can still be megabytes long. Hash only on the worker;
+        // these are the unpacked App/Resources/Fonts files. New assets still work on a cache miss.
+        let digest = weight == "Regular"
+            ? "e5aeb58577a8acf2b42083e4a07ce48bd53116fdd868636403cadb5b547351be"
+            : "7c2c76c26ff80fb546798b204ae519335573417c969eb3142d202298722d3832"
+        if let data = try? Data(contentsOf: cached, options: .mappedIfSafe),
+           SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest,
+           register(cached) { return true }
+        try? FileManager.default.removeItem(at: cached)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let compressed = try Data(contentsOf: lzmaURL, options: .mappedIfSafe)
             let raw = try (compressed as NSData).decompressed(using: .lzma) as Data
             try raw.write(to: cached, options: .atomic)
-            return cached
+            if register(cached) { return true }
+            try? FileManager.default.removeItem(at: cached)
         } catch {
             AppLog.note("terminal", "font \(name) didn't decompress: \(error.localizedDescription)")
-            return nil
         }
+        return false
     }
 
     // MARK: The shells

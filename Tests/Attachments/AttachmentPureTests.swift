@@ -320,6 +320,47 @@ struct MarkdownMediaTests {
         return refs
     }
 
+    @Test func sandboxResultsUseTheChatViewer() throws {
+        let source = "sandbox:/mnt/data/chart%20%231+2.png"
+        let expected = "/mnt/data/chart #1+2.png"
+        for markdown in ["[Download the chart](\(source))", "![Chart](\(source))", "MEDIA:\(source)"] {
+            let items = try #require(refs(markdown))
+            #expect(items.count == 1)
+            let ref = try #require(items.first)
+            #expect(ref.kind == .image)
+            #expect(ref.attachment.source == .gateway(path: expected))
+            #expect(ref.attachment.name == "chart #1+2.png")
+            let link = try #require(MarkdownMedia.linkURL(ref))
+            #expect(MarkdownMedia.ref(fromLink: link)?.attachment.gatewayPath == expected)
+        }
+        let file = try #require(refs("[Get the report](SANDBOX:///tmp/one%2520two.pdf)")?.first)
+        #expect(file.kind == .file)
+        #expect(file.attachment.gatewayPath == "/tmp/one%20two.pdf")
+        let rendered = MarkdownRenderer.render("Here is [the chart](\(source)) for review.", style: style)
+        guard case .text(let text)? = rendered.blocks.first else { Issue.record("Expected an inline link"); return }
+        let range = (text.string as NSString).range(of: "the chart")
+        try #require(range.location != NSNotFound)
+        let url = try #require(text.attribute(.chatLink, at: range.location, effectiveRange: nil) as? URL)
+        #expect(url.absoluteString.hasPrefix("#media:"))
+        #expect(MarkdownMedia.ref(fromLink: url)?.attachment.gatewayPath == expected)
+        #expect(MarkdownMedia.ref(fromLink: URL(string: source)!)?.attachment.gatewayPath == expected)
+    }
+
+    @Test func sandboxRequiresAnUnambiguousGatewayPath() {
+        for raw in ["sandbox:", "sandbox:/", "sandbox:result.png", "sandbox://files.example.com/a.png",
+                    "sandbox:////host/a.png", "sandbox:/tmp//x.png", "sandbox:/tmp/", "sandbox:/tmp/./a",
+                    "sandbox:/tmp/../other", "sandbox:/tmp/%2e%2E/x.png", "sandbox:/tmp/%2fa",
+                    "sandbox:/tmp%5Cx.png", "sandbox:/tmp/x%00.png", "sandbox:/tmp/x%0A.png", "sandbox:/tmp/a%XX",
+                    "sandbox:/https://example.com/chart.png", "sandbox:/tmp/a.png?q=1", "sandbox:/tmp/a.png#x"] {
+            #expect(MarkdownMedia.ref(destination: raw, title: "Result", image: false) == nil, "\(raw)")
+            #expect(MarkdownMedia.ref(destination: raw, title: "Result", image: true) == nil, "\(raw)")
+            #expect(refs("[Get](\(raw))") == nil, "\(raw)")
+            let output = MarkdownRenderer.render("[Get](\(raw)) here.", style: style)
+            guard case .text(let text)? = output.blocks.first else { Issue.record("Expected plain text"); continue }
+            #expect(text.attribute(.chatLink, at: 0, effectiveRange: nil) == nil, "\(raw)")
+        }
+    }
+
     @Test func mediaAloneIsABlock() throws {
         let block = try #require(refs("MEDIA:/fixture/media/result.png"))
         #expect(block.count == 1)

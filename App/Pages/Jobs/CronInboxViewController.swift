@@ -142,10 +142,7 @@ private struct CronInboxRow: View {
                     if item.running {
                         Text("Running")
                             .font(Font.hq(.caption2, weight: .semibold))
-                            .foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, dp(6))
-                            .padding(.vertical, dp(2))
-                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
+                            .foregroundStyle(Color.hqLabel2)
                     }
                     Spacer(minLength: 4)
                     if !timeLabel.isEmpty {

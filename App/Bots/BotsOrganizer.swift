@@ -128,9 +128,13 @@ import UIKit
                                    // [macpass] A Mac item that opens a picker to finish ends in "…".
                                    .action(DeviceWord.isMac ? "Change Face…" : "Change Face", "face.smiling") { [weak self] in self?.openInfo(bot, start: .face) }]
         if let item = BotMenuHooks.item(.newChat, bot, host) { info.append(item) }
-        // [chats-under] Sessions with this bot's chip picked (tester, 2026-11-08). A hidden bot has no chip.
-        if !bot.hidden, BotsViewController.sessionsListed {   // [Mac UI check 2026-11-13] not while Sessions is hidden
-            var view = BotMenuNode.action("View Sessions", "bubble.left.and.bubble.right") { [weak self] in self?.host?.openAllChats(of: bot.id) }
+        if !bot.hidden, host.canOpenChats {
+            let account = services.account?.id
+            let label = host.usesChatDrawer ? "View Chats" : "View Sessions"
+            var view = BotMenuNode.action(label, "bubble.left.and.bubble.right") { [weak self] in
+                guard self?.services.account?.id == account else { return }
+                self?.host?.openAllChats(of: bot.id)
+            }
             view.identifier = "bot-menu.view-sessions"
             info.append(view)
         }
@@ -252,7 +256,7 @@ import UIKit
     func contextMenu(for bot: Bot) -> UIContextMenuConfiguration {
         UIContextMenuConfiguration(identifier: bot.id as NSString, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            return BotMenuNode.uiMenu(self.menuNodes(for: bot), title: bot.name).menu
+            return BotMenuNode.uiMenu(self.menuNodes(for: bot), title: self.host?.actionName(for: bot) ?? bot.name).menu
         }
     }
 
@@ -305,7 +309,7 @@ import UIKit
             done(true)
             RowMoreMenu.afterSwipe { [weak self] in
                 guard let self, let host = self.host else { return }
-                BotMoreSheet.open(self.menuNodes(for: bot), title: bot.name, from: host, row: host.cellView(for: bot.id))
+                BotMoreSheet.open(self.menuNodes(for: bot), title: host.actionName(for: bot), from: host, row: host.cellView(for: bot.id))
             }
         }
         more.image = UIImage(systemName: "ellipsis.circle.fill")

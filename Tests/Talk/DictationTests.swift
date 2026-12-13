@@ -46,6 +46,8 @@ import UIKit
 struct DictationTests {
     final class Seen {
         var words: [String] = []
+        // Synthetic scene and audio events must never reach UIKit or other running controllers.
+        let events = NotificationCenter()
         var notices: [(scope: String, notice: MemoNotice)] = []
         var transcribed: [DictationTake] = []
     }
@@ -55,7 +57,11 @@ struct DictationTests {
         KeepAwake.reset()
         AudioSessionCoordinator.shared.reset()
         let seen = Seen()
-        let dictation = DictationController()
+        let dictation = DictationController(eventCenter: seen.events)
+        // Exercise gateway STT unless the test explicitly supplies a live listener.
+        dictation.canListenLocally = { false }
+        dictation.makeWords = { _ in nil }
+        dictation.tapsMicrophone = false
         dictation.makeRecorder = { recorder }
         dictation.loadConfig = { _ in config }
         dictation.transcribe = { _, take in
@@ -160,20 +166,20 @@ struct DictationTests {
         dictation.done()
         #expect(await waitUntil { seen.notices.count == 1 })
         #expect(seen.words.isEmpty)
-        #expect(seen.notices[0].scope == chat.memoScope)
-        #expect(seen.notices[0].notice == MemoNotice(tone: .warning, title: "No Speech Detected", message: "Try recording again.", action: .retryDictation))
-        #expect(seen.notices[0].notice.actionTitle == "Try Again")
+        #expect(seen.notices.first?.scope == chat.memoScope)
+        #expect(seen.notices.first?.notice == MemoNotice(tone: .warning, title: "No Speech Detected", message: "Try recording again.", action: .retryDictation))
+        #expect(seen.notices.first?.notice.actionTitle == "Try Again")
         #expect(!dictation.isActive)
     }
 
-    @Test func aFailedTranscriptionShowsTheGatewaysReasonWithTryAgain() async {
+    @Test func aFailedTranscriptionShowsTheGatewaysReasonWithTryAgain() async throws {
         let failure = VoiceFailure(reason: "No speech-to-text provider is set up.", detail: "HTTP 503")
         let (dictation, recorder, seen) = make(result: .failure(failure))
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { dictation.phase == .recording })
         dictation.done()
         #expect(await waitUntil { seen.notices.count == 1 })
-        let notice = seen.notices[0].notice
+        let notice = try #require(seen.notices.first?.notice)
         #expect(notice.title == "Voice Transcription Failed")
         // A missing provider reads plainly; the gateway's words stay behind the details (VoicePlainWords).
         #expect(notice.message == VoicePlainWords.transcriptionNotSetUp)
@@ -186,14 +192,14 @@ struct DictationTests {
         #expect(!KeepAwake.isHeld(.dictation))
     }
 
-    @Test func speechToTextOffNeverTouchesTheMicrophone() async {
+    @Test func speechToTextOffNeverTouchesTheMicrophone() async throws {
         var config = TalkConfig()
         config.sttEnabled = false
         let (dictation, recorder, seen) = make(config: config)
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { seen.notices.count == 1 })
         #expect(recorder.began == 0)
-        let notice = seen.notices[0].notice
+        let notice = try #require(seen.notices.first?.notice)
         #expect(notice.title == "Voice Unavailable")
         #expect(notice.message == "Speech to Text is off on your gateway. Turn it on in Settings › Voice › Speech to Text, then try again.")
         #expect(notice.action == .voiceSettings)
@@ -201,17 +207,18 @@ struct DictationTests {
         #expect(!KeepAwake.isHeld(.dictation))
     }
 
-    @Test func microphoneAccessOffShowsTheSettingsCard() async {
+    @Test func microphoneAccessOffShowsTheSettingsCard() async throws {
         let recorder = FakeDictationRecorder()
         recorder.beginError = .denied
         let (dictation, _, seen) = make(recorder: recorder)
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { seen.notices.count == 1 })
-        let notice = seen.notices[0].notice
+        let notice = try #require(seen.notices.first?.notice)
+        let settings = DeviceWord.isMac ? "System Settings" : "Settings"
         #expect(notice.title == "Microphone Access Is Off")
-        #expect(notice.message == "Turn on Microphone for \(MemoNotice.appName) in Settings to dictate.")
+        #expect(notice.message == "Turn on Microphone for \(MemoNotice.appName) in \(settings) to dictate.")
         #expect(notice.action == .openSettings)
-        #expect(DictationController.microphoneOff(app: "HQ").message == "Turn on Microphone for HQ in Settings to dictate.")
+        #expect(DictationController.microphoneOff(app: "HQ").message == "Turn on Microphone for HQ in \(settings) to dictate.")
         #expect(!dictation.isActive)
         #expect(!KeepAwake.isHeld(.dictation))
     }
@@ -222,7 +229,7 @@ struct DictationTests {
         let (dictation, _, seen) = make(recorder: recorder)
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { seen.notices.count == 1 })
-        #expect(seen.notices[0].notice == MemoNotice(tone: .error, title: "Voice Recording Failed", message: "The microphone did not start recording."))
+        #expect(seen.notices.first?.notice == MemoNotice(tone: .error, title: "Voice Recording Failed", message: "The microphone did not start recording."))
         #expect(!dictation.isActive)
     }
 
@@ -234,7 +241,7 @@ struct DictationTests {
         #expect(await waitUntil { dictation.phase == .recording })
         dictation.done()
         #expect(await waitUntil { seen.notices.count == 1 })
-        #expect(seen.notices[0].notice.title == "Voice Recording Failed")
+        #expect(seen.notices.first?.notice.title == "Voice Recording Failed")
         #expect(seen.transcribed.isEmpty)
     }
 
@@ -296,7 +303,7 @@ struct DictationTests {
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { dictation.phase == .recording })
         // [#602] Switching to another app keeps an active dictation recording running.
-        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: nil)
+        seen.events.post(name: UIScene.didEnterBackgroundNotification, object: nil)
         try? await Task.sleep(for: .milliseconds(60))
         #expect(dictation.phase == .recording && dictation.isActive)
         #expect(recorder.cancelled == 0)
@@ -308,12 +315,12 @@ struct DictationTests {
         // An audio interruption (phone call / Siri) still cancels cleanly without a card.
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { dictation.phase == .recording })
-        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+        seen.events.post(name: AVAudioSession.interruptionNotification, object: nil,
                                         userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
         #expect(await waitUntil { !dictation.isActive })
         #expect(recorder.cancelled == 1)
         // The interruption ending starts nothing.
-        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+        seen.events.post(name: AVAudioSession.interruptionNotification, object: nil,
                                         userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
         try? await Task.sleep(for: .milliseconds(80))
         #expect(!dictation.isActive)
@@ -329,10 +336,12 @@ struct DictationTests {
         try? await Task.sleep(for: .milliseconds(500))
         #expect(!dictation.startingShown, "a quick start never flashes Starting…")
         dictation.cancel()
-        // The voice settings take a while to come back from the gateway.
+        // Hold the gateway response until the delayed indicator has actually appeared.
+        let (responses, gate) = AsyncStream<Void>.makeStream()
         let config = dictation.loadConfig
         dictation.loadConfig = { chat in
-            try? await Task.sleep(for: .milliseconds(900))
+            var response = responses.makeAsyncIterator()
+            _ = await response.next()
             return await config(chat)
         }
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
@@ -340,6 +349,7 @@ struct DictationTests {
         #expect(await waitUntil { dictation.startingShown })
         #expect(dictation.phase == .starting)
         #expect(DictationController.spoken(phase: .starting, elapsed: 0) == "Starting dictation")
+        gate.finish()
         #expect(await waitUntil(timeout: .seconds(3)) { dictation.phase == .recording })
         dictation.cancel()
         #expect(!dictation.startingShown)
@@ -354,9 +364,9 @@ struct DictationTests {
         dictation.done()
         #expect(dictation.phase == .transcribing)
         // Done was tapped: the microphone is finished with, so neither throws the words away.
-        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+        seen.events.post(name: AVAudioSession.interruptionNotification, object: nil,
                                         userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
-        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: nil)
+        seen.events.post(name: UIScene.didEnterBackgroundNotification, object: nil)
         #expect(dictation.phase == .transcribing)
         #expect(await waitUntil { seen.words == ["Buy oat milk"] })
         #expect(recorder.cancelled == cancelled)
@@ -441,7 +451,7 @@ struct DictationTests {
         #expect(DictationController.clock(-3) == "0:00")
         #expect(DictationController.clock(.nan) == "0:00")
         #expect(DictationController.spoken(phase: .recording, elapsed: 7) == "Dictating, 0:07")
-        #expect(DictationController.spoken(phase: .transcribing, elapsed: 7) == "Transcribing")
+        #expect(DictationController.spoken(phase: .transcribing, elapsed: 7) == "Finishing")
         // The last ten seconds count down (it had stopped at the limit with no warning).
         #expect(DictationController.secondsLeft(elapsed: 109.9, limit: 120) == nil)
         #expect(DictationController.secondsLeft(elapsed: 110, limit: 120) == 10)
@@ -495,9 +505,9 @@ struct DictationTests {
         #expect(status?.accessibilityLabel == "Dictating, 0:07")
         #expect(status?.isAccessibilityElement == true)
         #expect(cancel?.accessibilityLabel == "Cancel dictation")
-        #expect(cancel?.frame.width == 44 && cancel?.frame.height == 44)
+        #expect(cancel?.frame.width == dp(44) && cancel?.frame.height == dp(44))
         #expect(done?.isHidden == false)
-        #expect((done?.frame.width ?? 0) >= 44 && done?.frame.height == 44)
+        #expect((done?.frame.width ?? 0) >= 44 && done?.frame.height == dp(44))
         #expect(row.accessibilityElements?.count == 3)
         var tapped = ""
         row.onCancel = { tapped += "cancel" }
@@ -507,7 +517,7 @@ struct DictationTests {
         #expect(tapped == "canceldone")
         row.show(phase: .transcribing, elapsed: 7.4, level: 0.5)
         row.layoutIfNeeded()
-        #expect(status?.accessibilityLabel == "Transcribing")
+        #expect(status?.accessibilityLabel == "Finishing")
         // Nothing left for Done to do; ✕ still cancels.
         #expect(done?.isHidden == true)
         #expect(row.accessibilityElements?.count == 2)
@@ -525,10 +535,10 @@ struct DictationTests {
         }
         let status = find("dictation.status", in: row), done = find("dictation.done", in: row), cancel = find("dictation.cancel", in: row)
         #expect(status?.accessibilityLabel == "Dictating, 0:12")
-        #expect(cancel?.frame.width == 44 && cancel?.frame.height == 44)
+        #expect(cancel?.frame.width == dp(44) && cancel?.frame.height == dp(44))
         #expect(done?.isHidden == false, "Stop (■) stays visible at AX sizes because primary is Send (↑)")
         #expect(done?.accessibilityLabel == "Stop Dictation")
-        #expect(done?.frame.width == 44 && done?.frame.height == 44)
+        #expect(done?.frame.width == dp(44) && done?.frame.height == dp(44))
         #expect(row.accessibilityElements?.count == 3)
 
         var tapped = ""
@@ -540,7 +550,7 @@ struct DictationTests {
 
         row.show(phase: .transcribing, elapsed: 12.4, level: 0)
         row.layoutIfNeeded()
-        #expect(status?.accessibilityLabel == "Transcribing")
+        #expect(status?.accessibilityLabel == "Finishing")
         #expect(done?.isHidden == true)
         #expect(row.accessibilityElements?.count == 2)
     }
@@ -576,7 +586,6 @@ struct DictationTests {
             return config
         }
         dictation.canListenLocally = { true }
-        dictation.tapsMicrophone = false
         dictation.makeWords = { ScriptedLiveWords(script: "Instant local words", onText: $0) }
 
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
@@ -598,7 +607,6 @@ struct DictationTests {
             return config
         }
         fallback.canListenLocally = { true }
-        fallback.tapsMicrophone = false
         fallback.makeWords = { _ in CountingListener(words: "  ") }
         fallback.start(in: FakeTalkChat()) { fallbackSeen.words.append($0) }
         #expect(await waitUntil { fallback.phase == .recording })
@@ -606,13 +614,12 @@ struct DictationTests {
         fallback.done()
         #expect(await waitUntil { fallbackSeen.notices.count == 1 })
         #expect(fallbackLoads == 1)
-        #expect(fallbackSeen.notices[0].notice == DictationController.speechToTextOff)
+        #expect(fallbackSeen.notices.first?.notice == DictationController.speechToTextOff)
         #expect(fallbackSeen.transcribed.isEmpty)
     }
 
     @Test func callInterruptionPreservesAlreadyHeardLiveWordsWithoutSending() async {
         let (dictation, recorder, seen) = make()
-        dictation.tapsMicrophone = false
         dictation.makeWords = { ScriptedLiveWords(script: "Don't lose these words", onText: $0) }
         var sent: [String] = []
         dictation.start(in: FakeTalkChat(), onSend: { sent.append($0) }, deliver: { seen.words.append($0) })
@@ -620,7 +627,7 @@ struct DictationTests {
         #expect(await waitUntil(timeout: .seconds(3)) { !dictation.words.whole.isEmpty })
         let expected = dictation.words.whole.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+        seen.events.post(name: AVAudioSession.interruptionNotification, object: nil,
                                         userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
         #expect(await waitUntil { !dictation.isActive })
         #expect(recorder.cancelled == 1)
@@ -658,7 +665,6 @@ struct DictationTests {
 
     @Test func theWordsHeardHereAreTypedWithoutTheGateway() async {
         let (dictation, recorder, seen) = make()
-        dictation.tapsMicrophone = false
         dictation.makeWords = { ScriptedLiveWords(script: "Add a caption to this photo", onText: $0) }
         final class Shown { var words: [LiveWordsText] = [] }
         let shown = Shown()
@@ -686,7 +692,6 @@ struct DictationTests {
     /// typed into the message box: the recording is not sent to be transcribed again.
     @Test func hermesLiveWordsAreTypedWithoutASecondTranscription() async {
         let (dictation, _, seen) = make()
-        dictation.tapsMicrophone = false
         let socket = ScriptedWordsSocket { frame, socket in
             if frame == .text(GatewayWordsWire.endFrame) { socket.say(#"{"type":"final","transcript":"Sprawdź logi z deploymentu.","provider":"fixture"}"#) }
         }
@@ -708,10 +713,78 @@ struct DictationTests {
         #expect(seen.notices.isEmpty)
     }
 
+    @Test func cancelDuringGatewayFinishClearsPreviewAndDropsLateSend() async {
+        let (dictation, _, seen) = make()
+        let socket = ScriptedWordsSocket()
+        dictation.makeWords = { GatewayLiveWords(link: GatewayWordsLink(key: "a|ivy") { socket }, onText: $0) }
+        dictation.start(in: FakeTalkChat(), onSend: { seen.words.append($0) }) { seen.words.append($0) }
+        #expect(await waitUntil { dictation.phase == .recording })
+        socket.say(#"{"type":"partial","text":"not final"}"#)
+        #expect(await waitUntil { dictation.words.whole == "not final" })
+        dictation.send()
+        #expect(await waitUntil { socket.texts.contains(GatewayWordsWire.endFrame) })
+        #expect(dictation.heardRow?.words.pending == "not final")
+        dictation.cancel()
+        socket.say(#"{"type":"final","transcript":"too late","provider":"fixture"}"#)
+        #expect(await waitUntil { socket.closed })
+        #expect(dictation.heardRow == nil && seen.words.isEmpty && seen.transcribed.isEmpty)
+    }
+
+    @Test func lateSendRejectsChangedSessionOrTrayEvenWhenTextMatches() async {
+        for changeSession in [false, true] {
+            let (dictation, _, seen) = make()
+            let chat = FakeTalkChat()
+            let field = UITextView()
+            field.text = "unchanged"
+            let client = FakeTransferClient()
+            let center = AttachmentCenter(account: client.account, client: client)
+            let draft = DictationDraft(field)
+            draft.observeTray(center, scope: chat.memoScope)
+            dictation.transcribe = { _, _ in .success("late") }
+            dictation.start(in: chat, draft: draft, onSend: { seen.words.append($0) }) { seen.words.append($0) }
+            #expect(await waitUntil { dictation.phase == .recording })
+            dictation.send()
+            if changeSession {
+                chat.storedSessionId = "other"
+            } else {
+                let link = DraftAttachment(id: "link", kind: .link, name: "url", localFile: "", byteSize: 0,
+                    pixelWidth: nil, pixelHeight: nil, typeIdentifier: "public.url",
+                    upload: .uploaded(path: "https://example.org", folder: ""), refText: "@url:https://example.org")
+                center.add(link, scope: chat.memoScope, profile: chat.profile)
+                center.remove(link.id, scope: chat.memoScope)
+            }
+            #expect(await waitUntil { !dictation.isActive })
+            #expect(seen.words.isEmpty && field.text == "unchanged")
+            #expect(dictation.delivered == 0)
+        }
+    }
+
+    @Test func delayedFinalCannotSendOrReplaceAnEditedDraft() async {
+        let (dictation, _, seen) = make()
+        let socket = ScriptedWordsSocket()
+        dictation.makeWords = { GatewayLiveWords(link: GatewayWordsLink(key: "a|ivy") { socket }, onText: $0) }
+        let field = UITextView()
+        field.text = "draft"
+        let draft = DictationDraft(field)
+        dictation.start(in: FakeTalkChat(), draft: draft, onSend: { seen.words.append($0) }) { seen.words.append($0) }
+        #expect(await waitUntil { dictation.phase == .recording })
+        socket.say(#"{"type":"partial","text":"in progress"}"#)
+        #expect(await waitUntil { dictation.words.whole == "in progress" })
+        dictation.send()
+        #expect(await waitUntil { socket.texts.contains(GatewayWordsWire.endFrame) })
+        #expect(dictation.heardRow?.words.whole == "in progress")
+        #expect(seen.words.isEmpty)
+        field.textStorage.append(NSAttributedString(string: "!"))
+        field.textStorage.deleteCharacters(in: NSRange(location: 5, length: 1))
+        #expect(!draft.unchanged)
+        socket.say(#"{"type":"final","transcript":"complete","provider":"fixture"}"#)
+        #expect(await waitUntil { !dictation.isActive })
+        #expect(seen.words.isEmpty && field.text == "draft")
+    }
+
     /// The stream stopped: the recording goes to be transcribed after Stop.
     @Test func aFailedStreamLeavesTheDictationToBeTranscribedAfterStop() async {
         let (dictation, _, seen) = make()
-        dictation.tapsMicrophone = false
         let socket = ScriptedWordsSocket()
         socket.say(#"{"type":"error","message":"no live STT for the configured provider"}"#)
         dictation.makeWords = { GatewayLiveWords(link: GatewayWordsLink(key: "a|\(UUID().uuidString)") { socket }, onText: $0) }
@@ -740,6 +813,7 @@ struct DictationTests {
         LiveWords.debugScript = "Heard on this device instead"
         GatewayWordsMemory.reset()
         let (dictation, _, seen) = make()
+        dictation.makeWords = nil  // Exercise the real source selection with the fake chat and no mic tap.
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
         #expect(await waitUntil { dictation.phase == .recording })
         #expect(dictation.hearsWords)
@@ -756,7 +830,6 @@ struct DictationTests {
 
     @Test func nothingHeardHereGoesToTheGateway() async {
         let (dictation, _, seen) = make()
-        dictation.tapsMicrophone = false
         let listener = CountingListener(words: "  ")
         dictation.makeWords = { _ in listener }
         let chat = FakeTalkChat()
@@ -772,7 +845,6 @@ struct DictationTests {
 
     @Test func aCancelledDictationLetsItsListenerGo() async {
         let (dictation, _, seen) = make()
-        dictation.tapsMicrophone = false
         let listener = CountingListener(words: "never typed")
         dictation.makeWords = { _ in listener }
         dictation.start(in: FakeTalkChat()) { seen.words.append($0) }

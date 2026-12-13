@@ -31,6 +31,28 @@ public sealed record ProfileRow(string Name, string? Path = null, bool IsDefault
     }
 }
 
+/// [v1.0.2] One unfinished profile delete notice returned alongside `profiles` on `GET /api/profiles`.
+public sealed record UnfinishedProfileDelete(string Name, string? Path, string Message)
+{
+    public static UnfinishedProfileDelete? From(JsonNode? json)
+    {
+        if (json is not JsonObject) return null;
+        var name = json.Text("name");
+        var message = json.Text("message");
+        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(message)) return null;
+        return new UnfinishedProfileDelete(name, json.Text("path"), message);
+    }
+
+    public static IReadOnlyList<UnfinishedProfileDelete> Rows(JsonNode? json)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return [.. (json.Arr("unfinished_deletes") ?? []).Select(From).OfType<UnfinishedProfileDelete>().Where(r => seen.Add(r.Name))];
+    }
+}
+
+/// [v1.0.2] Full `GET /api/profiles` response (`profiles` + `unfinished_deletes`).
+public sealed record ProfilesListResult(IReadOnlyList<ProfileRow> Profiles, IReadOnlyList<UnfinishedProfileDelete> UnfinishedDeletes);
+
 /// `GET /api/profiles/<name>/soul`.
 public sealed record SoulDocument(string Content, bool Exists)
 {
@@ -48,11 +70,15 @@ public sealed class ProfilesApi(IPagesGateway gw)
 {
     public static string PathFor(string name) => "/api/profiles/" + PagesRest.Segment(name);
 
-    public async Task<IReadOnlyList<ProfileRow>> ListAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<ProfileRow>> ListAsync(CancellationToken ct = default) =>
+        (await ListDetailedAsync(ct).ConfigureAwait(false)).Profiles;
+
+    /// [v1.0.2] Reads both `profiles` and `unfinished_deletes` from `GET /api/profiles`.
+    public async Task<ProfilesListResult> ListDetailedAsync(CancellationToken ct = default)
     {
         var json = await PagesRest.JsonAsync(gw, "GET", "/api/profiles", ct: ct);
         if (json.Arr("profiles") == null && json is not JsonArray) throw PagesRest.UnreadableAnswer(json);
-        return ProfileRow.Rows(json);
+        return new ProfilesListResult(ProfileRow.Rows(json), UnfinishedProfileDelete.Rows(json));
     }
 
     public async Task<SoulDocument> SoulAsync(string name, CancellationToken ct = default)

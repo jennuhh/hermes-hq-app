@@ -13,19 +13,30 @@ struct PageFilterToken: View {
 
     var body: some View {
         HStack {
-            Button(action: clear) {
-                HStack(spacing: dp(6)) {
-                    // [sessions-m9] At the largest text sizes a long token ("Needs Input") shrinks a little before it is cut.
-                    Text(text).font(Font.hq(.subheadline, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
-                    Image(systemName: "xmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            .hqGlassButtonStyle()
-            .accessibilityLabel("Showing \(text). \(clearWords)")
-            .accessibilityIdentifier(identifier)
+            PageFilterButton(text: text, identifier: identifier, clearWords: clearWords, clear: clear)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(6))
+    }
+}
+
+/// The shared removable control, without the margins of a whole page.
+struct PageFilterButton: View {
+    var text: String
+    var identifier: String
+    var clearWords: String
+    var clear: () -> Void
+
+    var body: some View {
+        Button(action: clear) {
+            HStack(spacing: dp(6)) {
+                Text(text).font(Font.hq(.subheadline, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: "xmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+            }
+        }
+        .hqGlassButtonStyle()
+        .accessibilityLabel("Showing \(text). \(clearWords)")
+        .accessibilityIdentifier(identifier)
     }
 }

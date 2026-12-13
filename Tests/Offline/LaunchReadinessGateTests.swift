@@ -107,6 +107,37 @@ import Testing
         _ = gate
     }
 
+    @Test func tighteningNeverExtendsTheOriginalDeadline() async {
+        for ms in stride(from: 0, through: 3499, by: 17) {
+            let clock = Clock()
+            let arrival = Double(ms) / 1000
+            let probe = Probe(.init(target: .chat(hasCachedMessages: false, listDone: false,
+                chatSettled: false, chatFinished: false, chatGone: false), offline: false, signedOut: false))
+            let gate = make(probe, clock: clock)
+            gate.start()
+            await clock.advance(arrival)
+            gate.start()
+            probe.input.target = .chat(hasCachedMessages: true, listDone: false,
+                                       chatSettled: false, chatFinished: false, chatGone: false)
+            for _ in 0..<10 { gate.check() }
+            if arrival < 2 {
+                #expect(probe.outcomes.isEmpty)
+                await clock.advance(2.0001 - arrival)
+            }
+            #expect(probe.outcomes == [.ready])
+            await clock.advance(6)
+            #expect(probe.outcomes.count == 1)
+        }
+    }
+
+    @Test func recentListRequiresAValidClockAndCache() {
+        let now = Date(timeIntervalSince1970: 100)
+        #expect(LaunchReadinessGate.isRecentList(now.addingTimeInterval(-30), now: now))
+        #expect(!LaunchReadinessGate.isRecentList(now.addingTimeInterval(-31), now: now))
+        #expect(!LaunchReadinessGate.isRecentList(now.addingTimeInterval(1), now: now))
+        #expect(!LaunchReadinessGate.isRecentList(nil, now: now))
+    }
+
     @Test func offlineReleasesImmediatelyWithCachedContent() async {
         let clock = Clock()
         let probe = Probe(LaunchReadinessInput(

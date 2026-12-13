@@ -1078,3 +1078,31 @@ kill "$(cat build/fixtures/questions.pid)" && rm build/fixtures/questions.pid
   diagnostics.
 - **R7. `approval.respond` on an older gateway** has no request-id fallback. The queue-only path then answers the
   oldest approval. It's rare: the srq path is the norm on every v7+ gateway.
+
+---
+
+## 10. Clarify `context` (a bot bubble above the question)
+
+A bot can give its `clarify` call an optional `context` string (Markdown and `MEDIA:`, like a reply). The core's clarify
+request (`ClarifyRequestParams`) rejects extra fields, so the request, and so the dock, never carries it. The app reads it
+from the call's own arguments and draws it as an ordinary bot bubble **right above the question**: above the dock while it
+waits (and above the note when the dock is minimized), above the settled card in history.
+
+| Where it arrives | When |
+| --- | --- |
+| `tool.start` `args` of the `clarify` call | Before the `clarify` request. Always emitted for clarify (a card tool, sent even with tool progress off). This is the earliest signal, so the bubble is on screen before the dock. |
+| `tool.complete` `args` | With the answers; keeps the bubble in place. |
+| `function.arguments` of the stored assistant message | History and reopened chats. |
+
+No gap on a Hermes gateway: `args` is full on `tool.start` (not only the 80-character `context` preview). A gateway that
+sends `tool.start` without `args` gets no bubble until `tool.complete` or history has them.
+
+- Rows: one bubble row (`<message>|cc<call id>`) before the clarify row, built like a reply's bubble (Markdown, images,
+  MEDIA attachments and file cards), shown even when the message has its own text. A context identical to a text part of
+  the same message draws once.
+- A call's arguments are kept whole (`ClarifyContext.wholeArgsText`, up to 256 KB), not clipped per string.
+- Job and Bot Chat turns forward the card through the gateway with the context in front of the question
+  (`"<context>\n\n<question>"`). When the call's context is exactly that prefix, the dock, the note and the settled card drop
+  it from the question (`ClarifyContext.strip`); the late-answer key is taken from the stripped text on both sides.
+- Absent, empty, blank or non-string `context`: nothing changes.
+- Debug: `-HQDemoClarifyContext running|settled|media` (`-HQDemoPrompts ask` for the dock).

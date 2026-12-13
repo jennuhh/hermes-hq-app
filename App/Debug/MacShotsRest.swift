@@ -164,7 +164,7 @@ extension MacShots {
             log += "sidebar menu with every page placed (\(added.count) added):\n" + dump(SidebarEditing.spaceMenu())
             await snap("sidebar every page placed")
             // The sidebar's order is kept in the app's own settings, which every tour on this Mac shares: put it back.
-            for place in added { SidebarEditing.remove(place.choice) }
+            for place in added { SidebarEditing.remove(.place(place.choice)) }
             try? await Task.sleep(for: .seconds(0.5))
         }
 

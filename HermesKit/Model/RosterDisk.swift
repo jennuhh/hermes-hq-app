@@ -1,8 +1,35 @@
 // Disk persistence for the Bots and Sessions stores (spec 02 §11): small JSON files per gateway account, read
-// synchronously at launch (instant first draw) and written atomically off the main thread.
+// in a single snapshot at launch and written atomically off the main thread.
 
 import CryptoKit
 import Foundation
+
+/// Read before a cold activation. A missing file is a result too, so the main actor
+/// does not repeat failed reads. A different account or directory must never use this seed.
+nonisolated struct LaunchStoreSnapshot: Sendable {
+    let accountID: String
+    let directory: URL
+    let bots: BotDeviceState?
+    let roster: RosterCacheFile?
+    let sessions: SessionsDeviceState?
+    let marks: SessionMarksCacheFile?
+    let rows: SessionsCacheFile?
+    let sync: [String: JSONValue]?
+
+    @concurrent static func load(account: GatewayAccount, directory: URL) async -> Self {
+        func read<T: Decodable>(_ kind: String) -> T? {
+            RosterDisk.read(T.self, from: RosterDisk.url(directory, kind, account))
+        }
+        return Self(accountID: account.id, directory: directory,
+                    bots: read(RosterDisk.botStateKind), roster: read(RosterDisk.rosterKind),
+                    sessions: read(RosterDisk.sessionStateKind), marks: read(RosterDisk.sessionMarksKind),
+                    rows: read(RosterDisk.sessionsKind), sync: GatewaySync.readKnown(accountID: account.id))
+    }
+
+    func matches(_ account: GatewayAccount, _ root: URL) -> Bool {
+        accountID == account.id && directory == root
+    }
+}
 
 nonisolated enum RosterDisk {
     /// File kinds. Each is `<kind>-<account key>.json`; no kind may be another kind plus "-…" (the cache pruning

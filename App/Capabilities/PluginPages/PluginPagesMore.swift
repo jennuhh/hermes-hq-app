@@ -54,10 +54,16 @@ enum PluginPagesMore {
 
     static func rowID(_ name: String) -> String { "plugin-page.\(name)" }
 
+    // GBrain keeps its own row before and after installation. Keep its manifest in listed() for
+    // the bot picker, the page host and existing shortcuts.
+    nonisolated static func genericRows(_ pages: [Listed]) -> [Listed] {
+        pages.filter { $0.page.name != PluginCatalogEntry.gbrainPluginName }
+    }
+
     private static func rows() -> [MoreRow] {
         guard let context = MorePages.context else { return [] }
         let manyBots = context.botChoices.filter { !$0.hidden }.count > 1
-        return listed().map { item in
+        return genericRows(listed()).map { item in
             var row = MoreRow(id: rowID(item.page.name), title: item.page.label, symbol: item.page.symbol, image: nil,
                               tile: MorePages.color(tile)) {
                 open(item.page.name, profile: nil)
@@ -156,8 +162,8 @@ enum PluginPagesMore {
     }
 
     /// Capabilities read one bot's pages (Plugins opened, a plugin installed or turned on/off): More follows at once.
-    static func note(_ pages: [PluginDashboardPage], profile: String) {
-        guard let account = MorePages.context?.account.id else { return }
+    static func note(_ pages: [PluginDashboardPage], profile: String, account: String?) {
+        guard let account, MorePages.context?.account.id == account else { return }
         var read = pagesByAccount[account] ?? [:]
         read[profile] = pages
         store(read, account: account)

@@ -143,7 +143,12 @@ nonisolated enum VerificationCodePrompt {
 
     /// True when `text` (an assistant reply or clarify question) is asking the user for a verification/OTP code.
     static func asksForCode(_ text: String) -> Bool {
-        let normalized = canonical(text)
+        // Every recognized phrase contains one of these tokens. Folding first preserves the original
+        // classifier's Unicode behavior. Avoid the regular expressions and replacements on ordinary prose.
+        let lowered = text.lowercased()
+        guard lowered.contains("code") || lowered.contains("otp") || lowered.contains("pin")
+                || lowered.contains("password") else { return false }
+        let normalized = canonical(lowered)
         guard !normalized.isEmpty else { return false }
 
         // If the message is strictly talking about a non-OTP code (promo, zip, error, source, QR...) with no direct
@@ -195,7 +200,6 @@ nonisolated enum VerificationCodePrompt {
             .replacingOccurrences(of: "\u{2018}", with: "'")
             .replacingOccurrences(of: "\u{2013}", with: "-")
             .replacingOccurrences(of: "\u{2014}", with: "-")
-            .lowercased()
         let parts = folded.split(whereSeparator: { $0.isWhitespace })
         return parts.joined(separator: " ")
     }

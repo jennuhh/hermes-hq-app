@@ -75,7 +75,7 @@ struct ProactivityDisclosureFooter: View {
     }
 }
 
-/// [proactivity-080] A switch and, while it is on, its time, on one uniform 1-line row (Midday Check-In, Night-Before Heads-Up).
+/// A switch and its optional time. Preserve separate controls when the row must wrap.
 struct ProactivitySwitchTimeRow: View {
     var title: String
     var symbol: String
@@ -86,20 +86,27 @@ struct ProactivitySwitchTimeRow: View {
     var id: String
     var setOn: (Bool) -> Void
     var setTime: (String) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: dp(10)) {
-            SettingsRowLabel(title: title, systemImage: symbol)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                .layoutPriority(1)
-            Spacer(minLength: 8)
-            if isOn { timePicker }
+        HStack(spacing: dp(8)) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(8)) {
+                    SettingsRowLabel(title: title, systemImage: symbol).fixedSize()
+                    Spacer(minLength: 0)
+                    if isOn { timePicker }
+                }
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    SettingsRowLabel(title: title, systemImage: symbol)
+                    if isOn { timePicker }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Toggle(title, isOn: Binding(get: { isOn }, set: { next in
                 Haptics.play(.selection)
                 setOn(next)
             }))
             .labelsHidden()
+            .fixedSize()
             .accessibilityHint(hint ?? "")
             .accessibilityIdentifier(id)
         }
@@ -141,8 +148,7 @@ struct ProactivitySwitchTimeRow: View {
     }
 }
 
-/// A uniform 1-line Settings navigation row with an icon tile, title, live trailing summary value,
-/// and disclosure chevron (hidden on Mac, matching `NavRow`). Context lives in accessibilityHint and Mac tooltip.
+/// A navigation row with a live summary, an accessibility hint and a Mac tooltip.
 struct ProactivityNavRow: View {
     var title: String
     var systemImage: String? = nil
@@ -150,30 +156,10 @@ struct ProactivityNavRow: View {
     var value: String? = nil
     var valueTint: Color? = nil
     var action: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            let stacked = typeSize >= .xxxLarge && value != nil
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                SettingsRowLabel(title: title, systemImage: systemImage)
-                    .lineLimit(stacked ? nil : 1)
-                    .layoutPriority(1)
-                if !stacked { Spacer(minLength: 12) }
-                HStack(spacing: dp(4)) {
-                    if let value {
-                        Text(value)
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(valueTint ?? Color.hqLabel2)
-                            .multilineTextAlignment(stacked ? .leading : .trailing)
-                            .lineLimit(stacked ? 2 : 1)
-                            .truncationMode(.tail)
-                    }
-                    SettingsChevron()
-                }
-            }
-            .contentShape(Rectangle())
+            SettingsDisclosureFace(title: title, systemImage: systemImage, value: value, valueColor: valueTint)
         }
         .buttonStyle(.plain)
         .hqMacFormRowHeight()
@@ -185,7 +171,7 @@ struct ProactivityNavRow: View {
     }
 }
 
-/// A uniform 1-line row that picks one of `options`: a pop-up button on the Mac, a menu on iPhone and iPad.
+/// A row that picks one of `options`: a pop-up button on the Mac, a menu on iPhone and iPad.
 struct ProactivityChoiceRow<Value: Hashable>: View {
     var label: String
     var symbol: String
@@ -195,7 +181,6 @@ struct ProactivityChoiceRow<Value: Hashable>: View {
     var options: [Value]
     var title: (Value) -> String
     var set: (Value) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let binding = Binding(get: { selection }, set: { (next: Value) in
@@ -217,19 +202,14 @@ struct ProactivityChoiceRow<Value: Hashable>: View {
             .accessibilityHint(hint ?? "")
             .help(hint ?? "")
         } else {
-            SettingsMenuRowFace(
-                label: SettingsRowLabel(title: label, systemImage: symbol)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                    .layoutPriority(1),
-                value: title(selection)
-            )
+            SettingsMenuRowFace(title: label, systemImage: symbol, value: title(selection))
             .overlay {
                 Menu {
                     Picker(label, selection: binding) {
                         ForEach(options, id: \.self) { Text(title($0)).tag($0) }
                     }
                 } label: {
-                    Color.clear.contentShape(Rectangle())
+                    Color.clear.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel(label)
                 .accessibilityValue(title(selection))
@@ -560,6 +540,7 @@ struct ProactivitySourcesPage: View {
                         }
                         .accessibilityHint(gbrainHelp)
                         .help(gbrainHelp)
+                        .disabled(!status.gbrainAvailable && !status.gbrainEnabled)
                         .accessibilityIdentifier("proactivity.source-gbrain")
                     }
                 } header: {

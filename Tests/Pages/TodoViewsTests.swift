@@ -40,6 +40,35 @@ struct TodoViewsTests {
                          calendar: Self.calendar).map { ($0.kind, $0.tasks.map(\.id)) }
     }
 
+    @Test func navigationCountsAgreeWithEveryViewAndExpireAtChecksAndMidnight() {
+        let sections = (0..<100).map { TodoUserSection(id: "list\($0)", name: "List \($0)") }
+        var items = list
+        for index in 0..<500 {
+            let start = index % 4
+            var item = TodoTask(id: "a\(index)", title: "Item", who: index % 2 == 0 ? "bot" : "me",
+                                status: ["ready", "open", "needs_you", "done", "working"][index % 5],
+                                due: [nil, "2026-11-03", "2026-11-04", "2026-11-05", nil, nil, nil][index % 7],
+                                section: sections[index % 100].id)
+            item.starts = [nil, "2026-11-03", "2026-11-04", "2026-11-05"][start]
+            item.goal = "paused"
+            items.append(item)
+        }
+        var waiting = TodoTask(id: "later", title: "Later", who: "bot", status: "ready")
+        waiting.nextCheck = "2026-11-04T10:00:00-06:00"
+        let now = Self.now, calendar = Self.calendar
+        let before = TodoViews.NavigationCounts(tasks: items, sections: sections, now: now, calendar: calendar)
+        #expect(!before.matches(items, sections: sections, now: now.addingTimeInterval(86_400), calendar: calendar))
+        items.append(waiting)
+        let counts = TodoViews.NavigationCounts(tasks: items, sections: sections, now: now, calendar: calendar)
+        #expect(counts.matches(items, sections: sections, now: now, calendar: calendar))
+        #expect(!counts.matches(items, sections: sections, now: now.addingTimeInterval(1200), calendar: calendar))
+        let views: [TodoView] = [.today, .upcoming, .inbox, .bots] + sections.map { .list($0.id) }
+        for view in views {
+            let grouped = TodoViews.groups(items, view: view, sections: sections, now: now, paused: ["paused"], calendar: calendar)
+            #expect(counts[view] == TodoViews.openCount(in: grouped))
+        }
+    }
+
     private func name(_ profile: String?) -> String {
         ["default": "Hermes", "finance": "Finance", "research": "Research"][profile ?? "default"] ?? (profile ?? "")
     }

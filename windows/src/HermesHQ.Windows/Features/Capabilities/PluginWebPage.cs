@@ -40,6 +40,7 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
     private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _back;
     private readonly ComboBox _botPicker = new() { MinWidth = 150, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _webHost = new();
     private readonly Border _statusOverlay = new() { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -73,7 +74,7 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         NavigationCacheMode = NavigationCacheMode.Disabled;
         AutomationProperties.SetAutomationId(this, "plugin-web-page");
 
-        var backBtn = new Button
+        _back = new Button
         {
             Content = Kit.Glyph(Kit.Back, 14),
             Background = new SolidColorBrush(Colors.Transparent),
@@ -81,9 +82,9 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
             Padding = new Thickness(8, 6, 8, 6),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        AutomationProperties.SetName(backBtn, "Back to Capabilities");
-        ToolTipService.SetToolTip(backBtn, "Back to Capabilities");
-        backBtn.Click += (_, _) => Navigator.Open("capabilities");
+        AutomationProperties.SetName(_back, "Back to Capabilities");
+        ToolTipService.SetToolTip(_back, "Back to Capabilities");
+        _back.Click += (_, _) => Navigator.Open("capabilities");
 
         PageBar.Title(_title, "plugin-page");
 
@@ -109,7 +110,7 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.Children.Add(backBtn);
+        bar.Children.Add(_back);
         Grid.SetColumn(_title, 1);
         bar.Children.Add(_title);
         Grid.SetColumn(_botPicker, 2);
@@ -144,6 +145,24 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         base.OnNavigatedTo(e);
         _disposed = false;
         var arg = (e.Parameter as PlaceArgs)?.Argument;
+        if (e.Parameter is PlaceArgs { Place.Id: GBrainHome.PlaceId })
+        {
+            // A top-level place has no Capabilities parent. Never fall through to an unrelated dashboard.
+            _back.Visibility = Visibility.Collapsed;
+            var chrome = Content;
+            var setup = new StackHost();
+            Content = setup;
+            setup.Reset(new GBrainSetupScreen(arg as string, target =>
+            {
+                if (_disposed || Content != setup) return;
+                setup.Top?.Hidden();
+                Content = chrome;
+                _target = target;
+                ConfigureChrome(target);
+                Reload();
+            }));
+            return;
+        }
         _target = PluginPagesService.ResolveTarget(arg);
         if (_target == null && PluginPagesService.Listed().FirstOrDefault() is { } first)
             _target = PluginPagesService.ResolveTarget(first.Page);
@@ -163,7 +182,11 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         Cleanup();
     }
 
-    public void KeyRefresh() => Reload();
+    public void KeyRefresh()
+    {
+        if (Content is StackHost { Top: { } setup }) _ = setup.RefreshAsync();
+        else Reload();
+    }
 
     private void ConfigureChrome(PluginPageTarget target)
     {
@@ -197,6 +220,11 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         if (idx < 0 || idx >= _target.OtherBots.Count) return;
         var chosen = _target.OtherBots[idx];
         if (chosen.Profile == _target.Profile) return;
+        if (_target.Page.Name == GBrainHome.PluginName)
+        {
+            Navigator.Open(GBrainHome.PlaceId, chosen.Profile);
+            return;
+        }
         var nextPage = PluginPagesService.PageFor(_target.Page.Name, chosen.Profile) ?? _target.Page;
         _target = _target with { Page = nextPage, Profile = chosen.Profile, BotName = chosen.Name };
         AppLog.Note("plugin-pages", $"switched {_target.Page.Name} to another bot");
@@ -295,7 +323,8 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         try
         {
             var env = await WebViewEnv.GetAsync();
-            await web.EnsureCoreWebView2Async(env);
+            var options = WebViewEnv.CreateSurfaceOptions(env, WebViewEnv.PluginsProfile);
+            await web.EnsureCoreWebView2Async(env, options);
         }
         catch (Exception ex)
         {
@@ -313,11 +342,16 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
         ApplyPreferredColorScheme(core);
 
-        core.AddWebResourceRequestedFilter($"{PluginPageBridge.VirtualOrigin}/*", CoreWebView2WebResourceContext.All);
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (sender, args) => HandleResourceRequest(sender, args, target, api);
         core.WebMessageReceived += (_, args) => HandleWebMessage(core, args, target, api);
+        core.FrameNavigationStarting += (_, args) =>
+        {
+            if (!WebViewSecurityPolicy.IsPluginVirtualOriginUri(args.Uri)) args.Cancel = true;
+        };
         core.NavigationStarting += (_, args) => HandleNavigationStarting(args);
         core.NewWindowRequested += (_, args) => HandleNewWindow(args);
         core.ProcessFailed += (_, _) =>
@@ -361,12 +395,21 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
     {
         // Extract raw path/query before Uri dot-segment normalization so percent-encoded traversal payloads
         // (`%2e%2e`, `..`) reach `PluginPageBridge.AllowedAssetPath` / `AllowedPath` intact (C5).
+        // Block all non-virtual-origin egress with 403 Forbidden (SEC-M17 / WUW-06).
         var reqUri = args.Request.Uri;
-        if (string.IsNullOrEmpty(reqUri)
+        var resourceAction = WebViewSecurityPolicy.ClassifyPluginResource(
+            reqUri, args.ResourceContext == CoreWebView2WebResourceContext.Image);
+        if (resourceAction == WebViewSecurityPolicy.ResourceAction.AllowInlineMedia)
+            return;
+        if (resourceAction != WebViewSecurityPolicy.ResourceAction.ServeDocument
+            || string.IsNullOrEmpty(reqUri)
             || !reqUri.StartsWith(PluginPageBridge.VirtualOrigin, StringComparison.OrdinalIgnoreCase)
             || reqUri.Length <= PluginPageBridge.VirtualOrigin.Length
             || reqUri[PluginPageBridge.VirtualOrigin.Length] != '/')
+        {
+            args.Response = WebViewEnv.BlockedResponse(core);
             return;
+        }
 
         var tail = reqUri[PluginPageBridge.VirtualOrigin.Length..];
         var hashIdx = tail.IndexOf('#');
@@ -394,7 +437,8 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         if (rawPath == tabPath || rawPath == "/" || rawPath == $"/{page.Name}")
         {
             var hostCss = ReadHostAssetText("plugin-host.css");
-            var html = PluginPageBridge.BuildHostHtml(page, target.Profile, PluginPageTheme.CurrentCss(), hostCss);
+            var html = PluginPageBridge.BuildHostHtml(page, target.Profile, PluginPageTheme.CurrentCss(), hostCss,
+                readOnly: CapabilitiesServices.ReadOnly);
             RespondBytes(core, args, Encoding.UTF8.GetBytes(html), "text/html; charset=utf-8");
             return;
         }
@@ -465,7 +509,7 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
             return;
         }
         var stream = new MemoryStream(bytes, writable: false).AsRandomAccessStream();
-        var headers = $"Content-Type: {contentType}\r\nCache-Control: no-store";
+        var headers = $"Content-Type: {contentType}\r\nContent-Security-Policy: {WebViewSecurityPolicy.PluginCsp}\r\nCache-Control: no-store";
         args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK", headers);
     }
 
@@ -477,6 +521,12 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
 
     private void HandleWebMessage(CoreWebView2 core, CoreWebView2WebMessageReceivedEventArgs args, PluginPageTarget target, DashboardPagesApi api)
     {
+        if (!WebViewSecurityPolicy.IsPluginVirtualOriginUri(args.Source))
+        {
+            AppLog.Note("plugin-pages", $"{target.Page.Name} ignored bridge message from untrusted origin");
+            return;
+        }
+
         JsonNode? root;
         try { root = JsonNode.Parse(args.WebMessageAsJson); }
         catch (JsonException) { return; }
@@ -499,6 +549,11 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         }
 
         var method = (payload.Str("method") ?? "GET").ToUpperInvariant();
+        if (!PluginPageBridge.Permits(method, target.Page.Name, CapabilitiesServices.ReadOnly))
+        {
+            PostReply(core, id, new JsonObject { ["status"] = 403, ["body"] = "{\"detail\":\"This gateway is read-only.\"}" });
+            return;
+        }
         var allowed = PluginPageBridge.Methods.Contains(method)
             ? PluginPageBridge.AllowedPath(rawPath, target.Page.Name, target.Profile)
             : null;
@@ -620,25 +675,19 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
 
     private static void HandleNavigationStarting(CoreWebView2NavigationStartingEventArgs args)
     {
-        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
-        {
-            args.Cancel = true;
-            return;
-        }
-        if (string.Equals(uri.Host, PluginPageBridge.VirtualHost, StringComparison.OrdinalIgnoreCase)
-            && uri.Scheme == "https")
+        if (WebViewSecurityPolicy.IsPluginVirtualOriginUri(args.Uri))
             return;
 
         args.Cancel = true;
-        if (args.IsUserInitiated && uri.Scheme is "http" or "https" or "mailto")
-            _ = Launcher.LaunchUriAsync(uri);
+        if (args.IsUserInitiated)
+            _ = SafeLauncher.TryOpenHttpAsync(args.Uri);
     }
 
     private static void HandleNewWindow(CoreWebView2NewWindowRequestedEventArgs args)
     {
         args.Handled = true;
-        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
-            _ = Launcher.LaunchUriAsync(uri);
+        if (args.IsUserInitiated)
+            _ = SafeLauncher.TryOpenHttpAsync(args.Uri);
     }
 
     private void OnThemeChanged()
@@ -882,6 +931,7 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
     private void Cleanup()
     {
         _disposed = true;
+        if (Content is StackHost setup) setup.Top?.Hidden();
         ThemeService.Changed -= OnThemeChanged;
         _loadCts?.Cancel();
         _loadCts = null;

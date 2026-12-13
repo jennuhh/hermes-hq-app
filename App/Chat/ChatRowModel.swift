@@ -10,7 +10,8 @@ import Foundation
 /// - Messages older than `builtFrom` have no rows yet; they are built off the main thread in chunks.
 struct ChatRowModel {
     /// Every built row, newest first.
-    private(set) var allRows: [ChatRow] = []
+    private(set) var allRows: [ChatRow] = [] { didSet { rowRevision &+= 1 } }
+    private(set) var rowRevision = 0
     /// Rows at the old end of `allRows` that are not in the table.
     private(set) var hiddenOlder = 0
     /// Hidden rows, counted from the shown boundary, that the background fill has measured (a lower bound).
@@ -23,6 +24,12 @@ struct ChatRowModel {
     /// Bumped whenever rows built off the main thread from an older snapshot would be stale.
     private(set) var generation = 0
 
+    /// Proven identical to the last submitted snapshot, even over coalesced deltas.
+    /// Only newest-prefix splices preserve this proof; any other visible edit drops it.
+    private(set) var unchangedSuffix = 0
+    mutating func markShownSnapshot() { unchangedSuffix = shownCount }
+    mutating func invalidateSnapshot(keepingAtMost count: Int = 0) { unchangedSuffix = min(unchangedSuffix, count) }
+
     var shownCount: Int { allRows.count - hiddenOlder }
     var shown: ArraySlice<ChatRow> { allRows.prefix(shownCount) }
 
@@ -32,6 +39,7 @@ struct ChatRowModel {
     /// that message and everything down to it stays shown, so a reader deep in history stays put; without it every
     /// row starts hidden (the caller reveals the first screen).
     mutating func rebuildAll(_ input: ChatRowBuilder.Input, syncMessages: Int, oldestShown: String?) {
+        invalidateSnapshot()
         let messages = input.messages
         var lo = max(0, messages.count - syncMessages)
         if let oldestShown, let index = messages.firstIndex(where: { $0.id == oldestShown }) { lo = min(lo, index) }
@@ -118,10 +126,12 @@ struct ChatRowModel {
         let fresh = ChatRowBuilder.build(input, range: lo..<messages.count, rows: sharedRows)
         var ids = Set(messages[lo...].map(\.id))
         ids.insert("waiting")
+        ids.insert(ChatRowBuilder.inlineTailMessageId)
         ids.insert(PromptRows.tailMessageId)   // [questions] the approval card / question note after the newest message
         var prefix = 0
         while prefix < allRows.count && ids.contains(allRows[prefix].messageId) { prefix += 1 }
         let shownBefore = shownCount
+        unchangedSuffix = min(unchangedSuffix, max(0, shownBefore - prefix))
         allRows.replaceSubrange(0..<prefix, with: fresh.reversed())
         if prefix > shownBefore {
             // The rebuilt region reached rows not shown yet: show the region, hide what lies beyond it.
@@ -158,6 +168,7 @@ struct ChatRowModel {
         var end = start
         while end < allRows.count && ids.contains(allRows[end].messageId) { end += 1 }
         let shownBefore = shownCount
+        invalidateSnapshot()
         allRows.replaceSubrange(start..<end, with: fresh)
         let delta = fresh.count - (end - start)
         if start >= shownBefore {
@@ -177,6 +188,7 @@ struct ChatRowModel {
     mutating func rebuildOldest(_ input: ChatRowBuilder.Input, added count: Int) {
         let messages = input.messages
         guard count > 0, !messages.isEmpty else { return }
+        invalidateSnapshot()
         generation += 1
         let sharedRows = UpdateGroups.Rows(input)
         let helpers = sharedRows.helpers
@@ -213,6 +225,7 @@ struct ChatRowModel {
         var ids = Set(messages[boundary...hi].map(\.id))
         if hi == messages.count - 1 {
             ids.insert("waiting")
+            ids.insert(ChatRowBuilder.inlineTailMessageId)
             ids.insert(PromptRows.tailMessageId)
         }
         var suffix = 0
@@ -251,6 +264,7 @@ struct ChatRowModel {
     /// Shows `count` more rows at the old end.
     mutating func reveal(_ count: Int) {
         let k = max(0, min(count, hiddenOlder))
+        if k > 0 { invalidateSnapshot() }
         hiddenOlder -= k
         measuredHidden = max(0, measuredHidden - k)
     }
@@ -259,9 +273,13 @@ struct ChatRowModel {
     mutating func hide(keeping shown: Int) {
         let k = shownCount - max(0, shown)
         guard k > 0 else { return }
+        invalidateSnapshot()
         hiddenOlder += k
         measuredHidden += k
     }
+
+    /// Width changed without a transcript change. Preserve the shown slice and any in-flight row build.
+    mutating func invalidateHiddenMeasurements() { measuredHidden = 0 }
 
     /// The next hidden rows the background fill should measure, and the id that must still sit first when it's done.
     func nextToMeasure(max count: Int) -> ArraySlice<ChatRow>? {
@@ -294,16 +312,24 @@ nonisolated struct ChatRowDiff {
         a.fingerprint == b.fingerprint && a.variant == b.variant && a.gapAbove == b.gapAbove
     }
 
-    static func make(old: [ChatRow], new: ArraySlice<ChatRow>) -> ChatRowDiff {
+    /// Discard the replaced window and move only the surviving ranges. The caller
+    /// re-adds moved estimates and new cache misses at their destination indices.
+    static func splicePending(_ pending: inout IndexSet, replacing window: Range<Int>, withCount count: Int) {
+        guard !pending.isEmpty, !window.isEmpty || count != 0 else { return }
+        pending.remove(integersIn: window)
+        if count != window.count { pending.shift(startingAt: window.upperBound, by: count - window.count) }
+    }
+
+    static func make(old: [ChatRow], new: ArraySlice<ChatRow>, unchangedSuffix: Int = 0) -> ChatRowDiff {
         var d = ChatRowDiff()
         let newRows = new.startIndex == 0 ? new : ArraySlice(Array(new))
         let oldCount = old.count, newCount = newRows.count
+        var b = min(unchangedSuffix, oldCount, newCount)
         var f = 0
-        while f < oldCount && f < newCount && old[f].id == newRows[f].id {
+        while f < oldCount - b && f < newCount - b && old[f].id == newRows[f].id {
             if !same(old[f], newRows[f]) { d.changed.append(f) }
             f += 1
         }
-        var b = 0
         while b < oldCount - f && b < newCount - f && old[oldCount - 1 - b].id == newRows[newCount - 1 - b].id {
             if !same(old[oldCount - 1 - b], newRows[newCount - 1 - b]) { d.changed.append(newCount - 1 - b) }
             b += 1

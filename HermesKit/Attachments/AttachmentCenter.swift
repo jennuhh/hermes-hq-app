@@ -11,6 +11,34 @@ import UIKit
 
     private static var centers: [String: AttachmentCenter] = [:]
 
+    private nonisolated struct RestoredDrafts: Sendable {
+        let drafts: [String: StoredDraft]
+        let queued: [(profile: String, item: DraftAttachment)]
+
+        init(accountId: String, staging: AttachmentStaging, store: DraftStore) {
+            drafts = store.load(exists: staging.exists)
+            queued = QueueStash.load(accountId: accountId).values.flatMap { stored in
+                stored.items.flatMap(\.attachments).filter(staging.exists).map { (stored.profile, $0) }
+            }
+        }
+    }
+
+    private static var preparingDrafts: [String: UUID] = [:]
+    private static var preparedDrafts: [String: RestoredDrafts] = [:]
+
+    static func prepareDrafts(accountId: String) async {
+        guard centers[accountId] == nil, preparedDrafts[accountId] == nil else { return }
+        let token = UUID()
+        preparingDrafts[accountId] = token
+        let restored = await Task.detached(priority: .userInitiated) {
+            RestoredDrafts(accountId: accountId, staging: AttachmentStaging(accountId: accountId),
+                           store: DraftStore(accountId: accountId))
+        }.value
+        guard preparingDrafts[accountId] == token else { return }
+        preparingDrafts[accountId] = nil
+        if !Task.isCancelled, centers[accountId] == nil { preparedDrafts[accountId] = restored }
+    }
+
     /// The center for `account`, made on first use (a new client for the same account replaces the old center's).
     static func center(for account: GatewayAccount, client: any GatewayClient) -> AttachmentCenter {
         if let known = centers[account.id] {
@@ -28,6 +56,8 @@ import UIKit
     /// Sign-out / account removal (spec §6.6): uploads and preparations stop; the account's phone copies, drafts file
     /// and media cache go. Gateway staging folders of unsent drafts stay (unreachable after sign-out).
     static func signedOut(accountId: String) {
+        preparingDrafts[accountId] = nil
+        preparedDrafts[accountId] = nil
         if let center = centers.removeValue(forKey: accountId) {
             center.shutdown()
         } else {
@@ -49,7 +79,7 @@ import UIKit
     private(set) var items: [String: DraftAttachment] = [:]
     private var profiles: [String: String] = [:]
 
-    private struct Draft {
+    private nonisolated struct Draft: Sendable {
         var text: String = ""
         var ids: [String] = []
         var profile: String = ""
@@ -68,6 +98,8 @@ import UIKit
     /// The last state the socket reported. An upload can fail "offline" on a brief path blip while the socket stays
     /// ready, and then no new `ready` ever comes: a retry timer reopens the gate instead (`waitingRetry`).
     private var socketReady = false
+    /// Waiting photos are ready to send locally while this socket accepts direct bytes.
+    private(set) var directPhotosReady = false
     private var waitingRetry: Task<Void, Never>?
     private var waitingTries = 0
     /// The waits before each retry while the socket stays ready (tests shorten it).
@@ -94,7 +126,11 @@ import UIKit
         stager = AttachmentStager(client: client, tempDirectory: Self.uploadsDirectory(account.id))
         store = DraftStore(accountId: account.id)
         let staging = self.staging
-        for (scope, saved) in store.load(exists: { staging.exists($0) }) {
+        Self.preparingDrafts[account.id] = nil
+        let restored = Self.preparedDrafts.removeValue(forKey: account.id)
+            ?? RestoredDrafts(accountId: account.id, staging: staging, store: store)
+        store.seed(restored.drafts)
+        for (scope, saved) in restored.drafts {
             drafts[scope] = Draft(text: saved.text, ids: saved.attachments.map(\.id), profile: saved.profile, updatedAt: saved.updatedAt)
             for a in saved.attachments {
                 items[a.id] = a
@@ -104,17 +140,15 @@ import UIKit
         }
         // Verify round 3: photos queued behind a reply when the app last went away (QueueStash) are known from the start
         // too, so the launch sweep keeps their phone copies and the chat's kept queue sends them.
-        for stored in QueueStash.load(accountId: account.id).values {
-            for a in stored.items.flatMap(\.attachments) where items[a.id] == nil && staging.exists(a) {
-                var b = a
-                switch b.upload {
-                case .preparing, .uploading: b.upload = .waiting
-                default: break
-                }
-                items[b.id] = b
-                profiles[b.id] = stored.profile
-                if case .waiting = b.upload, !b.defersUpload { queue.append(b.id) }
+        for (profile, attachment) in restored.queued where items[attachment.id] == nil {
+            var item = attachment
+            switch item.upload {
+            case .preparing, .uploading: item.upload = .waiting
+            default: break
             }
+            items[item.id] = item
+            profiles[item.id] = profile
+            if case .waiting = item.upload, !item.defersUpload { queue.append(item.id) }
         }
         if !items.isEmpty { AppLog.trace("offline", "attachment queue restored: \(items.count) known, \(queue.count) waiting to upload") }
         watchConnection()
@@ -161,6 +195,7 @@ import UIKit
         drafts = [:]
         store.remove()
         let staging = self.staging
+        staging.revokeReaders()
         DispatchQueue.global(qos: .utility).async { staging.removeAll() }
     }
 
@@ -183,10 +218,16 @@ import UIKit
         let states = client.connectionStates()
         connectionTask = Task { [weak self] in
             for await state in states {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 let ready: Bool = { if case .ready = state { return true } else { return false } }()
                 self.socketReady = ready
-                if ready != self.connectionReady {
+                let direct = ready && ModelMutation.isAuthority(self.client)
+                let modeChanged = self.directPhotosReady != direct
+                self.directPhotosReady = direct
+                if modeChanged {
+                    for id in self.queue where self.items[id]?.kind == .image { self.notifyItem(id) }
+                }
+                if ready != self.connectionReady || modeChanged {
                     self.connectionReady = ready
                     if ready {
                         self.waitingRetry?.cancel()
@@ -195,6 +236,18 @@ import UIKit
                     }
                 }
             }
+        }
+    }
+
+    // Per-send, not persisted on the draft. Any visible tile can show progress even if the
+    // attachment currently being processed is behind the grid’s +N overlay.
+    private(set) var sendStage: [String: String] = [:]
+
+    func setSendStage(_ stage: String?, for ids: [String]) {
+        guard ids.count > 1 else { return }
+        for id in ids where sendStage[id] != stage {
+            sendStage[id] = stage
+            notifyItem(id)
         }
     }
 
@@ -266,7 +319,9 @@ import UIKit
         target.updatedAt = max(target.updatedAt, moving.updatedAt)
         drafts[new] = target
         notifyDraft(new)
-        save()
+        save(old)
+        save(new)
+        store.flushSoon()
     }
 
     /// Typed text (the composer saves it as it changes).
@@ -277,7 +332,7 @@ import UIKit
         d.profile = profile
         d.updatedAt = Date().timeIntervalSince1970
         drafts[scope] = d
-        save()
+        save(scope)
     }
 
     /// Adds an attachment to the end of the tray. A preparing one waits for `finishPreparing`.
@@ -293,7 +348,7 @@ import UIKit
         if case .waiting = attachment.upload, !attachment.defersUpload { enqueue(attachment.id) }
         notifyDraft(scope)
         notifyItem(attachment.id)
-        save()
+        save(scope)
     }
 
     /// The import finished: the prepared attachment replaces its placeholder and starts uploading.
@@ -309,7 +364,7 @@ import UIKit
         items[prepared.id] = ready
         if !ready.defersUpload { enqueue(ready.id) }
         notifyItem(ready.id)
-        save()
+        saveDrafts(containing: ready.id)
     }
 
     /// The import failed: the placeholder goes (the caller shows "Couldn't Attach").
@@ -321,8 +376,8 @@ import UIKit
         for scope in drafts.keys where drafts[scope]?.ids.contains(id) == true {
             drafts[scope]?.ids.removeAll { $0 == id }
             notifyDraft(scope)
+            save(scope)
         }
-        save()
     }
 
     /// Progress of an iCloud download while preparing.
@@ -351,7 +406,7 @@ import UIKit
             Task { await stager.release(folder: folder, profile: profile) }
         }
         notifyDraft(scope)
-        save()
+        save(scope)
     }
 
     /// Try Again on a failed tile (spec §6.2): it gets its automatic retry back. A send's own retry
@@ -363,7 +418,7 @@ import UIKit
         if resetAutoRetry { autoRetried.remove(id) } else { autoRetried.insert(id) }
         notifyItem(id)
         enqueue(id)
-        save()
+        saveDrafts(containing: id)
     }
 
     /// Send takes the draft (spec §6.4 step 1): text and attachments leave the draft in the same frame; the attachments
@@ -373,7 +428,8 @@ import UIKit
         let taken = (d.text, d.ids.compactMap { items[$0] })
         drafts[scope] = Draft(text: "", ids: [], profile: d.profile, updatedAt: Date().timeIntervalSince1970)
         notifyDraft(scope)
-        save()
+        save(scope)
+        store.flushSoon()
         return taken
     }
 
@@ -396,11 +452,13 @@ import UIKit
         d.updatedAt = Date().timeIntervalSince1970
         drafts[scope] = d
         notifyDraft(scope)
-        save()
+        save(scope)
     }
 
     /// A sent message's attachments are done with (seeded or no longer needed): their phone copies go.
     func release(_ ids: [String]) {
+        let completed = Set(ids)
+        queue.removeAll { completed.contains($0) }
         for id in ids {
             items[id] = nil
             profiles[id] = nil
@@ -408,8 +466,9 @@ import UIKit
             autoRetried.remove(id)
             urgent.remove(id)
             staging.removeLater(id)
+            saveDrafts(containing: id)
         }
-        save()
+        store.flushSoon()
     }
 
     // MARK: Uploads (spec §6.3)
@@ -434,9 +493,25 @@ import UIKit
     private func pump() {
         guard !shutDown, current == nil, connectionReady, !pausedForBackground else { return }
         queue.removeAll { items[$0] == nil }
-        guard let index = queue.firstIndex(where: { id in if case .waiting? = items[id]?.upload { return true } else { return false } }) else { return }
+        // Session authorities take prepared photos as bytes at submit. Leave them
+        // durable in the queue for a classic reconnect or an explicit path consumer.
+        let direct = ModelMutation.isAuthority(client)
+        guard let index = queue.firstIndex(where: { id in
+            guard let item = items[id], case .waiting = item.upload else { return false }
+            return !direct || item.kind != .image || urgent.contains(id)
+        }) else { return }
         let id = queue.remove(at: index)
         guard let item = items[id], let file = staging.url(for: item) else { return }
+        if account.isOpenClaw {
+            // Ready to send inline. Use the existing upload state so the tray, queue and
+            // media cache work offline without contacting a Hermes staging endpoint.
+            current = (id, Task { [weak self] in
+                let file = StagedFile(path: OpenClawChatAttachments.cacheKey(item), folder: "")
+                self?.uploadFinished(id, .success(file))
+            })
+            return
+        }
+        guard let lease = staging.lease(id) else { return }
         let profile = profiles[id] ?? ""
         var uploading = item
         uploading.upload = .uploading(sent: 0, total: item.byteSize)
@@ -462,6 +537,11 @@ import UIKit
             } catch {
                 result = .failure(error)
             }
+            lease.end()
+            if case .success(let staged) = result, self?.items[id] == nil {
+                // Removal also drops the profile mapping. Clean up using the original binding.
+                Task { await stager.release(folder: staged.folder, profile: profile) }
+            }
             self?.uploadFinished(id, result)
             background.end()
         }
@@ -472,11 +552,6 @@ import UIKit
         if current?.id == id { current = nil }
         TransferProgressCenter.finish(id)
         guard var a = items[id] else {
-            // Removed while uploading: its gateway copy goes too.
-            if case .success(let staged) = result {
-                let stager = self.stager, profile = profiles[id] ?? ""
-                Task { await stager.release(folder: staged.folder, profile: profile) }
-            }
             pump()
             return
         }
@@ -531,7 +606,7 @@ import UIKit
             }
         }
         notifyItem(id)
-        save()
+        saveDrafts(containing: id)
         pump()
     }
 
@@ -580,13 +655,18 @@ import UIKit
 
     // MARK: Persistence
 
-    private func save() {
+    private func saveDrafts(containing id: String) {
+        for (scope, draft) in drafts where draft.ids.contains(id) { save(scope) }
+    }
+
+    private func save(_ scope: String) {
         guard !shutDown else { return }
-        var out: [String: StoredDraft] = [:]
-        for (scope, d) in drafts where !d.text.isEmpty || !d.ids.isEmpty {
-            out[scope] = StoredDraft(text: d.text, attachments: d.ids.compactMap { items[$0] }, updatedAt: d.updatedAt, profile: d.profile)
+        let draft = drafts[scope]
+        let tray = draft?.ids.isEmpty == false ? items : [:]
+        store.change(scope) {
+            guard let d = draft, !d.text.isEmpty || !d.ids.isEmpty else { return nil }
+            return StoredDraft(text: d.text, attachments: d.ids.compactMap { tray[$0] }, updatedAt: d.updatedAt, profile: d.profile)
         }
-        store.save(out)
     }
 
     /// Writes pending drafts now (the app going to the background).

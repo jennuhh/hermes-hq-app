@@ -14,8 +14,12 @@ nonisolated enum MediaTags {
                                "odt", "rtf", "txt", "md", "epub", "xlsx", "xls", "ods", "csv", "tsv", "json", "xml",
                                "yaml", "yml", "kmz", "kml", "geojson", "gpx", "pptx", "ppt", "odp", "key", "zip",
                                "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "apk", "ipa", "html", "htm"]
-    /// Picture extensions a bare path must end in (the kind table's images, spec §7.5).
+    /// Picture extensions a bare path may end in (the kind table's images, spec §7.5).
     static let imageExts = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "tif", "tiff"]
+    /// Playable video extensions a bare or backticked path promotes into an inline video card.
+    static let videoExts = ["mp4", "mov", "m4v"]
+    /// Media extensions a bare or backticked path promotes into an inline block.
+    static let bareMediaExts = imageExts + videoExts
 
     // swiftlint:disable force_try
     private static let tag: NSRegularExpression = {
@@ -25,14 +29,14 @@ nonisolated enum MediaTags {
         return try! NSRegularExpression(pattern: #"[`"']?MEDIA:\s*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|"# + anchored + "|" + bare + #")[`"']?"#,
                                         options: [.caseInsensitive])
     }()
-    /// An absolute picture path in prose: `/…`, `~/…` or `C:\…`, no spaces, not part of a URL or a link target.
+    /// An absolute picture or video path in prose: `/…`, `~/…` or `C:\…`, no spaces, not part of a URL or a link target.
     private static let barePath: NSRegularExpression = {
-        let ext = imageExts.sorted { $0.count > $1.count }.joined(separator: "|")
+        let ext = bareMediaExts.sorted { $0.count > $1.count }.joined(separator: "|")
         let path = #"(?:~/|/(?!/)|[A-Za-z]:\\)[^\s`"'<>()\[\]|]*\.(?:"# + ext + ")"
         return try! NSRegularExpression(pattern: #"(?<![\w/\\:(\[<.~-])"# + path + #"(?=$|[\s"'*_,;:.!?)\]}])"#, options: [.caseInsensitive])
     }()
     private static let quotedPath: NSRegularExpression = {
-        let ext = imageExts.sorted { $0.count > $1.count }.joined(separator: "|")
+        let ext = bareMediaExts.sorted { $0.count > $1.count }.joined(separator: "|")
         return try! NSRegularExpression(pattern: #"^(?:~/|/(?!/)|[A-Za-z]:\\)[^`\n]*\.(?:"# + ext + ")$", options: [.caseInsensitive])
     }()
     private static let codeSpan = try! NSRegularExpression(pattern: "(`+)([^`\\n]+?)\\1")
@@ -165,13 +169,13 @@ nonisolated enum MediaTags {
         return nil
     }
 
-    /// Bare picture paths in a prose line. A line that is only a path (or a path in backticks), or a list item that
-    /// is only one, is a picture (`mediaOnly`). A path inside a sentence becomes a tappable name and its picture
-    /// follows on its own: `images`. On a list item, quote, table row or heading (`inBlock`) a following line would
-    /// break the block, so the caller holds those pictures until the block ends. Code spans holding anything more than
+    /// Bare picture or video paths in a prose line. A line that is only a path (or a path in backticks), or a list item
+    /// that is only one, becomes a media block (`mediaOnly`). A path inside a sentence becomes a tappable name and its
+    /// card follows on its own: `images`. On a list item, quote, table row or heading (`inBlock`) a following line would
+    /// break the block, so the caller holds those cards until the block ends. Code spans holding anything more than
     /// one path stay code.
     static func renderBarePaths(_ line: String) -> (text: String, mediaOnly: Bool, images: [String], inBlock: Bool) {
-        guard line.contains("/") || line.contains("\\"), line.range(of: #"\.(?:png|jpe?g|gif|webp|bmp|heic|heif|tiff?)"#,
+        guard line.contains("/") || line.contains("\\"), line.range(of: #"\.(?:png|jpe?g|gif|webp|bmp|heic|heif|tiff?|mp4|mov|m4v)"#,
                                                                      options: [.regularExpression, .caseInsensitive]) != nil else {
             return (line, false, [], false)
         }

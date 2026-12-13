@@ -1,9 +1,7 @@
 import UIKit
 
-/// Messages sent while a reply runs wait in the chat's queue (spec 04 §6.2, M1: a local queue shown as a card, never as
-/// transcript rows). This glass card above the composer lists them so a send never seems lost: each with Send Now
-/// (steers it into the reply, or sends it now) and, in its ⋯ (or a tap on its words), Edit (its words change in place
-/// in the composer, with Cancel and Save) and Delete (thrown away).
+/// The gateway's accepted messages come first, followed by the local outbox. Only the gateway can change a
+/// message it already accepted. Keep it visible even if it offers no controls for that message.
 /// [m9/composer] The header is the web's ("Queue Paused · 2 Messages", `QueueWords`), with Resume while paused
 /// (docs/spec/3x-composer.md §15.3, §16).
 final class ChatQueueCard: UIView {
@@ -16,6 +14,7 @@ final class ChatQueueCard: UIView {
     var onSendInThread: ((String) -> Void)?
     var canSendInThread: ((QueuedMessage) -> Bool)?
     var onDelete: ((String) -> Void)?
+    var canDelete: ((QueuedMessage) -> Bool)?
     var canSendNow: ((QueuedMessage) -> Bool)?
     /// Whether Edit is offered for a row (its typed words; photos and files beside them stay as they are).
     var canEdit: ((QueuedMessage) -> Bool)?
@@ -24,6 +23,12 @@ final class ChatQueueCard: UIView {
     /// Rows going out now ("Sending…"), and the row being edited ("Editing").
     private var sending: Set<String> = []
     private var editing: String?
+    private struct Controls: Equatable {
+        var server: Bool
+        var sendNow: Bool
+        var delete: Bool
+    }
+    private var controls: [String: Controls] = [:]
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -129,19 +134,28 @@ final class ChatQueueCard: UIView {
 
     @objc private func keyboardMoved() { if restHeight != nil { setNeedsLayout() } }
 
-    /// Shows `items` (oldest first). Returns whether anything changed.
+    /// Controls can change independently of the row text, for example as a reply starts or a question opens.
     @discardableResult
-    func update(_ items: [QueuedMessage], parked: Bool, running: Bool, sending: Set<String> = [], editing: String? = nil) -> Bool {
-        let headerText = QueueWords.header(count: items.count, paused: parked, running: running)
-        let showResume = QueueWords.showsResume(count: items.count, paused: parked)
+    func update(_ local: [QueuedMessage], parked: Bool, running: Bool, sending: Set<String> = [], editing: String? = nil,
+                server: [QueuedMessage] = [], serverHeld: Bool = false) -> Bool {
+        let items = server + local
+        var next: [String: Controls] = [:]
+        for (index, item) in items.enumerated() {
+            let remote = index < server.count
+            let sendNow = !serverHeld && (!remote || running) && (canSendNow?(item) ?? !remote)
+            next[item.id] = Controls(server: remote, sendNow: sendNow, delete: canDelete?(item) ?? !remote)
+        }
+        let showResume = (serverHeld && !items.isEmpty) || QueueWords.showsResume(count: local.count, paused: parked)
+        let headerText = QueueWords.header(count: items.count, paused: showResume, running: running)
         guard items != self.items || header.text != headerText || resume.isHidden == showResume || running != self.running
-                || sending != self.sending || editing != self.editing else { return false }
+                || sending != self.sending || editing != self.editing || next != controls else { return false }
+        controls = next
         self.running = running
         self.items = items
         self.sending = sending
         self.editing = editing
         header.text = headerText
-        header.accessibilityLabel = QueueWords.spokenHeader(count: items.count, paused: parked, running: running)
+        header.accessibilityLabel = items.isEmpty ? headerText : QueueWords.spokenHeader(count: items.count, paused: showResume, running: running)
         resume.isHidden = !showResume
         rebuildRows()
         return true
@@ -284,6 +298,7 @@ final class ChatQueueCard: UIView {
         let isEditing = editing == item.id
         let captionText = QueueWords.caption(sending: isSending, editing: isEditing,
                                              attached: item.attachments.isEmpty || !typed ? nil : QueuedAttachmentSummary.words(item.attachments))
+            ?? (controls[item.id]?.server == true ? "Received by Hermes" : nil)
         var column: [UIView] = [text]
         if let captionText {
             let caption = UILabel()
@@ -303,6 +318,16 @@ final class ChatQueueCard: UIView {
         wordsRow.alignment = .center
         wordsRow.spacing = dp(8)   // a photo's thumbnail or the mic glyph stands apart from the words (verify round 1)
         let menu = rowMenu(item, sending: isSending)
+        let spoken = ([text.text ?? ""] + (captionText.map { [$0] } ?? [])).joined(separator: ", ")
+        if menu.children.isEmpty {
+            wordsRow.isLayoutMarginsRelativeArrangement = true
+            wordsRow.directionalLayoutMargins = .init(top: dp(4), leading: 0, bottom: dp(4), trailing: dp(8))
+            wordsRow.isAccessibilityElement = true
+            wordsRow.accessibilityLabel = spoken
+            wordsRow.accessibilityTraits = .staticText
+            wordsRow.accessibilityIdentifier = "chat.queue.item"
+            return wordsRow
+        }
         // Tapping the words opens the same menu as ⋯ (spec §15.3); nothing here takes the keyboard.
         let body = QueueWordsButton(content: wordsRow)
         body.menu = menu
@@ -314,14 +339,14 @@ final class ChatQueueCard: UIView {
             guard box.width > 0, box.height > 0 else { return nil }
             return PointerEffects.Outline(rect: box.insetBy(dx: -dp(4), dy: -dp(2)), radius: HQShape.radius(6, .control), strong: false)
         }
-        body.accessibilityLabel = ([text.text ?? ""] + (captionText.map { [$0] } ?? [])).joined(separator: ", ")
+        body.accessibilityLabel = spoken
         body.accessibilityHint = "Shows what you can do with this message"
         body.accessibilityIdentifier = "queue.words"
         body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         body.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         var trailing: [UIView] = []
-        if editing == nil, !isSending, canSendNow?(item) ?? true {
+        if editing == nil, !isSending, controls[item.id]?.sendNow == true {
             var config = UIButton.Configuration.hqGlass()     // the Desktop Look's outlined button, not glass
             config.title = "Send Now"
             config.buttonSize = .small
@@ -371,8 +396,8 @@ final class ChatQueueCard: UIView {
     /// While a row is being edited the sends wait for Save or Cancel.
     func rowMenu(_ item: QueuedMessage, sending: Bool) -> UIMenu {
         var children: [UIMenuElement] = []
-        let steers = canSendNow?(item) ?? true
-        if running, editing == nil, !sending, QueueThreadRule.allows(item), canSendInThread?(item) == true {
+        guard let row = controls[item.id] else { return UIMenu(children: []) }
+        if !row.server, running, editing == nil, !sending, QueueThreadRule.allows(item), canSendInThread?(item) == true {
             let thread = UIAction(title: "Send in a Thread", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
                 Haptics.play(.selection)
                 self?.onSendInThread?(item.id)
@@ -381,12 +406,12 @@ final class ChatQueueCard: UIView {
             thread.accessibilityIdentifier = "queue.thread"
             children.append(thread)
         }
-        if steers, editing == nil, !sending {
+        if row.sendNow, editing == nil, !sending {
             let send = UIAction(title: "Send Now", image: UIImage(systemName: "arrow.up")) { [weak self] _ in self?.onSendNow?(item.id) }
             if running { send.accessibilityHint = "Adds it to the current reply" }
             children.append(send)
         }
-        if running, editing == nil, !sending {
+        if !row.server, running, editing == nil, !sending {
             let stopAndSend = UIAction(title: "Stop and Send", image: UIImage(systemName: "stop.fill")) { [weak self] _ in
                 Haptics.play(.rigid)
                 self?.onStopAndSend?(item.id)
@@ -394,7 +419,7 @@ final class ChatQueueCard: UIView {
             stopAndSend.accessibilityHint = "Stops the reply, then sends this"
             children.append(stopAndSend)
         }
-        if canEdit?(item) ?? false, editing != item.id {   // [activity] a goal continuation has no words of yours to edit
+        if !row.server, canEdit?(item) ?? false, editing != item.id {   // [activity] a goal continuation has no words of yours to edit
             let edit = UIAction(title: "Edit", image: UIImage(systemName: "pencil"),
                                 attributes: editing != nil || sending ? .disabled : []) { [weak self] _ in
                 Haptics.play(.selection)
@@ -404,7 +429,7 @@ final class ChatQueueCard: UIView {
             children.append(edit)
         }
         // [voice record] A voice chat's words always reach the bot: no Delete (owner, 2026-11-18).
-        if !VoiceChatRecord.isRecord(item.text) {
+        if row.delete, !VoiceChatRecord.isRecord(item.text) {
             children.append(UIAction(title: "Delete", image: UIImage(systemName: "trash"),
                                      attributes: sending ? [.destructive, .disabled] : .destructive) { [weak self] _ in
                 Haptics.play(.light)
@@ -412,7 +437,7 @@ final class ChatQueueCard: UIView {
             })
         }
         // A photo or a slash command can't join a running reply: the menu says why Send Now isn't offered.
-        return UIMenu(title: running && !steers && editing == nil ? "This can’t be added to the current reply" : "", children: children)
+        return UIMenu(title: running && !row.sendNow && editing == nil ? "This can’t be added to the current reply" : "", children: children)
     }
 
     private func moreButton(_ menu: UIMenu, words: String) -> UIButton {

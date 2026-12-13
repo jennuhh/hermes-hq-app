@@ -96,8 +96,11 @@ public class RailToolsFitTests
         var root = RepoRoot();
         if (!Directory.Exists(Path.Combine(root, "App"))) return;
         var pill = File.ReadAllText(Path.Combine(root, "App", "Kit", "HQToast.swift"));
-        foreach (var s in new[] { "let (host, view, paneBar) = shownPane(given, givenView)",
-                     "pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(8) - lift)",
+        foreach (var s in new[] { "let (host, view, paneBar) = target(in: host)",
+                     "let messageBar = paneBar ?? chatOnShow(origin: origin, host: host)?.composer",
+                     "lowerEdge = view.safeAreaLayoutGuide.bottomAnchor",
+                     "pill.bottomAnchor.constraint(equalTo: lowerEdge, constant: -dp(8) - lift)",
+                     "pill.bottomAnchor.constraint(lessThanOrEqualTo: lowerEdge, constant: -dp(8) - lift)",
                      "pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -dp(8)).isActive = true",
                      "pill.centerXAnchor.constraint(equalTo: view.centerXAnchor)",
                      "pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(16))",

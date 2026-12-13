@@ -12,6 +12,8 @@
 // - `-HQPagesTasksSettings YES`  …and open Tasks Settings (on Tasks)
 // - `-HQPagesTasksIdeas YES`     …and show Tasks' Inbox (the bot's ideas are at its foot)
 // - `-HQPagesTasksView <key>`    …and show that Tasks view (today, upcoming, inbox, bots, or a list by its name)
+// - `-HQPagesTasksScope <id>`     …and select a bot in that view
+// - `-HQPagesTasksSearch <text>`  …and search within the selected scope
 // - `-HQPagesEditList <name>`     …and open Edit List for that list (on Tasks)
 // - `-HQPagesOpenGoal <title>`   [goals] …and show the Goals view (`-HQPagesTasksView goals` alone shows it), then open
 //                                that goal's page (on Tasks)
@@ -143,6 +145,13 @@ enum PagesDebug {
                 if let key = defaults.string(forKey: "HQPagesTasksView") {
                     if let view = TodoView(key: key), !key.hasPrefix("list:") { tasks.show(view) }
                     else if let list = tasks.store.sections.first(where: { $0.name == key }) { tasks.show(.list(list.id)) }
+                }
+                if defaults.string(forKey: "HQPagesTasksScope") != nil || defaults.string(forKey: "HQPagesTasksSearch") != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        let page = tasks.navigationController?.topViewController as? TasksViewController ?? tasks
+                        if let bot = defaults.string(forKey: "HQPagesTasksScope") { page.scope.set(bot) }
+                        if let query = defaults.string(forKey: "HQPagesTasksSearch") { page.debugSearch(query) }
+                    }
                 }
                 if defaults.bool(forKey: "HQPagesTasksSettings") { tasks.openSettings() }
                 // [goals] A goal's page by its title, and a sheet over it.

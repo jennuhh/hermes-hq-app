@@ -17,6 +17,38 @@ private let sessionAnswer = #"{"ok":true,"client_secret":"sec_1","expires_at":17
 
 @Suite("Grok Live wire")
 struct GrokLiveWireTests {
+    @MainActor @Test func earlyConfirmationCannotBypassSerialWritesOrWriteFailure() async throws {
+        let session = try #require(GrokLiveSession(json: json(sessionAnswer)))
+        let history = LiveVoiceWire.history([(false, "Hi"), (true, "Hello there")])
+        let expected = [GrokLiveWire.sessionUpdate(voice: session.voice, instructions: session.instructions, seeded: true)]
+            + GrokLiveWire.historyItems(history)
+        for failAt in [0, 1, 2, -1] {
+            let voice = GrokLiveVoice()
+            var written: [String] = []
+            var audio = false, ready = false
+            voice.onEvent = { if case .started = $0 { ready = true } }
+            do {
+                try await voice.configure(session, history: history, write: { frame in
+                    if written.isEmpty { voice.received(#"{"type":"session.updated"}"#) }
+                    await Task.yield()
+                    #expect(!audio && !ready)
+                    if written.count == failAt { throw URLError(.networkConnectionLost) }
+                    written.append(frame)
+                }, startAudio: {
+                    #expect(written.compactMap(json) == expected.compactMap(json))
+                    #expect(!ready)
+                    audio = true
+                })
+                #expect(failAt == -1 && audio && ready)
+            } catch let error as URLError {
+                #expect(error.code == .networkConnectionLost && written.count == failAt)
+                voice.received(#"{"type":"session.updated"}"#)
+                #expect(!audio && !ready)
+            }
+            await voice.close()
+        }
+    }
+
     @Test func statusIsReadOnlyFromAnOkAnswer() {
         let on = GrokLiveStatus(json: json(#"{"ok":true,"available":true,"auth":"subscription","model":"m","voice":"eve"}"#))
         #expect(on == GrokLiveStatus(available: true, auth: "subscription", model: "m", voice: "eve"))
@@ -463,6 +495,23 @@ struct GrokLiveControllerTests {
         FixtureTalkCapture.script = TalkFixtureStep.parse("hold")
         FixtureTalkCapture.permission = "granted"
         FixtureTalkCapture.startDelay = 0.02
+    }
+
+    @Test func grokOpensBeforeSeedButSendsNothingUntilItArrives() async {
+        defer { TalkController.chosenEngine = nil }
+        let (talk, box) = make()
+        let chat = FakeTalkChat()
+        chat.history = [(false, "Earlier question")]
+        var release = false
+        chat.beforeSeed = { _ = await waitUntil { release } }
+        talk.setFront(chat, onScreen: true)
+        talk.start(in: chat, name: "Ivy")
+        #expect(await waitUntil { box.sessions == 1 })
+        #expect(FixtureGrokLiveVoice.sent.isEmpty)
+        release = true
+        #expect(await waitUntil { talk.view?.phase == .listening })
+        #expect(sent("conversation.item.create").count == 1)
+        await talk.resetForTests()
     }
 
     /// Startup has only real history, and never asks Grok for a response.

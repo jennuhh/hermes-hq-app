@@ -460,7 +460,7 @@ nonisolated enum ToolPresentation {
     /// detail 8 KB, stderr 2 KB, input 4 KB, inline diff 20 KB); the transcript cache keeps a slimmer copy
     /// (`ToolDetail.slimmedForCache`).
     static func detail(args: [String: JSONValue], argsText: String?, result: JSONValue?, isError: Bool,
-                       inlineDiff: String?, payloadRef: JSONValue?) -> ToolDetail {
+                       inlineDiff: String?, payloadRef: JSONValue?, toolName: String = "", summary: String? = nil) -> ToolDetail {
         var d = ToolDetail()
         d.command = firstString(args, ["command", "code"]).nilIfEmpty.map { ChatText.clip($0, max: 4096) }
         d.input = argsText.map { ChatText.clip($0, max: 4096) }
@@ -491,6 +491,11 @@ nonisolated enum ToolPresentation {
         }
         if d.inlineDiff == nil, let o = record {
             d.inlineDiff = (o["inline_diff"]?.string ?? o["diff"]?.string).map { ChatText.clip($0, max: 20_000) }
+        }
+        // Read structured destinations before projection discards url/path. Avoid parsing the result again in the UI.
+        if !toolName.isEmpty, !isError, !d.failed, (d.exitCode ?? 0) == 0, !result.isNull, result.bool != false {
+            d.previewSuggestions = PreviewSuggestion.discover(tool: toolName, args: args, result: record ?? [:],
+                                                               output: d.stdout ?? d.detail, summary: summary, diff: d.inlineDiff)
         }
         return d
     }

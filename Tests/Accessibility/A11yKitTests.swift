@@ -256,7 +256,11 @@ import UIKit
 
     private func components(_ color: UIColor, _ traits: UITraitCollection) -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+        // These ratios describe Nous. A UI test may have left another skin selected on this simulator.
+        let resolved = ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
+            color.resolvedColor(with: traits)
+        }
+        resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
         return (r, g, b, a)
     }
 

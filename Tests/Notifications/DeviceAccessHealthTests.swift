@@ -102,6 +102,7 @@ import UIKit
         #expect(HealthCatalog.available(osVersion: 2602).contains { $0.key == "HKCategoryTypeIdentifierHypertensionEvent" })
     }
 
+    #if !targetEnvironment(macCatalyst)
     @Test func everyKeyIsAHealthKitTypeAndEveryUnitFitsIt() throws {
         for item in HealthCatalog.available() {
             guard let type = HealthLookup.objectType(item.key) else {
@@ -118,6 +119,7 @@ import UIKit
         }
         #expect(HealthLookup.objectType("HKQuantityTypeIdentifierNope") == nil)
     }
+    #endif
 
     @Test func everyGroupsTileIsARealSymbol() {
         for category in HealthCatalog.Category.allCases {
@@ -282,6 +284,12 @@ import UIKit
         #expect(DeviceAccess.SleepSample.stage(4) == .deep && DeviceAccess.SleepSample.stage(9) == nil)
     }
 
+    #if targetEnvironment(macCatalyst)
+    @Test func catalystReportsHealthAsUnavailable() async {
+        let result = await HealthAccess.answer(request(["format": "types"]), scopes: ["steps"])
+        #expect(result.status == .unavailable)
+    }
+    #else
     // MARK: Live (this Simulator's own Health data)
 
     @Test func liveTypesSummaryAgainstThisSimulatorsHealthData() async {
@@ -303,6 +311,7 @@ import UIKit
         if let sleep = answer.result["sleep"] { #expect(sleep["nights"]?.array != nil) }
         if let workouts = answer.result["workouts"] { #expect(workouts.array != nil) }
     }
+    #endif
 
     @Test func liveSummaryIsUnavailableWhileLockedOrOnTheWrongOp() async {
         let wrongOp = await HealthAccess.answer(request(op: "health.other"), scopes: ["steps"])

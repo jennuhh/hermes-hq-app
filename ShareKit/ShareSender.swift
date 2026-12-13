@@ -161,6 +161,14 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
     func rest(_ method: String, _ path: String, query: [URLQueryItem] = [], json body: Data? = nil, roster: ShareRoster?,
               timeout: TimeInterval = 30) async throws -> ShareRESTAnswer {
         defer { finish() }
+        return try await restInAction(method, path, query: query, json: body, roster: roster, timeout: timeout)
+    }
+
+    /// Sequential requests for one action. Its owner must call finish on all exits.
+    /// Revalidate account ownership and network policy before each request.
+    @concurrent
+    func restInAction(_ method: String, _ path: String, query: [URLQueryItem] = [], json body: Data? = nil,
+                      roster: ShareRoster?, timeout: TimeInterval = 30) async throws -> ShareRESTAnswer {
         do {
             return try await restRun(method, path, query: query, body: body, roster: roster, timeout: timeout)
         } catch let failure as ShareFailure {
@@ -176,13 +184,20 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
                          timeout: TimeInterval) async throws -> ShareRESTAnswer {
         let account = try Self.account(keychain: keychain, roster: roster)
         try live()
-        self.account = account
-        persisted = account.cookies
-        nous = account.nous
         guard ShareReach.reachable(url: account.url, interfaces: interfaces) else { throw ShareFailure.tailscaleOff }
-        if nous == nil { install(account.cookies) }
-        if nous?.needsRenewal() == true { try await renewNous() }
-        try await verifySession()
+        try verifyTransport(account.url)
+        if let active = self.account, made != nil {
+            guard active.key == account.key, active.url == account.url, active.username == account.username else {
+                throw ShareFailure.otherAccount
+            }
+        } else {
+            self.account = account
+            persisted = account.cookies
+            nous = account.nous
+            if nous == nil { install(account.cookies) }
+            if nous?.needsRenewal() == true { try await renewNous() }
+            try await verifySession()
+        }
         try live()
         var parts = URLComponents()
         parts.queryItems = query.isEmpty ? nil : query
@@ -207,6 +222,7 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
         nous = account.nous
         // Nothing, a cookie or a token least of all, goes to a Tailscale-only gateway while Tailscale is off.
         guard ShareReach.reachable(url: account.url, interfaces: interfaces) else { throw ShareFailure.tailscaleOff }
+        try verifyTransport(account.url)
         if nous == nil { install(account.cookies) }
         progress(.connecting)
         if nous?.needsRenewal() == true { try await renewNous() }
@@ -263,30 +279,34 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
     /// returns is open; when it throws, the socket (if it got that far) is closed.
     private func prepare(_ request: ShareRequest, profile: String) async throws -> (socket: any ShareRPC, runtime: String, refs: [String],
                                                                                    photos: [[String: Any]]) {
-        var staged: [(item: ShareAttachment, path: String, folder: String)] = []
-        if !request.attachments.isEmpty {
-            try live()
-            let root = try await json("/api/files?" + ShareRules.query(["profile": profile]))
-            guard let directory = root["path"] as? String, !directory.isEmpty else {
-                throw ShareFailure.refused("Your gateway has no folder for uploads.")
-            }
-            for (index, item) in request.attachments.enumerated() {
-                try live()
-                progress(.uploading(index + 1, request.attachments.count))
-                let folder = directory + "/" + ShareIdentity.stagingFolder + "/" + UUID().uuidString
-                let path = try await upload(item, to: folder + "/" + item.name, profile: profile, limit: request.limit)
-                staged.append((item, path, folder))
-                uploaded.append(folder)
-            }
-        }
-
+        // The socket's ready frame is the source of truth for image.attach_bytes.
+        // Get it before requesting an uploads folder. An image-only share on a
+        // session authority needs no remote filesystem access at all.
         try live()
-        progress(.sending)
         let ticket = try await ticket()
         try live()
         let socket = try await connect(session, try websocketURL(ticket: ticket))
         do {
             try live()
+            let uploads = request.attachments.enumerated().filter { !socket.sessionAuthority || $0.element.kind != .image }
+            var staged: [Int: (path: String, folder: String)] = [:]
+            if !uploads.isEmpty {
+                let root = try await json("/api/files?" + ShareRules.query(["profile": profile]))
+                guard let directory = root["path"] as? String, !directory.isEmpty else {
+                    throw ShareFailure.refused("Your gateway has no folder for uploads.")
+                }
+                for (number, pair) in uploads.enumerated() {
+                    try live()
+                    progress(.uploading(number + 1, uploads.count))
+                    let item = pair.element
+                    let folder = directory + "/" + ShareIdentity.stagingFolder + "/" + UUID().uuidString
+                    let path = try await upload(item, to: folder + "/" + item.name, profile: profile, limit: request.limit)
+                    staged[pair.offset] = (path, folder)
+                    uploaded.append(folder)
+                }
+            }
+            try live()
+            progress(.sending)
             // [speed] Not awaited: its answer is ignored (older gateways refuse it), and waiting cost a round trip, or
             // 10 s against a gateway that never answers. Written first, so the gateway still reads it before the resume.
             socket.notify("client.capabilities", ["server_requests": true])
@@ -298,23 +318,25 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
             }
             var refs: [String] = []
             var photos: [[String: Any]] = []
-            for (item, path, folder) in staged {
+            for (index, item) in request.attachments.enumerated() {
                 try live()
                 let unaccepted = "Your gateway didn’t accept “\(item.name)”."
                 if item.kind == .image, socket.sessionAuthority {
                     // [authority] No path `image.attach` there (it answers "session not found"): the bytes go up, and the
                     // staged copy rides on prompt.submit (`attachments: [{path, mime}]`), as Hermes Desktop sends them.
                     guard let data = try? Data(contentsOf: item.file), !data.isEmpty else { throw ShareFailure.refused(unaccepted) }
+                    guard ShareRules.fits(bytes: data.count, limit: request.limit) else { throw ShareFailure.tooLarge(item.name) }
+                    try live()
                     let result = try await socket.call("image.attach_bytes", ["session_id": runtime, "content_base64": data.base64EncodedString(),
                                                                               "filename": item.name, "profile": profile], timeout: 60)
                     guard result["attached"] as? Bool == true, let stored = result["path"] as? String, !stored.isEmpty else {
                         throw ShareFailure.refused(Self.said(result["message"]) ?? unaccepted)
                     }
                     photos.append(["path": stored, "mime": (result["mime"] as? String) ?? ShareRules.imageMime(name: item.name)])
-                    // The upload was not needed after all: the gateway keeps its own copy of the bytes.
-                    try live()
-                    if await remove(folder, profile: profile) == .removed { uploaded.removeAll { $0 == folder } }
-                } else if item.kind == .image {
+                    continue
+                }
+                guard let (path, folder) = staged[index] else { throw ShareFailure.refused(unaccepted) }
+                if item.kind == .image {
                     let result = try await socket.call("image.attach", ["session_id": runtime, "path": path, "profile": profile], timeout: 60)
                     guard result["attached"] as? Bool == true else { throw ShareFailure.refused(Self.said(result["message"]) ?? unaccepted) }
                 } else {
@@ -389,13 +411,57 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
 
     // MARK: HTTP
 
-    /// The account's address plus a path, and nothing else: same host, same port, no user or password. The tailnet
-    /// rule is asked again before every request.
+    /// Mirrors `GatewayAddress.cleartextAllowed(host:)`: plain `http://` is only permitted for loopback, RFC 1918,
+    /// link-local, Tailscale (`100.64/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`), unique-local IPv6, `localhost`, `.local`,
+    /// and private-use suffixes (`.home.arpa`, `.internal`, `.lan`).
+    static func cleartextAllowed(host raw: String) -> Bool {
+        let host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        guard !host.isEmpty else { return false }
+        if host.contains(":") {
+            if host == "::1" { return true }
+            let head = host.split(separator: ":", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            guard let first = UInt16(head.isEmpty ? "0" : head, radix: 16) else { return false }
+            return first & 0xffc0 == 0xfe80 || first & 0xfe00 == 0xfc00
+        }
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        if octets.count == 4, octets.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
+            let n = octets.compactMap { UInt8($0) }
+            guard n.count == 4 else { return false }
+            return n[0] == 127 || n[0] == 10 || (n[0] == 172 && n[1] & 0xf0 == 16) || (n[0] == 192 && n[1] == 168)
+                || (n[0] == 169 && n[1] == 254) || (n[0] == 100 && n[1] & 0xc0 == 64)
+        }
+        if host.allSatisfy({ $0.isNumber || $0 == "." }) { return false }
+        return host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".ts.net")
+            || privateNameSuffixes.contains(where: host.hasSuffix)
+    }
+
+    private static let privateNameSuffixes = [".home.arpa", ".internal", ".lan"]
+
+    /// Validates that `raw` uses `https://` or an allowed local/Tailscale/private cleartext host before installing
+    /// cookies or transmitting credentials.
+    private func verifyTransport(_ raw: String) throws {
+        guard let base = URL(string: raw),
+              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = base.host(percentEncoded: false), !host.isEmpty,
+              base.user == nil, base.password == nil else {
+            throw ShareFailure.signedOut
+        }
+        guard scheme == "https" || Self.cleartextAllowed(host: host) else {
+            throw ShareFailure.transport(NSURLErrorDomain, NSURLErrorAppTransportSecurityRequiresSecureConnection)
+        }
+    }
+
+    /// The account's address plus a path, and nothing else: same host, same port, no user or password. Both the
+    /// cleartext policy and the tailnet rule are checked again before every request.
     private func endpoint(_ path: String) throws -> URL {
         guard let account, let base = URL(string: account.url), let url = URL(string: account.url + path),
-              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme), base.host != nil,
+              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = base.host(percentEncoded: false), !host.isEmpty,
               url.scheme == base.scheme, url.host == base.host, url.port == base.port, url.user == nil, url.password == nil else {
             throw ShareFailure.signedOut
+        }
+        guard scheme == "https" || Self.cleartextAllowed(host: host) else {
+            throw ShareFailure.transport(NSURLErrorDomain, NSURLErrorAppTransportSecurityRequiresSecureConnection)
         }
         guard ShareReach.reachable(url: account.url, interfaces: interfaces) else { throw ShareFailure.tailscaleOff }
         return url

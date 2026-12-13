@@ -119,13 +119,34 @@ public static class ArtifactFiles
         return Encoding.UTF8.GetBytes(out_);
     }
 
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    internal static bool IsWindowsReservedName(string name)
+    {
+        var dot = name.IndexOf('.');
+        var stem = (dot >= 0 ? name[..dot] : name).TrimEnd(' ');
+        return stem.Length > 0 && WindowsReservedNames.Contains(stem);
+    }
+
     /// Where a downloaded file is kept: &lt;root&gt;/&lt;hash&gt;/&lt;file name&gt; (`previewURL`).
+    /// Sanitizes control/invalid Windows characters, `.`/`..`, trailing dots/spaces, and Windows reserved device names.
     public static string PreviewPath(string root, ArtifactRecord record)
     {
         var digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{record.Profile ?? ""}|{record.SessionId}|{record.Value}"));
         var hash = Convert.ToHexStringLower(digest.AsSpan(0, 10));
-        var name = record.Label.Length == 0 ? "file" : record.Label;
-        foreach (var bad in Path.GetInvalidFileNameChars().Concat(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])) name = name.Replace(bad, '_');
+        var raw = record.Label ?? "";
+        var invalid = Path.GetInvalidFileNameChars().Concat(['/', '\\', ':', '*', '?', '"', '<', '>', '|']).ToHashSet();
+        var sb = new StringBuilder(raw.Length);
+        foreach (var ch in raw)
+            sb.Append(char.IsControl(ch) || invalid.Contains(ch) ? '_' : ch);
+        var name = sb.ToString().Trim().TrimEnd('.', ' ');
+        if (name.Length == 0 || name is "." or "..") name = "file";
+        if (IsWindowsReservedName(name)) name = "_" + name;
         return Path.Combine(root, hash, name);
     }
 

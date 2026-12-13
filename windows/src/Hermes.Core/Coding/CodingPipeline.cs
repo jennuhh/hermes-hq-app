@@ -599,7 +599,9 @@ public static class CodingPipelineEngine
         if (filter.StatusChip is { } chip)
         {
             var states = SessionProjects.StatesOf(session);
-            if (chip == SessionStatusChip.New && !states.Contains(SessionProjectState.NeedsYou) && !states.Contains(SessionProjectState.Ready))
+            if (states.Contains(SessionProjectState.NeedsYou) != (chip == SessionStatusChip.NeedsYou))
+                return false;
+            if (chip == SessionStatusChip.New && !states.Contains(SessionProjectState.Ready))
                 return false;
             if (chip == SessionStatusChip.Working && !states.Contains(SessionProjectState.Working) && stage != CodingPipelineStage.ChecksRunning)
                 return false;

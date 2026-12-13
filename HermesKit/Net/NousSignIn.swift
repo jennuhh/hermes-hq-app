@@ -10,8 +10,16 @@ import UIKit
 @MainActor protocol NousBrowser: AnyObject, Sendable {
     /// Opens `url`. `userCancelled` runs if the person closes it before the gateway answered. False: couldn't open.
     func open(_ url: URL, userCancelled: @escaping @MainActor () -> Void) -> Bool
+    /// Opens `url`, pinning loopback callback delivery to the active `LoopbackRelay` `redirectURI` when supported.
+    func open(_ url: URL, redirectURI: URL?, userCancelled: @escaping @MainActor () -> Void) -> Bool
     /// The loopback relay caught the redirect: close the sheet.
     func close()
+}
+
+extension NousBrowser {
+    func open(_ url: URL, redirectURI: URL?, userCancelled: @escaping @MainActor () -> Void) -> Bool {
+        open(url, userCancelled: userCancelled)
+    }
 }
 
 /// ASWebAuthenticationSession with the `hermeshq-native` callback scheme (D5). The callback never fires: the gateway
@@ -41,7 +49,13 @@ import UIKit
     }
 
     func open(_ url: URL, userCancelled: @escaping @MainActor () -> Void) -> Bool {
-        if CloudflareSignIn.needsWebView(headers) { return openCloudflare(url, userCancelled: userCancelled) }
+        open(url, redirectURI: nil, userCancelled: userCancelled)
+    }
+
+    func open(_ url: URL, redirectURI: URL?, userCancelled: @escaping @MainActor () -> Void) -> Bool {
+        if CloudflareSignIn.needsWebView(headers) {
+            return openCloudflare(url, redirectURI: redirectURI, userCancelled: userCancelled)
+        }
         guard window != nil || UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else { return false }
         // Explicitly @Sendable (not main-actor): AuthenticationServices doesn't say which queue runs the handler, so a
         // main-actor closure would trip Swift 6's isolation check when it runs elsewhere. It hops to the main actor.
@@ -61,11 +75,11 @@ import UIKit
 
     /// [cf-access] The system sheet cannot carry a service token past its first request. Fail closed when there is
     /// nowhere to present the view: falling through to that sheet is what Access answers with 401.
-    private func openCloudflare(_ url: URL, userCancelled: @escaping @MainActor () -> Void) -> Bool {
+    private func openCloudflare(_ url: URL, redirectURI: URL?, userCancelled: @escaping @MainActor () -> Void) -> Bool {
         guard let root = window?.rootViewController else { return false }
         var top = root
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        let sheet = CloudflareSignInController(start: url, headers: headers, isPrivate: isPrivate, onCancel: userCancelled)
+        let sheet = CloudflareSignInController(start: url, redirectURI: redirectURI, headers: headers, isPrivate: isPrivate, onCancel: userCancelled)
         let nav = UINavigationController(rootViewController: sheet)
         nav.modalPresentationStyle = .fullScreen
         nav.isModalInPresentation = true
@@ -250,7 +264,7 @@ final class WebAuthAnchorProvider: NSObject {
             relay.cancel(id)
             throw GatewayFailure.invalidURL
         }
-        guard browser.open(url, userCancelled: { if !flag.closedByRelay { relay.cancel(id) } }) else {
+        guard browser.open(url, redirectURI: URL(string: listening.redirectURI), userCancelled: { if !flag.closedByRelay { relay.cancel(id) } }) else {
             relay.cancel(id)
             throw GatewayFailure.nousFailed
         }

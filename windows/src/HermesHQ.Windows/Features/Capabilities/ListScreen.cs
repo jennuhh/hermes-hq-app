@@ -487,6 +487,9 @@ internal sealed class ListScreen : Screen
         var m = Model;
         var catalog = CapabilitiesServices.PluginCatalog;
         var q = m.Trimmed;
+        var gbrain = GBrainHome.Matches(q);
+        if (gbrain && m.Plugins?.Any(p => p.Name == GBrainHome.PluginName) != true)
+            page.Children.Add(GBrainSetupScreen.CatalogSection(m));
         if (catalog.Entries is { } entries)
         {
             if (q.Length == 0)
@@ -498,6 +501,7 @@ internal sealed class ListScreen : Screen
             else
             {
                 var matches = PluginCatalogEntry.Search(entries, q);
+                if (matches.Count == 0 && gbrain) return;
                 var rows = new List<UIElement>();
                 if (matches.Count == 0) rows.Add(Kit.Plain($"No plugin in the Hermes catalog matches “{q}”."));
                 rows.AddRange(matches.Take(8).Select(e => PluginCatalogRow(m, e, this)));

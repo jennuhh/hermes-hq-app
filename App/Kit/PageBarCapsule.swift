@@ -45,6 +45,8 @@ import UIKit
     private(set) var searchItem: UIBarButtonItem?
     private(set) var composeItem: UIBarButtonItem?
     var onSearchScopeChange: ((Int) -> Void)?
+    /// Return to a page's own scope when a temporary search across all chats ends.
+    var defaultSearchScope = 0
     private var filterActive = false
     /// [sessions-m9] The Filter control (`filterItem`'s view).
     private(set) var filterButton: UIButton?
@@ -314,9 +316,10 @@ import UIKit
     func didDismissSearchController(_ searchController: UISearchController) {
         // Cancel (which clears the text) or a dismissal with nothing typed folds the field away.
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if !(searchController.searchBar.scopeButtonTitles ?? []).isEmpty, searchController.searchBar.selectedScopeButtonIndex != 0 {
-                searchController.searchBar.selectedScopeButtonIndex = 0
-                onSearchScopeChange?(0)
+            if let titles = searchController.searchBar.scopeButtonTitles, titles.indices.contains(defaultSearchScope),
+               searchController.searchBar.selectedScopeButtonIndex != defaultSearchScope {
+                searchController.searchBar.selectedScopeButtonIndex = defaultSearchScope
+                onSearchScopeChange?(defaultSearchScope)
             }
             DispatchQueue.main.async { [weak self] in self?.foldSearch() }
         }

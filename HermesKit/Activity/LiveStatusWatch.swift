@@ -44,6 +44,15 @@ import Foundation
     private var dirty = false
     private var lastRead: ContinuousClock.Instant?
     private var missingSince: ContinuousClock.Instant?
+    private var retryAt: ContinuousClock.Instant?
+    private var failures = 0
+
+    func reconnected() {
+        missingSince = nil
+        retryAt = nil
+        failures = 0
+        sessionsChanged()
+    }
     /// Ids the last read called waiting (one more read confirms them).
     private var waitingOnce: Set<String> = []
     /// Ids whose turn this app saw end, with when: a read that went out before then still names them.
@@ -109,7 +118,9 @@ import Foundation
         let usual = working.isEmpty ? idleGap : busyGap
         let pace = !waitingOnce.subtracting(waiting).isEmpty ? confirmGap : dirty ? changeGap : (listVisible ? min(listGap, usual) : usual)
         let since = lastRead.map { ContinuousClock.now - $0 } ?? pace
-        let wait = max(.zero, pace - since)
+        var wait = max(.zero, pace - since)
+        if let missingSince { wait = max(wait, missingSince + missingRecheck - .now) }
+        if let retryAt { wait = max(wait, retryAt - .now) }
         loop = Task { [weak self] in
             if wait > .zero {
                 await PowerPolls.wait(wait, floor: .zero)
@@ -138,8 +149,13 @@ import Foundation
             missingSince = .now
             return
         } catch {
+            guard !Task.isCancelled else { return }
+            failures = min(6, failures + 1)
+            retryAt = .now + .milliseconds((1 << failures) * Int.random(in: 850...1000))
             return
         }
+        retryAt = nil
+        failures = 0
         missingSince = nil
         guard !Task.isCancelled else { return }
         apply(Self.statuses(result), started: started)

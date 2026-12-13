@@ -12,19 +12,19 @@ public sealed partial class ChatComposer
     /// Sends `memo` (with `typed` beside it, possibly "") as this chat's next message.
     public void SendMemo(MemoFile memo, string typed)
     {
-        var toQueue = Queue.QueuesNextSend;
-        Queue.QueuesNextSend = false;
-        if (!toQueue && Session.MemoSteers(typed, Queue.RedirectUnsupported))
+        var mode = Queue.TakeSendMode(out var onSteered);
+        var waitForReport = mode == SendMode.Auto && Session.ReportingHelper && !SteerRule.IsSlashCommand(typed.Trim());
+        if (!waitForReport && mode != SendMode.Queue && Session.MemoSteers(typed, Queue.RedirectUnsupported))
         {
-            SteerMemo(memo, typed);
+            SteerMemo(memo, typed, onSteered);
             return;
         }
-        Queue.Send(typed, payload: memo, steer: false);
+        Queue.SendMemoOrWait(memo, typed, waitForReport);
     }
 
     /// The memo's bubble shows at once under the running reply; it stages, then steers after any steer still out. Stop
     /// while it stages hands it back as the draft; not taken, or staging failed, it joins the queue as a memo row.
-    public Task SteerMemo(MemoFile memo, string typed)
+    public Task SteerMemo(MemoFile memo, string typed, Action? onSteered = null)
     {
         var local = Session.BeginMemoSteer(memo, typed);
         var staged = Session.StageMemoSteerAsync(local);
@@ -32,7 +32,7 @@ public sealed partial class ChatComposer
         {
             if (taken) Session.MemoSteerTaken(local);
             else Session.MemoSteerNotTaken(local);
-        });
+        }, onSteered);
     }
 
     /// Remove on a queued memo returns it as the draft chip; Delete throws the recording away.

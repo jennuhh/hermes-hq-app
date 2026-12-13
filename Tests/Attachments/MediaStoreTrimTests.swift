@@ -15,6 +15,52 @@ struct MediaStoreTrimTests {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
     }
 
+    @Test func failedRefreshPreservesKeptFileAndOriginalUntilAtomicReplacement() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "media-replace-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = MediaStore(accountId: "replace", base: base)
+        let key = "g|a|p|image.jpg"
+        let original = store.originalURL(key)
+        let preview = store.fileURL(key, name: "image.jpg")
+        let old = Data("kept".utf8)
+        for target in [original, preview] {
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try old.write(to: target)
+        }
+        let missing = store.partialURL(key)
+        #expect(store.adoptDownloadedFile(missing, as: key, name: "image.jpg") == nil)
+        #expect(store.adoptDownloaded(missing, as: key) == nil)
+        #expect(store.seedFile(key, name: "image.jpg", from: missing) == nil)
+        #expect(!store.seedOriginal(key, from: missing))
+        #expect(try Data(contentsOf: preview) == old)
+        #expect(try Data(contentsOf: original) == old)
+        let fresh = Data("fresh".utf8)
+        try FileManager.default.createDirectory(at: missing.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fresh.write(to: missing)
+        #expect(store.adoptDownloadedFile(missing, as: key, name: "image.jpg") == preview)
+        #expect(try Data(contentsOf: preview) == fresh)
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @Test func partialCleanupKeepsActiveCopiesAndRecentFilesFromAnotherSession() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "media-partials-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = MediaStore(accountId: "partials", base: base)
+        let second = MediaStore(accountId: "partials", base: base)
+        let current = second.partialURL("still-downloading")
+        let folder = current.deletingLastPathComponent()
+        let abandoned = folder.appending(path: "previous-launch")
+        let recent = folder.appending(path: "recent-other-session")
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        for url in [current, abandoned] { try file(url, size: 4096, date: now.addingTimeInterval(-172800)) }
+        try file(recent, size: 4096, date: now.addingTimeInterval(-60))
+        store.removeStalePartials(now: now)
+        store.trim(to: 1, now: now)
+        #expect(!FileManager.default.fileExists(atPath: abandoned.path))
+        #expect(FileManager.default.fileExists(atPath: current.path))
+        #expect(FileManager.default.fileExists(atPath: recent.path))
+    }
+
     @Test func anOpenBigPreviewStaysAndSparesTheRest() throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "media-trim-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }

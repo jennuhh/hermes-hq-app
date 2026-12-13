@@ -2,236 +2,8 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// [mac-settings-in-window] Grouped navigation sections for in-window Mac Settings, mirroring iOS's exact Settings
-/// root hierarchy (`Gateway`, `App`, `Hermes`, `Accounts & Keys`, plus Mac-only `Bots & Channels` dissolved from More,
-/// and `Backup & About`). Kept platform-neutral so unit tests run directly on the iOS simulator test host too.
-enum MacSettingsGroup: String, CaseIterable, Identifiable {
-    case app, hermes, accounts, channels, system
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .app: "App"
-        case .hermes: "Hermes"
-        case .accounts: "Accounts & Keys"
-        case .channels: "Bots & Channels"
-        case .system: "Backup & About"
-        }
-    }
-}
-
-enum MacSettingsSection: Hashable, Identifiable {
-    case gateway
-    // App
-    case appearance
-    case chat
-    case notifications
-    case sounds
-    case deviceAccess
-    case proactivity
-    // Hermes (ConfigCatalog.sections + Capabilities right above Advanced, matching iOS root order)
-    case config(String)
-    case capabilities
-    // Accounts & Keys
-    case passwords
-    case shopping
-    case providers
-    case keys
-    case billing
-    // Bots & Channels (Mac-only setup pages dissolved from More)
-    case more(String)
-    // Backup & About
-    case backup
-    case about
-
-    var id: String { storageKey }
-
-    var storageKey: String {
-        switch self {
-        case .gateway: "gateway"
-        case .appearance: "appearance"
-        case .chat: "chat"
-        case .notifications: "notifications"
-        case .sounds: "sounds"
-        case .deviceAccess: "device-access"
-        case .proactivity: "proactivity-beta"
-        case .config(let id): "config:\(id)"
-        case .capabilities: "capabilities"
-        case .passwords: "vault"
-        case .shopping: "shopping"
-        case .providers: "providers"
-        case .keys: "keys"
-        case .billing: "billing"
-        case .more(let id): "more:\(id)"
-        case .backup: "backup-reset"
-        case .about: "about"
-        }
-    }
-
-    init?(storageKey: String) {
-        if storageKey.hasPrefix("config:") {
-            let id = String(storageKey.dropFirst("config:".count))
-            guard ConfigCatalog.section(id) != nil else { return nil }
-            self = .config(id)
-            return
-        }
-        if storageKey.hasPrefix("more:") {
-            self = .more(String(storageKey.dropFirst("more:".count)))
-            return
-        }
-        switch storageKey {
-        case "gateway": self = .gateway
-        case "appearance": self = .appearance
-        case "chat": self = .chat
-        case "notifications": self = .notifications
-        case "sounds": self = .sounds
-        case "device-access": self = .deviceAccess
-        case "proactivity-beta": self = .proactivity
-        case "capabilities": self = .capabilities
-        case "vault": self = .passwords
-        case "shopping": self = .shopping
-        case "providers": self = .providers
-        case "keys": self = .keys
-        case "billing": self = .billing
-        case "backup-reset": self = .backup
-        case "about": self = .about
-        default: return nil
-        }
-    }
-
-    var group: MacSettingsGroup? {
-        switch self {
-        case .gateway: nil
-        case .appearance, .chat, .notifications, .sounds, .deviceAccess, .proactivity: .app
-        case .config, .capabilities: .hermes
-        case .passwords, .shopping, .providers, .keys, .billing: .accounts
-        case .more: .channels
-        case .backup, .about: .system
-        }
-    }
-
-    func title(services: any AppServices, moreRows: [MoreRow] = []) -> String {
-        switch self {
-        case .gateway: "Gateway"
-        case .appearance: AppearancePage.title
-        case .chat: ChatSettingsPage.title
-        case .notifications: "Notifications"
-        case .sounds: SoundsHapticsPage.title
-        case .deviceAccess: "Device Access"
-        case .proactivity: "Proactivity"
-        case .config(let id):
-            ConfigCatalog.section(id).map { ConfigScreens.displayTitle(for: $0, services: services) } ?? id.capitalized
-        case .capabilities: "Capabilities"
-        case .passwords: "Passwords"
-        case .shopping: "Shopping & Payments"
-        case .providers: "Providers"
-        case .keys: "Keys"
-        case .billing: "Billing"
-        case .more(let id): moreRows.first { $0.id == id }?.title ?? id.capitalized
-        case .backup: BackupResetPage.title
-        case .about: "About"
-        }
-    }
-
-    func symbol(moreRows: [MoreRow] = []) -> String {
-        switch self {
-        case .gateway: "desktopcomputer"
-        case .appearance: "paintbrush"
-        case .chat: "bubble.left.and.bubble.right"
-        case .notifications: "bell.badge"
-        case .sounds: "speaker.wave.2"
-        case .deviceAccess: "hand.raised"
-        case .proactivity: ProactivityBeta.symbol
-        case .config(let id): ConfigCatalog.section(id)?.symbol ?? "gearshape"
-        case .capabilities: "square.grid.2x2"
-        case .passwords: "person.badge.key"
-        case .shopping: "bag"
-        case .providers: "bolt"
-        case .keys: "key"
-        case .billing: "creditcard"
-        case .more(let id): moreRows.first { $0.id == id }?.symbol.map(PagesTabs.outlineSymbol) ?? "square.grid.2x2"
-        case .backup: "arrow.up.arrow.down.circle"
-        case .about: "info.circle"
-        }
-    }
-
-    /// Maps legacy `SettingsCategory` jumps (e.g. from Open Quickly or older callers) to a sensible default section.
-    static func defaultSection(for category: SettingsCategory) -> MacSettingsSection {
-        switch category {
-        case .general: .notifications
-        case .appearance: .appearance
-        case .chat: .chat
-        case .gateway: .config("model")
-        case .accounts: .providers
-        case .tools: .capabilities
-        case .about: .about
-        }
-    }
-
-    /// The legacy `SettingsCategory` this section belongs to, so `router.jump(category)` is a no-op when the user is
-    /// already inside a section of that category (e.g. clicking a sub-page row inside `Advanced` or `Voice` keeps the
-    /// current section as root instead of jumping back to `Models`).
-    var legacyCategory: SettingsCategory {
-        switch self {
-        case .notifications, .sounds, .deviceAccess, .proactivity: .general
-        case .appearance: .appearance
-        case .chat: .chat
-        case .gateway, .config, .backup: .gateway
-        case .passwords, .shopping, .providers, .keys, .billing: .accounts
-        case .capabilities, .more: .tools
-        case .about: .about
-        }
-    }
-
-    /// Maps a `SettingsNavigator.openRoot` id to its owning sidebar section.
-    static func section(forRootID id: String) -> MacSettingsSection? {
-        if id.hasPrefix("config:") {
-            return .config(String(id.dropFirst("config:".count)))
-        }
-        if id.hasPrefix("more:") {
-            return .more(String(id.dropFirst("more:".count)))
-        }
-        if id.hasPrefix("background:") { return .appearance }
-        if id.hasPrefix("about:") { return .about }
-        switch id {
-        case "gateway", SettingsSearch.statusTarget: return .gateway
-        case "appearance", "theme", "chat-bubbles", "backgrounds", "tab-order", SettingsSearch.kanbanTabTarget, "app-icon":
-            return .appearance
-        case "chat", "tool-calls": return .chat
-        case "notifications": return .notifications
-        case "sounds", "sound-picker": return .sounds
-        case "device-access": return .deviceAccess
-        case "proactivity-beta": return .proactivity
-        case let id where ProactivitySubpage.from(rootID: id) != nil: return .proactivity   // [proactivity-080]
-        case "tile-model", "auxiliary-models": return .config("model")
-        case "attachment-limit": return .config("chat")
-        case "sessions": return .config("workspace")
-        case "browser-use-cloud": return .config("browser")
-        case "phone-calls": return .config("voice")
-        case "capabilities", "skills", "connectors", "tools", "plugins", ComposioRow.id: return .capabilities
-        case "vault": return .passwords
-        case "shopping": return .shopping
-        case "providers": return .providers
-        case "keys": return .keys
-        case "billing": return .billing
-        case "backup-reset": return .backup
-        case "about", "diagnostics", "licenses": return .about
-        default: return nil
-        }
-    }
-
-    /// Maps an inline row id (`row:…`) to the Mac sidebar section that owns it.
-    static func section(forRowID row: String) -> MacSettingsSection? {
-        if AppearanceRows.contains(row) { return .appearance }
-        if SoundsHapticsRows.contains(row) { return .sounds }
-        if ChatSettingsRows.contains(row) || row == "row:share-menu" { return .chat }
-        switch row {
-        case "row:tasks": return .config("workspace")
-        case "row:plugin-update-checks", "row:check-plugin-updates": return .capabilities
-        default: return nil
-        }
-    }
-}
+// Keep existing window, deep link and restoration callers on the shared Settings destination type.
+typealias MacSettingsSection = SettingsDestination
 
 #if targetEnvironment(macCatalyst)
 
@@ -485,6 +257,7 @@ final class MacSettingsModalController: UIViewController {
         cardView.layer.cornerRadius = 16
         cardView.layer.cornerCurve = .continuous
         cardView.accessibilityIdentifier = "mac-settings.card"
+        MacTitleBarClick.markInteractive(cardView)
         cardShadow.addSubview(cardView)
 
         addChild(sidebarNav)
@@ -665,10 +438,6 @@ final class MacSettingsController {
         }
         actions.onStatus = { [weak model] in model?.fileStatus = $0 }
         actions.onResetting = { [weak model] in model?.resetting = $0 }
-        model.endSearch = { [weak self] then in
-            self?.model.query = ""
-            then()
-        }
         model.openResult = { [weak self] target in
             self?.open(target: target)
         }
@@ -766,16 +535,7 @@ final class MacSettingsController {
     }
 
     private func isAvailable(_ section: MacSettingsSection) -> Bool {
-        switch section {
-        case .proactivity, .passwords, .providers, .keys, .billing, .backup:
-            return model.configStore != nil
-        case .config(let id):
-            return id == "voice" || model.configStore != nil
-        case .more(let id):
-            return state.moreRows.contains { $0.id == id }
-        default:
-            return true
-        }
+        SettingsDirectory(services: model.services, moreRows: state.moreRows).contains(section)
     }
 
     private func flushActiveConfigIfNeeded() {
@@ -849,7 +609,9 @@ final class MacSettingsController {
                 select(.config(page.section))
             } else {
                 select(.config(page.section))
-                if !ConfigCatalog.customPages.contains(pageKey) { ConfigFieldReveal.shared.pending = key }
+                if pageKey == "advanced.delegation" || !ConfigCatalog.customPages.contains(pageKey) {
+                    ConfigFieldReveal.shared.pending = key
+                }
                 if let controller = ConfigScreens.makePage(page, router: router) {
                     router.push(controller)
                 }
@@ -977,26 +739,7 @@ final class MacSettingsController {
     }
 
     private func directSection(forRootID id: String) -> MacSettingsSection? {
-        if id.hasPrefix("config:") { return .config(String(id.dropFirst("config:".count))) }
-        if id.hasPrefix("more:") { return .more(String(id.dropFirst("more:".count))) }
-        switch id {
-        case "gateway": return .gateway
-        case "appearance": return .appearance
-        case "chat": return .chat
-        case "notifications": return .notifications
-        case "sounds": return .sounds
-        case "device-access": return .deviceAccess
-        case "proactivity-beta": return .proactivity
-        case "capabilities": return .capabilities
-        case "vault": return .passwords
-        case "shopping": return .shopping
-        case "providers": return .providers
-        case "keys": return .keys
-        case "billing": return .billing
-        case "backup-reset": return .backup
-        case "about": return .about
-        default: return nil
-        }
+        SettingsDestination(storageKey: id)
     }
 
     private func makeRootController(for section: MacSettingsSection, reveal: String?) -> UIViewController {
@@ -1025,7 +768,7 @@ final class MacSettingsController {
             }
             return AppearancePage.make(model: model, router: router)
         case .capabilities:
-            return CapabilitiesHubController(services: model.services, settingsPage: true, settingsModel: model, reveal: reveal)
+            return CapabilitiesHubController(services: model.services, settingsPage: true, reveal: reveal)
         case .passwords:
             return PasswordsPageController(router: router)
         case .shopping:
@@ -1036,6 +779,11 @@ final class MacSettingsController {
             return SettingsPageController(title: "Keys", KeysPageView(router: router))
         case .billing:
             return SettingsPageController(title: "Billing", BillingPageView(router: router))
+        case .openClaw:
+            if let app = model.services as? AppModel, let page = SettingsNavigator.openClawPage(section.storageKey, app: app) {
+                return page
+            }
+            return AppearancePage.make(model: model, router: router)
         case .more(let id):
             if let row = state.moreRows.first(where: { $0.id == id }), let vc = row.make() {
                 return vc
@@ -1178,6 +926,8 @@ private struct MacSettingsSidebarView: View {
 
     private var gatewayRow: some View {
         let on = state.selected == .gateway
+        // Let an unusually long engine version wrap after the engine name as a last resort.
+        let facts = model.factPieces.map { $0.replacingOccurrences(of: "\u{00A0}", with: " ") }
         let dotSide = (8 * MacSidebar.chrome).rounded()
         let cardShape = RoundedRectangle(cornerRadius: dp(10), style: .continuous)
         let cardFill: Color = on
@@ -1187,28 +937,28 @@ private struct MacSettingsSidebarView: View {
             ? Color.hqTint.opacity(scheme == .dark ? 0.42 : 0.30)
             : (scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
         return Button { onSelect(.gateway) } label: {
-            HStack(spacing: dp(10)) {
-                Circle()
-                    .fill(model.dotColor)
-                    .frame(width: dotSide, height: dotSide)
-                    .frame(width: MacSidebar.iconColumn)
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
-                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .semibold)))
-                        .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(model.statusLine)
-                        .font(Font(MacSidebar.font(14.5)))
-                        .foregroundStyle(subtitleInk)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayNameForWrapping)
+                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .semibold)))
+                    .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
+                // Only the connection row shares its width with the dot and disclosure.
+                HStack(spacing: dp(6)) {
+                    Circle().fill(model.dotColor).frame(width: dotSide, height: dotSide)
+                    Text(model.stateWords)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(Font(MacSidebar.font(12, weight: .semibold)))
+                        .foregroundStyle(on ? Color.hqTintText.opacity(0.8) : Color.hqLabel3)
+                        .fixedSize()
                 }
-                Spacer(minLength: dp(4))
-                Image(systemName: "chevron.right")
-                    .font(Font(MacSidebar.font(12, weight: .semibold)))
-                    .foregroundStyle(on ? Color.hqTintText.opacity(0.8) : Color.hqLabel3)
+                if !facts.isEmpty {
+                    DotSeparatedText(pieces: facts)
+                }
             }
+            .font(Font(MacSidebar.font(14.5)))
+            .foregroundStyle(subtitleInk)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, MacSidebar.iconLeading)
             .padding(.vertical, dp(10))
             .background(cardFill, in: cardShape)
@@ -1217,6 +967,9 @@ private struct MacSettingsSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(SettingsWords.gatewayCardLabel(name: model.gatewayName.isEmpty ? "Gateway" : model.gatewayName,
+                                                           status: model.statusLine, host: model.host))
+        .accessibilityHint(SettingsWords.gatewayCardHint)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityIdentifier("settings.gateway-card")
         .padding(.bottom, dp(4))
@@ -1279,81 +1032,25 @@ private struct MacSettingsSidebarView: View {
         }
     }
 
-    // MARK: Grouped Navigation (Exact iOS Root Parity)
+    // MARK: Grouped Navigation
 
-    @ViewBuilder
     private var groupedNavigation: some View {
-        // App
-        sectionGroup(.app, items: appItems)
-        // Hermes
-        if !hermesItems.isEmpty {
-            sectionGroup(.hermes, items: hermesItems)
-        }
-        // Accounts & Keys
-        if model.configStore != nil, !model.isOpenClaw {
-            sectionGroup(.accounts, items: [.passwords, .shopping, .providers, .keys, .billing])
-        }
-        // OpenClaw (grouped to match iOS Settings categories instead of one flat 26-row wall)
-        if model.isOpenClaw, !state.moreRows.isEmpty {
-            let openClawCore = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "OpenClaw" }
-            let openClawAccount = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "Secrets & Profile" }
-            let openClawWorkspace = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "Extensions & Workspace" }
-            if !openClawCore.isEmpty {
-                sectionGroup(.hermes, title: "OpenClaw", items: openClawCore.map { .more($0.id) })
-            }
-            if !openClawAccount.isEmpty {
-                sectionGroup(.accounts, title: "Secrets & Profile", items: openClawAccount.map { .more($0.id) })
-            }
-            if !openClawWorkspace.isEmpty {
-                sectionGroup(.channels, title: "Extensions & Workspace", items: openClawWorkspace.map { .more($0.id) })
-            }
-        }
-        // Bots & Channels (Mac-only dissolved More pages on Hermes)
-        if !model.isOpenClaw, !state.moreRows.isEmpty {
-            sectionGroup(.channels, items: state.moreRows.map { .more($0.id) })
-        }
-        // Backup & About (or About on OpenClaw)
-        sectionGroup(.system, title: model.configStore != nil ? MacSettingsGroup.system.title : "About", items: systemItems)
-    }
-
-    private var appItems: [MacSettingsSection] {
-        if model.isOpenClaw {
-            return [.appearance, .chat, .sounds]
-        }
-        var items: [MacSettingsSection] = [.appearance, .chat, .notifications, .sounds, .deviceAccess]
-        if model.configStore != nil { items.append(.proactivity) }
-        return items
-    }
-
-    private var hermesItems: [MacSettingsSection] {
-        if model.isOpenClaw { return [] }
-        if model.configStore != nil {
-            var items: [MacSettingsSection] = []
-            for sec in ConfigCatalog.sections {
-                if sec.id == "advanced" { items.append(.capabilities) }
-                items.append(.config(sec.id))
-            }
-            return items
-        } else {
-            return [.config("voice"), .capabilities]
+        ForEach(SettingsDirectory(services: model.services, moreRows: state.moreRows).groups) { group in
+            sectionGroup(group)
         }
     }
 
-    private var systemItems: [MacSettingsSection] {
-        model.configStore != nil ? [.backup, .about] : [.about]
-    }
-
-    private func sectionGroup(_ group: MacSettingsGroup, title: String? = nil, items: [MacSettingsSection]) -> some View {
+    private func sectionGroup(_ group: SettingsDirectory.Group) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             // [mac-polish-1209] The main sidebar's group heading (`MacSidebarHeading`: 11 medium, label 2): at 15.5
             // semibold it outweighed the rows under it.
-            Text(title ?? group.title)
+            Text(group.title)
                 .font(Font(MacSidebar.headingFont))   // [portal] the desktop's section label in Portal
                 .foregroundStyle(Color(uiColor: MacSidebar.headingInk))
                 .padding(.horizontal, MacSidebar.iconLeading)
                 .padding(.top, dp(16))
                 .padding(.bottom, dp(6))
-            ForEach(items) { item in
+            ForEach(group.items) { item in
                 navRow(item)
             }
         }

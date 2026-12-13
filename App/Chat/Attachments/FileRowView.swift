@@ -26,6 +26,7 @@ final class FileRowView: UIControl {
     private var resetWork: DispatchWorkItem?
     /// "Downloading… 40 %" (set by the preview presenter) or "Cancelled".
     private var override: String?
+    private var sendStage: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -152,7 +153,7 @@ final class FileRowView: UIControl {
     private var baseDetail: String { item?.detail ?? "" }
 
     private func refreshDetail() {
-        let text = override ?? baseDetail
+        let text = sendStage ?? override ?? baseDetail
         detail.text = text
         guard let item else { return }
         let link = item.attachment.kind == .link
@@ -185,6 +186,7 @@ final class FileRowView: UIControl {
     var isDownloading: Bool { override?.hasPrefix("Downloading") == true }
 
     private func observeUpload(_ item: FileItem) {
+        sendStage = nil
         guard case .local(let draftId) = item.attachment.source, let context = item.context,
               let center = AttachmentCenter.existing(context.accountId) else {
             progressToken = nil
@@ -193,6 +195,7 @@ final class FileRowView: UIControl {
         }
         let update: () -> Void = { [weak self, weak center] in
             guard let self, let center else { return }
+            self.sendStage = center.sendStage[draftId]
             switch center.items[draftId]?.upload {
             case .uploading?:
                 let f = TransferProgressCenter.shared.fraction(draftId) ?? 0

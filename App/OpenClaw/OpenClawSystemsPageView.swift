@@ -9,22 +9,23 @@ import UIKit
 struct OCSystemsPage: View {
     @Bindable var model: OpenClawSystemsWorktreesModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.ocFitsInspector) private var fitsInspector
 
     var body: some View {
         let wide = sizeClass == .regular
         let machine = model.selectedMachine
         OCPage(maxWidth: wide ? .infinity : 980) {
             OCSystemsFamilyHeader(model: model)
-            if wide {
+            if !model.firstLoad && wide {
                 wideLayout(machine)
-            } else {
+            } else if !model.firstLoad {
                 compactPicker(machine)
                 OCSystemsMachineBody(model: model, machine: machine, wide: false)
             }
         }
         .refreshable { await model.loadAll() }
         .sheet(isPresented: Binding(
-            get: { model.showingMachineDetails && !wide },
+            get: { model.showingMachineDetails && !fitsInspector },
             set: { if !$0 { model.showingMachineDetails = false } }
         )) {
             NavigationStack {
@@ -79,7 +80,7 @@ struct OCSystemsPage: View {
                 OCSystemsMachineBody(model: model, machine: machine, wide: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if model.showingMachineDetails {
+            if model.showingMachineDetails && fitsInspector {
                 OCSystemsMachineDetails(model: model, machine: machine, titled: true)
                     .frame(width: dp(270))
             }
@@ -160,7 +161,11 @@ private struct OCSystemsMachineColumn: View {
             ForEach(machines.filter { $0.kind == .host }) { row($0) }
             group("Workers", machines.filter { $0.kind == .worker })
             group("Paired nodes", machines.filter { $0.kind == .node })
-            if machines.isEmpty { OCHint("No machine matches.") }
+            if machines.isEmpty {
+                OCEmpty("No matching machines", systemImage: "magnifyingglass") {
+                    Button("Clear search") { model.machineQuery = "" }.ocButton()
+                }
+            }
         }
     }
 

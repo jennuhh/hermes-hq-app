@@ -15,7 +15,7 @@ enum OpenClawMemoryImportScreen {
     ) -> UIViewController {
         let model = OpenClawMemoryImportModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
         let page = MorePageController(
-            title: "Memory Import",
+            title: OpenClawPageTitle.memoryImport,
             identifier: "openclaw.memory-import.page",
             OpenClawMemoryImportView(model: model)
         )
@@ -540,9 +540,8 @@ struct OpenClawMemoryImportView: View {
 
     private var page: some View {
         OCPage {
-            OCMemoryPageHead(title: "Import Memory",
-                             intro: "Bring Codex and Claude Code memory into an agent workspace.",
-                             link: "https://docs.openclaw.ai/install/migrating") {
+            OCPageHead(subtitle: "Bring Codex and Claude Code memory into an agent workspace.",
+                       learnMore: URL(string: "https://docs.openclaw.ai/install/migrating")) {
                 if wide { refreshButton.ocButton(iconOnly: true) }
             }
             assistantSection
@@ -619,7 +618,13 @@ struct OpenClawMemoryImportView: View {
             OCNotice(notice, tone: .ok)
         }
         if let error = model.errorMessage {
-            OCNotice(error, tone: .bad)
+            OCNotice(error, tone: .bad) {
+                if model.providers.isEmpty && model.supportsMigrations {
+                    Button("Refresh") { Task { await model.loadPlan() } }
+                        .ocButton()
+                        .disabled(model.loading || model.busy)
+                }
+            }
         }
     }
 
@@ -718,9 +723,13 @@ struct OpenClawMemoryImportView: View {
 
     private var dateRangeRow: some View {
         let titles = rowTitles("Session date range", "Leave either date blank to scan the full available range.")
-        let fields = HStack(alignment: .top, spacing: dp(10)) {
-            dateField("From", isSet: $model.useFromDate, date: $model.fromDate)
-            dateField("To", isSet: $model.useToDate, date: $model.toDate)
+        let fields = ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: dp(12)) {
+                dateFields
+            }
+            VStack(alignment: .leading, spacing: dp(8)) {
+                dateFields
+            }
         }
         return Group {
             if wide {
@@ -739,7 +748,12 @@ struct OpenClawMemoryImportView: View {
         .ocMemoryRowRoom()
     }
 
-    /// An optional date: "mm / dd / yyyy" until it is set, then the date with a clear button.
+    @ViewBuilder private var dateFields: some View {
+        dateField("From", isSet: $model.useFromDate, date: $model.fromDate)
+        dateField("To", isSet: $model.useToDate, date: $model.toDate)
+    }
+
+    /// The selected date uses the system locale and can be cleared independently.
     private func dateField(_ name: String, isSet: Binding<Bool>, date: Binding<Date>) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             OCHint(name)
@@ -760,10 +774,10 @@ struct OpenClawMemoryImportView: View {
                     isSet.wrappedValue = true
                 } label: {
                     HStack(spacing: dp(8)) {
-                        Text("mm / dd / yyyy").foregroundStyle(Color.hqLabel3)
+                        Text("Set date").foregroundStyle(Color.hqLabel2)
                         Image(systemName: "calendar").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
                     }
-                    .ocField(mono: true)
+                    .ocField()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Set the \(name.lowercased()) date")
@@ -877,19 +891,10 @@ struct OpenClawMemoryImportView: View {
         if !model.supportsMigrations {
             EmptyView()
         } else if model.loading && model.providers.isEmpty {
-            OCCard {
-                HStack(spacing: dp(10)) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for memory from other assistants…")
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                }
-            }
+            HQDelayedProgressView(label: "Looking for memory from other assistants…")
         } else if model.providers.isEmpty {
-            OCCard {
-                Text("No importable memory found on this computer.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
+            if model.errorMessage == nil {
+                OCCard { OCHint("No importable memory found on the gateway computer.") }
             }
         } else {
             ForEach(model.providers) { provider in

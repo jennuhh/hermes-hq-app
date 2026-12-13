@@ -331,4 +331,105 @@ struct SessionStripTests {
             #expect(hcQs > 0 && hcAs > hcQs)
         }
     }
+
+    @Test("Mac strip shows a bot's extra chats even when none are working, unread, or pinned, prioritizing active chats and honoring Remove from Tabs")
+    func macSelectShowsExtraChats() {
+        let day: TimeInterval = 86_400
+        let idle = [chat("c1", ago: 60), chat("c2", ago: 3 * day), chat("c3", ago: 7 * day)]
+        let onBot = SessionStripRules.macSelect(bot: bot(), allChats: idle, currentId: "bc", onBotChat: true)
+        #expect(onBot.entries.map(\.id) == ["bc", "c1", "c2", "c3"])
+        #expect(onBot.stickyIds.isEmpty)
+
+        // Priority order: current, working/needsInput, unread, pinned, kept, then newest other chats up to `most`.
+        var waiting = chat("waiting", ago: 5 * day)
+        waiting.status = .needsInput
+        let mixed = [
+            chat("new1", ago: 10),
+            chat("new2", ago: 20),
+            chat("kept", ago: 2 * day),
+            chat("pinned", ago: 3 * day, pinned: true),
+            chat("unread", ago: 4 * day, unread: true),
+            waiting,
+            chat("busy", ago: 6 * day, running: true),
+            chat("here", ago: 9 * day),
+            chat("overflow", ago: 10 * day),
+        ]
+        let prioritized = SessionStripRules.macSelect(bot: bot(), allChats: mixed, currentId: "here", onBotChat: false, kept: ["kept"])
+        #expect(prioritized.entries.map(\.id) == ["bc", "here", "waiting", "busy", "unread", "pinned", "kept", "new1"])
+        #expect(prioritized.entries.count == SessionStripRules.most)
+        #expect(Set(prioritized.stickyIds) == ["here", "waiting", "busy", "unread", "pinned"])
+
+        // Dismissed idle chats leave the strip, but reappear if they become active or opened.
+        let dismissed = SessionStripRules.macSelect(bot: bot(), allChats: idle, currentId: "bc", onBotChat: true, dismissed: ["c2"])
+        #expect(dismissed.entries.map(\.id) == ["bc", "c1", "c3"])
+        let reopened = SessionStripRules.macSelect(bot: bot(), allChats: [chat("c1", ago: 60), chat("c2", ago: 3 * day, unread: true)],
+                                                   currentId: "bc", onBotChat: true, dismissed: ["c2"])
+        #expect(reopened.entries.map(\.id) == ["bc", "c2", "c1"])
+    }
+
+    #if targetEnvironment(macCatalyst)
+    @MainActor @Test("Mac inspector tabs do not bounce or float vertically, and stay fixed when Steps, Files, Info, and Chats fit")
+    func macInspectorTabsStayFixed() {
+        func findScroll(in view: UIView) -> UIScrollView? {
+            if let s = view as? UIScrollView { return s }
+            for sub in view.subviews {
+                if let hit = findScroll(in: sub) { return hit }
+            }
+            return nil
+        }
+        func findView(id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for sub in view.subviews {
+                if let hit = findView(id: id, in: sub) { return hit }
+            }
+            return nil
+        }
+
+        let defaults = UserDefaults.standard
+        let priorPanes = defaults.object(forKey: "HQMacInspectorOpenPanes")
+        let priorTab = defaults.object(forKey: "HQMacInspectorTab")
+        let priorShown = defaults.object(forKey: "HQMacInspectorShown")
+        defer {
+            if let priorPanes { defaults.set(priorPanes, forKey: "HQMacInspectorOpenPanes") } else { defaults.removeObject(forKey: "HQMacInspectorOpenPanes") }
+            if let priorTab { defaults.set(priorTab, forKey: "HQMacInspectorTab") } else { defaults.removeObject(forKey: "HQMacInspectorTab") }
+            if let priorShown { defaults.set(priorShown, forKey: "HQMacInspectorShown") } else { defaults.removeObject(forKey: "HQMacInspectorShown") }
+        }
+        defaults.set([MacInspector.Tab.steps.rawValue, MacInspector.Tab.files.rawValue, MacInspector.Tab.info.rawValue, MacInspector.Tab.chats.rawValue],
+                     forKey: "HQMacInspectorOpenPanes")
+
+        let inspector = MacInspector()
+        inspector.loadViewIfNeeded()
+        inspector.view.frame = CGRect(x: 0, y: 0, width: MacInspector.defaultWidth, height: 600)
+        inspector.view.setNeedsLayout()
+        inspector.view.layoutIfNeeded()
+
+        guard let tabsView = findView(id: "mac.inspector.tabs", in: inspector.view),
+              let scroll = findScroll(in: tabsView) else {
+            Issue.record("Expected mac.inspector.tabs with its internal UIScrollView")
+            return
+        }
+
+        #expect(!scroll.bounces)
+        #expect(!scroll.bouncesVertically)
+        #expect(!scroll.bouncesHorizontally)
+        #expect(!scroll.alwaysBounceVertical)
+        #expect(!scroll.alwaysBounceHorizontal)
+        #expect(scroll.isDirectionalLockEnabled)
+        #expect(scroll.contentOffset == .zero)
+        // With hidden Pop Out collapsed, 4 standard tabs fit comfortably inside the default inspector width.
+        if scroll.contentSize.width <= scroll.bounds.width + 1 {
+            #expect(!scroll.isScrollEnabled)
+        }
+
+        // Narrow the inspector so the 4 tabs genuinely overflow horizontally; vertical offset must still stay locked at 0.
+        inspector.view.frame = CGRect(x: 0, y: 0, width: 220, height: 600)
+        inspector.view.setNeedsLayout()
+        inspector.view.layoutIfNeeded()
+        #expect(scroll.isScrollEnabled)
+        scroll.contentOffset = CGPoint(x: -12, y: 15)
+        scroll.delegate?.scrollViewDidScroll?(scroll)
+        #expect(scroll.contentOffset.y == 0)
+        #expect(scroll.contentOffset.x == 0)
+    }
+    #endif
 }

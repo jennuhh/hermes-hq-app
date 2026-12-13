@@ -46,6 +46,11 @@ import Foundation
     var history: [(assistant: Bool, text: String)] = []
     var onDelegationRefused: (() -> Void)?
     var runningToolTitle: String? { runningTool }
+    var beforeSeed: (() async -> Void)?
+    func spokenSeed() async -> [(assistant: Bool, text: String)] {
+        await beforeSeed?()
+        return history
+    }
     var spokenHistory: [(assistant: Bool, text: String)] { history }
     /// The bot's open question, and the spoken answers it was given.
     var openQuestion: VoiceQuestion?

@@ -48,6 +48,7 @@ enum BotInfoStart { case info, editBot, face }
         BotFaces.shared.refresh(bot.id)       // [photoheads] another device may have changed this bot's picture
         let info = BotInfoController(botId: bot.id, fallback: bot, services: services)
         info.model.tab = tab
+        info.model.source = presenter
         let navigation = UINavigationController(rootViewController: info)
         #if targetEnvironment(macCatalyst)
         navigation.delegate = BotInfoPageBars.shared   // [mac] Mac polish #2
@@ -207,6 +208,8 @@ final class BotInfoModel {
     @ObservationIgnored var onHeaderFolded: ((Bool) -> Void)?
     @ObservationIgnored let services: any AppServices
     @ObservationIgnored weak var host: UIViewController?
+    @ObservationIgnored weak var source: UIViewController?
+    private let accountID: String?
     /// [tester batch 3] The bot's own Default Model (its chooser, and the save).
     let modelChange: BotDefaultModel
 
@@ -214,6 +217,7 @@ final class BotInfoModel {
         self.botId = botId
         self.fallback = fallback
         self.services = services
+        accountID = services.account?.id
         modelChange = BotDefaultModel(services: services)
     }
 
@@ -351,10 +355,25 @@ final class BotInfoModel {
         closeThen { $0.openNewChat(bot) }
     }
 
-    /// All Chats: the sheet closes and Sessions lists this bot's chats (its chip picked; no chip for a hidden bot).
+    /// Return to the presenting chat or bot list before opening its drawer. The original draft stays in place.
     func openAllChats() {
         let id = botId
-        guard let host else { return }
+        guard let host, services.account?.id == accountID else { return }
+        #if !targetEnvironment(macCatalyst)
+        if let app = BotsViewController.drawerApp(services) {
+            host.dismiss(animated: true) { [weak app, weak source, accountID] in
+                guard let app, app.account?.id == accountID else { return }
+                if let list = source as? BotsViewController {
+                    list.openAllChats(of: id)
+                } else if let chat = source as? ChatViewController {
+                    PhoneBotChats.present(from: chat, app: app, profile: id)
+                } else if let page = (MainTabController.current?.selectedViewController as? UINavigationController)?.topViewController {
+                    PhoneBotChats.present(from: page, app: app, profile: id)
+                }
+            }
+            return
+        }
+        #endif
         host.dismiss(animated: true) {
             guard let root = MainTabController.current else { return }
             root.select(.sessions)
@@ -1140,7 +1159,7 @@ struct BotInfoModelSection: View {
         // [page-tabs] On its own tab, titled Brain: no "Brain" header over it (UX #118's rule, as Theme's grid), and the
         // models apart from what it knows and is told.
         Section {
-            link(model.isOpenClaw ? "Skills & Tools" : "Skills", id: "bot-info.skills") { model.openSkills() }
+            link("Skills", id: "bot-info.skills") { model.openSkills() }
             // UX study #190: the instructions editor, also here and not only under More › Bot Profiles.
             if model.soulAvailable { link("Instructions", id: "bot-info.soul") { model.openSoul() } }
             if model.isOpenClaw {
@@ -1167,9 +1186,9 @@ struct BotInfoModelSection: View {
     }
 }
 
-/// Conversations: Bot Chat, three recent chats (and All Chats when there may be more), New Chat, Mark Bot Chat as
+/// Conversations: Bot Chat, up to three recent chats, All Chats, New Chat, Mark Bot Chat as
 /// Read/Unread.
-/// [botinfo-chats] Every row here but the last closes the sheet (onto the chat, or onto Sessions), so none wears a
+/// [botinfo-chats] Every row here but the last closes the sheet (onto a chat or the chat list), so none wears a
 /// chevron, which says "a page opens inside this sheet" (owner 2026-11-03, menu/nav review). Bot Chat, All Chats and
 /// New Chat are action rows in the list's tint, like Contacts' Send Message and this section's own read row; the
 /// recent chats keep their title and time.
@@ -1186,10 +1205,11 @@ struct BotInfoConversations: View {
                 Button { model.openRecent(session) } label: { recentLabel(session) }
                     .accessibilityIdentifier("bot-info.recent")
             }
-            // Three is all the sheet reads: with a full three there may be more, which Sessions lists with this bot's
-            // chip picked (UX study #191). A hidden bot has no chip, so Sessions would drop the filter: no row.
-            if model.recent.count >= 3 && !model.bot.hidden && BotsViewController.sessionsListed {   // [Mac UI check 2026-11-13]
-                action("All Chats with \(bot.name)", spokenDetail: BotInfoWords.allChatsSubtitle, id: "bot-info.all-chats") {
+            // The drawer also reaches archived chats and projects, even when there are no recent conversations.
+            let drawer = BotsViewController.drawerApp(model.services) != nil
+            if !bot.hidden, drawer || (model.recent.count >= 3 && BotsViewController.sessionsListed) {
+                action("All Chats with \(bot.name)", spokenDetail: drawer ? "Opens the chat list" : BotInfoWords.allChatsSubtitle,
+                       id: "bot-info.all-chats") {
                     model.openAllChats()
                 }
             }

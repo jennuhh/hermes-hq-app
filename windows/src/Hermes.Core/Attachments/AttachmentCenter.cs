@@ -181,7 +181,12 @@ public sealed class AttachmentCenter : IDisposable
             d.Profile = profile;
             d.UpdatedAt = Now();
         }
-        Save();
+        lock (_saveGate)
+        {
+            if (_shutDown) return;
+            _pendingSave = true;
+            (_draftTimer ??= new Timer(_ => FlushDrafts())).Change(250, Timeout.Infinite);
+        }
     }
 
     private Draft DraftFor(string scope)
@@ -515,7 +520,11 @@ public sealed class AttachmentCenter : IDisposable
         {
             if (_shutDown || _current != null || !_connectionReady) return;
             _queue.RemoveAll(i => !_items.ContainsKey(i));
-            var index = _queue.FindIndex(i => _items[i].Upload is UploadState.Waiting);
+            // Authority sends image bytes directly. A caller explicitly awaiting a staged file
+            // (including a reconnect that lost authority) can still promote it on demand.
+            var authority = AttachmentSender.IsAuthority(Client.Rpc);
+            var index = _queue.FindIndex(i => _items[i].Upload is UploadState.Waiting
+                && (!authority || _items[i].Kind != DraftKind.Image || _waiters.ContainsKey(i)));
             if (index < 0) return;
             var id = _queue[index];
             _queue.RemoveAt(index);
@@ -705,15 +714,33 @@ public sealed class AttachmentCenter : IDisposable
 
     // ------------------------------------------------------------------ names and files
 
-    /// Last path component; control characters and " \ / : dropped; empty, . or .. → "attachment"; at most 180 UTF-8
-    /// bytes, keeping an extension of ≤ 32 bytes (PickedFiles.safeName, spec §5.5).
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    private static bool IsWindowsReservedName(string name)
+    {
+        var dot = name.IndexOf('.');
+        var stem = (dot >= 0 ? name[..dot] : name).TrimEnd(' ');
+        return stem.Length > 0 && WindowsReservedNames.Contains(stem);
+    }
+
+    /// Last path component; control characters and " \ / : * ? < > | dropped; trailing dots/spaces trimmed; empty, .
+    /// or .. → "attachment"; Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`,
+    /// including multi-dot `CON.tar.gz`) neutralized; at most 180 UTF-8 bytes, keeping an extension of ≤ 32 bytes
+    /// (PickedFiles.safeName, spec §5.5).
     public static string SafeName(string raw)
     {
-        var name = raw.Replace('\\', '/');
+        var name = (raw ?? "").Replace('\\', '/');
         name = name[(name.LastIndexOf('/') + 1)..];
-        var filtered = string.Concat(name.EnumerateRunes().Where(r => !Rune.IsControl(r) && r.Value is not ('"' or '\\' or '/' or ':'))
-            .Select(r => r.ToString()));
-        if (filtered.Length == 0 || filtered is "." or "..") return "attachment";
+        var filtered = string.Concat(name.EnumerateRunes()
+            .Where(r => !Rune.IsControl(r) && r.Value is not ('"' or '\\' or '/' or ':' or '*' or '?' or '<' or '>' or '|'))
+            .Select(r => r.ToString())).TrimEnd('.', ' ');
+        if (filtered.Length == 0 || string.IsNullOrWhiteSpace(filtered) || filtered is "." or "..") return "attachment";
+        if (IsWindowsReservedName(filtered)) filtered = "_" + filtered;
         var enc = Encoding.UTF8;
         if (enc.GetByteCount(filtered) <= 180) return filtered;
         var ext = MediaKinds.Ext(filtered);
@@ -726,7 +753,14 @@ public sealed class AttachmentCenter : IDisposable
             if (enc.GetByteCount(cleaned.ToString()) + r.Utf8SequenceLength > budget) break;
             cleaned.Append(r.ToString());
         }
-        return cleaned + suffix;
+        var result = (cleaned + suffix).TrimEnd('.', ' ');
+        if (result.Length == 0 || string.IsNullOrWhiteSpace(result) || result is "." or "..") return "attachment";
+        if (IsWindowsReservedName(result))
+        {
+            var prefixed = "_" + result;
+            result = enc.GetByteCount(prefixed) <= 180 ? prefixed : "attachment";
+        }
+        return result;
     }
 
     /// A name's stem, for "<stem>.jpg".
@@ -767,7 +801,26 @@ public sealed class AttachmentCenter : IDisposable
 
     private string DraftsFile => Path.Combine(_root, "drafts.json");
 
+    private readonly object _saveGate = new();
+    private Timer? _draftTimer;
+    private bool _pendingSave;
+
+    public void FlushDrafts()
+    {
+        lock (_saveGate) if (_pendingSave) Save();
+    }
+
     private void Save()
+    {
+        lock (_saveGate)
+        {
+            _pendingSave = false;
+            _draftTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            SaveSnapshot();
+        }
+    }
+
+    private void SaveSnapshot()
     {
         JsonObject chats;
         lock (_gate)
@@ -850,6 +903,17 @@ public sealed class AttachmentCenter : IDisposable
     }
 
     public void Dispose()
+    {
+        lock (_saveGate)
+        {
+            FlushDrafts();
+            _draftTimer?.Dispose();
+            _draftTimer = null;
+            Shutdown();
+        }
+    }
+
+    private void Shutdown()
     {
         lock (_gate)
         {

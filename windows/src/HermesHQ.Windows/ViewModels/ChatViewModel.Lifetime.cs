@@ -16,6 +16,7 @@ public sealed partial class ChatViewModel
     partial void HandleDividerToggle(string scope);
     partial void HandleArchiveToggle(string scope);
     partial void HandleArchiveClear(string scope);
+    partial void HandleTidyChanged(string scope);
     partial void HandleFoldRunToggle(string scope, string runKey);
 
     private void ObserveChanges()
@@ -25,7 +26,7 @@ public sealed partial class ChatViewModel
         ChatDisplaySettings.Changed += OnChanged;
         PresenceMode.Changed += OnPresenceModeChanged;
         PresenceMode.DividerToggleRequested += OnDividerToggleRequested;
-        MainChatDeclutter.Changed += OnChanged;
+        MainChatDeclutter.TidyChanged += OnTidyChanged;
         MainChatDeclutter.ArchiveToggleRequested += OnArchiveToggleRequested;
         MainChatDeclutter.ArchiveClearRequested += OnArchiveClearRequested;
         MainChatDeclutter.FoldRunToggleRequested += OnFoldRunToggleRequested;
@@ -39,6 +40,7 @@ public sealed partial class ChatViewModel
 
     private void OnDividerToggleRequested(string scope) => HandleDividerToggle(scope);
     private void OnArchiveToggleRequested(string scope) => HandleArchiveToggle(scope);
+    private void OnTidyChanged(string scope) => HandleTidyChanged(scope);
     private void OnArchiveClearRequested(string scope) => HandleArchiveClear(scope);
     private void OnFoldRunToggleRequested(string scope, string runKey) => HandleFoldRunToggle(scope, runKey);
 
@@ -59,7 +61,7 @@ public sealed partial class ChatViewModel
         ChatDisplaySettings.Changed -= OnChanged;
         PresenceMode.Changed -= OnPresenceModeChanged;
         PresenceMode.DividerToggleRequested -= OnDividerToggleRequested;
-        MainChatDeclutter.Changed -= OnChanged;
+        MainChatDeclutter.TidyChanged -= OnTidyChanged;
         MainChatDeclutter.ArchiveToggleRequested -= OnArchiveToggleRequested;
         MainChatDeclutter.ArchiveClearRequested -= OnArchiveClearRequested;
         MainChatDeclutter.FoldRunToggleRequested -= OnFoldRunToggleRequested;

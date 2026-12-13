@@ -183,11 +183,16 @@ import UIKit
             // [offline] §3.4: this phone's saved app data must open for the account, or the switch is not made.
             try await AccountStorage.checkOffMain(account, switching: true)
             guard switchEpoch == op, model.account?.id == leavingId else { return }
-            // [notifications] Push comes from one gateway: this device leaves the one it is on first (<= 4 s).
+            // [notifications] Push comes from one gateway: on full switches await removal (<= 4 s); on fast All Gateways
+            // focus hops, hand off push removal asynchronously so a slow outgoing gateway never blocks opening another bot.
             await model.screenLeaving()               // [screen] an open Screen in control hands back before the client ends
             guard switchEpoch == op, model.account?.id == leavingId else { return }
-            await model.notificationsLeaving(signingOut: false)
-            guard switchEpoch == op, model.account?.id == leavingId else { return }
+            if preserveLists && keepPool {
+                model.notificationsLeavingForFocus()
+            } else {
+                await model.notificationsLeaving(signingOut: false)
+                guard switchEpoch == op, model.account?.id == leavingId else { return }
+            }
             guard !removing.contains(id), signIn.store.accounts.contains(where: { $0.id == id }) else {
                 model.notificationsResume()
                 throw GatewayFailure.accountMissing
@@ -202,6 +207,8 @@ import UIKit
                 }
             } catch { model.notificationsResume(); throw error }
             guard switched else { model.notificationsResume(); throw GatewayFailure.accountMissing }
+            OnePasswordAllowModel.reset()
+            LinkWalletModel.reset()
             if keepPool {
                 let transfer = model.gatewayPool.takeForPromotion(accountId: id)
                 model.activatePromoted(account, transfer: transfer)
@@ -283,6 +290,7 @@ import UIKit
         SideResultStash.shared.purge(accountId: account.id)               // /btw and /bg results kept for the launch
         LogUploader.shared.forget(account: account.id)                   // [13-9] log lines that waited for it
         GatewayLaunchPrefs.forget(accountId: account.id)                  // [m7/settings] Reopen Last Chat on Launch
+        PreviewWorkspace.purge(account: account.id)
         CloudDesktopWeb.purgeDataStore(for: account.baseURL)              // [cloud-desktop] persistent WebKit login
         let directory = AppModel.listsCacheDirectory
         for kind in [RosterDisk.rosterKind, RosterDisk.botStateKind, RosterDisk.sessionsKind, RosterDisk.sessionStateKind,
@@ -298,6 +306,10 @@ import UIKit
         ServerIssues.shared.signOut(account: account.id)
         AddOnReminder.shared.signOut(account: account.id)
         PluginUpdateReminder.shared.signOut(account: account.id)
+        PhoneCallController.signOut(accountID: account.id)
+        OnePasswordAllowModel.reset(accountId: account.id)
+        LinkWalletModel.reset(accountId: account.id)
+        ChatExecApprovals.forget(accountId: account.id)
     }
 
     func checkSoon() { switcher.checkSoon() }

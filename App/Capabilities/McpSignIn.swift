@@ -45,23 +45,38 @@ import UIKit
         defer { Self.running = false }
         let work = Task { @MainActor in await flow(server: server, profile: profile, serverURL: serverURL, window: window) }
         task = work
-        return await work.value
+        defer { task = nil }
+        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        return Task.isCancelled || work.isCancelled ? .cancelled : result
     }
 
     private func flow(server: String, profile: String, serverURL: String?, window: UIWindow?) async -> Outcome {
+        guard !Task.isCancelled else { return .cancelled }
         let browser = Self.makeBrowser(window)
         let preferred = McpCatalog.preferredOAuthPort(for: server, url: serverURL)
         let listener: (id: String, redirectURI: String)
         do {
             listener = try await LoopbackRelay.shared.listen(preferredPort: preferred, closeBrowser: { Task { @MainActor in browser.close() } }, lifetime: lifetime)
         } catch {
-            return .failed("Couldn’t open the sign-in sheet. Try again.")
+            return Task.isCancelled ? .cancelled : .failed("Couldn’t open the sign-in sheet. Try again.")
         }
+        return await withTaskCancellationHandler {
+            await authenticate(server: server, profile: profile, browser: browser, preferred: preferred, listener: listener)
+        } onCancel: {
+            LoopbackRelay.shared.cancel(listener.id)
+            Task { @MainActor in browser.close() }
+        }
+    }
+
+    private func authenticate(server: String, profile: String, browser: any NousBrowser, preferred: UInt16?,
+                              listener: (id: String, redirectURI: String)) async -> Outcome {
         var session: String?
         var outcome = Outcome.cancelled
         do {
+            try Task.checkCancellation()
             let started = try await store.oauthStart(server, redirect: listener.redirectURI, profile: profile)
             session = started.sessionId
+            try Task.checkCancellation()
             guard let url = Self.accepts(authURL: started.authURL, redirect: listener.redirectURI) else {
                 if let preferred, !listener.redirectURI.contains(":\(preferred)/") {
                     throw Stop.failed("Port \(preferred) is busy on this \(DeviceWord.name). Close the app using it and try again.")
@@ -76,26 +91,57 @@ import UIKit
         } catch {
             outcome = .failed(CapabilitiesStore.detail(error))
         }
+        if Task.isCancelled { outcome = .cancelled }
         browser.close()
         LoopbackRelay.shared.cancel(listener.id)
         if case .signedIn = outcome {} else if let session { await store.oauthCancel(server, session: session, profile: profile) }
-        return outcome
+        return Task.isCancelled ? .cancelled : outcome
     }
 
     private enum Stop: Error { case failed(String) }
     @MainActor private final class Flag { private(set) var isSet = false; func set() { isSet = true } }
 
+    // Buffer one callback if the previous status request is still in flight.
+    @MainActor final class PollWake {
+        private var pending = false
+        private var sleeper: Task<Void, Never>?
+
+        func signal() {
+            pending = true
+            sleeper?.cancel()
+        }
+
+        func wait(for interval: Duration) async {
+            defer { pending = false; sleeper = nil }
+            guard !pending else { return }
+            let timer = Task<Void, Never> { try? await Task.sleep(for: interval) }
+            sleeper = timer
+            await withTaskCancellationHandler { await timer.value } onCancel: { timer.cancel() }
+        }
+    }
+
     private func wait(server: String, profile: String, session: String, listener: String, closed: Flag) async -> Outcome {
         let lifetime = self.lifetime
         // The callback, relayed to the gateway as soon as it arrives.
         let caught = Flag()
+        let wake = PollWake()
         let relay = Task { @MainActor [store] in
+            guard !Task.isCancelled else { return }
             let callback = await LoopbackRelay.shared.wait(listener, timeout: lifetime)
-            guard callback.code != nil || (callback.error != nil && callback.state != nil) else { return }
+            guard !Task.isCancelled, callback.code != nil || (callback.error != nil && callback.state != nil) else { return }
             caught.set()
             try? await store.oauthCallback(server, session: session, callback: callback, profile: profile)
+            guard !Task.isCancelled else { return }
+            wake.signal()
         }
         defer { relay.cancel() }
+        return await withTaskCancellationHandler {
+            await pollUntilDone(server: server, profile: profile, session: session, closed: closed, caught: caught, wake: wake)
+        } onCancel: { relay.cancel() }
+    }
+
+    private func pollUntilDone(server: String, profile: String, session: String, closed: Flag, caught: Flag,
+                               wake: PollWake) async -> Outcome {
         let deadline = Date().addingTimeInterval(lifetime)
         var failures = 0
         var closedAt: Date?
@@ -104,12 +150,14 @@ import UIKit
             if Date() >= deadline { return .failed("The sign-in took too long. Try again.") }
             do {
                 let poll = try await store.oauthPoll(server, session: session, profile: profile)
+                guard !Task.isCancelled else { return .cancelled }
                 failures = 0
                 if poll.status == "approved" { return .signedIn(tools: poll.tools) }
                 if poll.status == "error" {
                     return .failed(poll.errorMessage.isEmpty ? "The sign-in didn’t finish. Try again." : McpEntryMask.phone.text(poll.errorMessage))
                 }
             } catch {
+                guard !Task.isCancelled else { return .cancelled }
                 failures += 1
                 if failures >= 3 {
                     AppLog.note("connect", "connector \(server) sign-in poll lost the gateway 3 times in a row")
@@ -122,7 +170,7 @@ import UIKit
                 if closedAt == nil { closedAt = Date() }
                 if let closedAt, Date().timeIntervalSince(closedAt) > (caught.isSet ? 8 : 1.5) { return .cancelled }
             }
-            try? await Task.sleep(for: pollEvery)
+            await wake.wait(for: pollEvery)
         }
     }
 }

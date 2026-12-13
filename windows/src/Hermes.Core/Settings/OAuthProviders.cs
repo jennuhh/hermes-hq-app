@@ -3,16 +3,44 @@ using Hermes.Core.Net;
 
 namespace Hermes.Core.Settings;
 
+/// Validates external URLs returned by `/api/providers/oauth` endpoints: requires `https://`
+/// with a non-empty host, empty `UserInfo`, and no control characters (matching `McpSignInRules.Accepts`).
+public static class OAuthUrlRules
+{
+    public static string? ValidatedHttpsUrl(string? raw)
+    {
+        var trimmed = raw?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch)) return null;
+        }
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return null;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!string.IsNullOrEmpty(uri.UserInfo)) return null;
+        if (string.IsNullOrWhiteSpace(uri.Host)) return null;
+
+        // Also reject bare '@' in authority (e.g. "https://@example.com/auth") where Uri.UserInfo is empty.
+        var schemeEnd = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd >= 0)
+        {
+            var authStart = schemeEnd + 3;
+            var authEnd = trimmed.IndexOfAny(['/', '?', '#'], authStart);
+            var rawAuth = authEnd >= 0 ? trimmed[authStart..authEnd] : trimmed[authStart..];
+            if (rawAuth.Contains('@')) return null;
+        }
+        return trimmed;
+    }
+}
+
 /// [v0.23.6] External link declared by a provider profile's `account_card.links`.
 public sealed record OAuthAccountLink(string Label, string Url)
 {
     public static OAuthAccountLink? Parse(JsonNode? json)
     {
         var label = json.Str("label")?.Trim();
-        var url = json.Str("url")?.Trim();
-        if (string.IsNullOrEmpty(label) || string.IsNullOrEmpty(url)) return null;
-        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return null;
+        var url = OAuthUrlRules.ValidatedHttpsUrl(json.Str("url"));
+        if (string.IsNullOrEmpty(label) || url == null) return null;
         return new OAuthAccountLink(label, url);
     }
 }
@@ -25,14 +53,17 @@ public sealed record OAuthStartSession(string SessionId, string Flow, string? Au
         var sid = json.Str("session_id")?.Trim();
         if (string.IsNullOrEmpty(sid)) return null;
         var flow = json.Str("flow")?.Trim() is { Length: > 0 } f ? f : "pkce";
-        var authUrl = json.Str("auth_url")?.Trim()
-            ?? json.Str("verification_uri_complete")?.Trim()
-            ?? json.Str("verification_uri")?.Trim();
+        var rawAuthUrl = NonEmpty(json.Str("auth_url"))
+            ?? NonEmpty(json.Str("verification_uri_complete"))
+            ?? NonEmpty(json.Str("verification_uri"));
+        var authUrl = OAuthUrlRules.ValidatedHttpsUrl(rawAuthUrl);
         var userCode = json.Str("user_code")?.Trim();
         var expires = json.Int("expires_in") is { } n ? (int)n : (int?)null;
-        return new OAuthStartSession(sid, flow, string.IsNullOrEmpty(authUrl) ? null : authUrl,
+        return new OAuthStartSession(sid, flow, authUrl,
             string.IsNullOrEmpty(userCode) ? null : userCode, expires);
     }
+
+    private static string? NonEmpty(string? s) => s?.Trim() is { Length: > 0 } t ? t : null;
 }
 
 /// [v0.23.6] Response from `GET /api/providers/oauth/{id}/poll/{session_id}` or `POST .../submit`.
@@ -65,7 +96,7 @@ public sealed record OAuthDisconnectResult(
         json.Str("mode")?.Trim() is { Length: > 0 } m ? m : fallbackMode,
         json.Bool("revoked") ?? false,
         json.Str("revoke_error")?.Trim() is { Length: > 0 } re ? re : null,
-        json.Str("connections_url")?.Trim() is { Length: > 0 } cu ? cu : null,
+        OAuthUrlRules.ValidatedHttpsUrl(json.Str("connections_url")),
         [.. (json.Arr("removed_subs") ?? []).Select(J.AsString).OfType<string>()]);
 }
 
@@ -113,10 +144,8 @@ public sealed record OAuthProviderRow
         var connected = json.Bool("logged_in") ?? json.Bool("connected") ?? status?.Bool("logged_in") ?? false;
         var detail = Trim(json.Str("account")) ?? Trim(status?.Str("account_tier")) ?? Trim(json.Str("description"));
         var canSignOut = connected && json.Bool("disconnectable") == true;
-        var connUrl = Trim(json.Str("connections_url"));
-        if (connUrl != null && !connUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            && !connUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-            connUrl = null;
+        var connUrl = OAuthUrlRules.ValidatedHttpsUrl(json.Str("connections_url"));
+        var docsUrl = OAuthUrlRules.ValidatedHttpsUrl(json.Str("docs_url"));
         return new OAuthProviderRow
         {
             Id = id,
@@ -126,7 +155,7 @@ public sealed record OAuthProviderRow
             CanSignOut = canSignOut,
             Flow = Trim(json.Str("flow")) ?? "external",
             CliCommand = Trim(json.Str("cli_command")),
-            DocsUrl = Trim(json.Str("docs_url")),
+            DocsUrl = docsUrl,
             DisconnectHint = Trim(json.Str("disconnect_hint")),
             DisconnectCommand = Trim(json.Str("disconnect_command")),
             Inherited = status?.Bool("inherited") ?? json.Bool("inherited") ?? false,

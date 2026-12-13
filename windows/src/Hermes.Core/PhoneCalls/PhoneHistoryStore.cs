@@ -21,6 +21,7 @@ public enum PhoneResultDeliveryState
     Pending,
     Delivered,
     Skipped,
+    Unconfirmed,
 }
 
 /// Complete record for one active or completed phone call.
@@ -30,6 +31,8 @@ public sealed record PhoneCallRecord
     public required string AccountId { get; init; }
     public required string To { get; init; }
     public string? TargetName { get; init; }
+    public bool CallingOwner { get; init; }
+    public string? Greeting { get; init; }
     public required string Goal { get; init; }
     public PhoneVoicemailChoice Voicemail { get; init; } = PhoneVoicemailChoice.HangUp;
     public PhoneCallState State { get; init; } = PhoneCallState.Dialing;
@@ -44,6 +47,7 @@ public sealed record PhoneCallRecord
     public PhoneOutcome? Outcome { get; init; }
     public PhoneLocalEnd LocalEnd { get; init; } = PhoneLocalEnd.None;
     public string? Summary { get; init; }
+    public DateTimeOffset? DetailsDeadline { get; init; }
     public IReadOnlyList<PhoneTranscriptLine> Lines { get; init; } = [];
     public PhoneQuestion? PendingQuestion { get; init; }
     public IReadOnlyList<PhoneQA> QAs { get; init; } = [];
@@ -51,6 +55,7 @@ public sealed record PhoneCallRecord
     public string? ChatProfile { get; init; }
     public string? ChatSessionId { get; init; }
     public string? Error { get; init; }
+    public string? WatchIssue { get; init; }
     public bool VoicemailDetected { get; init; }
 
     public bool IsActive => State is PhoneCallState.Dialing or PhoneCallState.Ringing or PhoneCallState.Connected or PhoneCallState.OnHold or PhoneCallState.Ending;
@@ -72,6 +77,8 @@ public sealed record PhoneCallRecord
         ["account_id"] = AccountId,
         ["to"] = To,
         ["target_name"] = TargetName,
+        ["calling_owner"] = CallingOwner,
+        ["greeting"] = Greeting,
         ["goal"] = Goal,
         ["voicemail"] = Voicemail == PhoneVoicemailChoice.LeaveMessage ? "leave" : "hangup",
         ["state"] = State.ToString().ToLowerInvariant(),
@@ -86,6 +93,7 @@ public sealed record PhoneCallRecord
         ["outcome_reason"] = Outcome?.Reason,
         ["local_end"] = LocalEnd.ToString().ToLowerInvariant(),
         ["summary"] = Summary,
+        ["details_deadline"] = DetailsDeadline?.ToString("O"),
         ["lines"] = new JsonArray([.. Lines.TakeLast(PhoneLimits.MaxLinesPerCall).Select(l => (JsonNode)l.ToJson())]),
         ["qas"] = new JsonArray([.. QAs.Select(q => (JsonNode)q.ToJson())]),
         ["result_delivery"] = ResultDelivery.ToString().ToLowerInvariant(),
@@ -118,6 +126,7 @@ public sealed record PhoneCallRecord
             "youhungup" => PhoneLocalEnd.YouHungUp,
             "safetystop" => PhoneLocalEnd.SafetyStop,
             "ringtimeout" => PhoneLocalEnd.RingTimeout,
+            "assistantstopped" => PhoneLocalEnd.AssistantStopped,
             _ => PhoneLocalEnd.None,
         };
         var delivery = (node.Str("result_delivery")?.ToLowerInvariant()) switch
@@ -125,6 +134,7 @@ public sealed record PhoneCallRecord
             "pending" => PhoneResultDeliveryState.Pending,
             "delivered" => PhoneResultDeliveryState.Delivered,
             "skipped" => PhoneResultDeliveryState.Skipped,
+            "unconfirmed" => PhoneResultDeliveryState.Unconfirmed,
             _ => PhoneResultDeliveryState.None,
         };
         return new PhoneCallRecord
@@ -133,6 +143,8 @@ public sealed record PhoneCallRecord
             AccountId = node.Text("account_id") ?? "default",
             To = to,
             TargetName = node.Text("target_name"),
+            CallingOwner = node.Bool("calling_owner") ?? false,
+            Greeting = node.Text("greeting"),
             Goal = goal,
             Voicemail = string.Equals(node.Str("voicemail"), "leave", StringComparison.OrdinalIgnoreCase)
                 ? PhoneVoicemailChoice.LeaveMessage
@@ -148,6 +160,7 @@ public sealed record PhoneCallRecord
             Outcome = outcome,
             LocalEnd = localEnd,
             Summary = node.Text("summary"),
+            DetailsDeadline = PhoneCallEvent.ParseTimestamp(node.Str("details_deadline")),
             Lines = [.. (node.Arr("lines") ?? []).Select(PhoneTranscriptLine.FromJson).OfType<PhoneTranscriptLine>().TakeLast(PhoneLimits.MaxLinesPerCall)],
             QAs = [.. (node.Arr("qas") ?? []).Select(PhoneQA.FromJson).OfType<PhoneQA>()],
             ResultDelivery = delivery,
@@ -178,8 +191,8 @@ public sealed record PhoneCallRecord
 public interface IPhoneHistoryStore
 {
     IReadOnlyList<PhoneCallRecord> Load(string accountId);
-    void Save(string accountId, IReadOnlyList<PhoneCallRecord> calls);
-    void Clear(string accountId);
+    bool Save(string accountId, IReadOnlyList<PhoneCallRecord> calls);
+    bool Clear(string accountId);
 }
 
 public sealed class MemoryPhoneHistoryStore : IPhoneHistoryStore
@@ -189,10 +202,17 @@ public sealed class MemoryPhoneHistoryStore : IPhoneHistoryStore
     public IReadOnlyList<PhoneCallRecord> Load(string accountId) =>
         _byAccount.TryGetValue(accountId, out var list) ? [.. list] : [];
 
-    public void Save(string accountId, IReadOnlyList<PhoneCallRecord> calls) =>
+    public bool Save(string accountId, IReadOnlyList<PhoneCallRecord> calls)
+    {
         _byAccount[accountId] = [.. calls.Take(PhoneLimits.MaxHistoryCalls).Select(TrimLines)];
+        return true;
+    }
 
-    public void Clear(string accountId) => _byAccount.Remove(accountId);
+    public bool Clear(string accountId)
+    {
+        _byAccount.Remove(accountId);
+        return true;
+    }
 
     private static PhoneCallRecord TrimLines(PhoneCallRecord c) =>
         c.Lines.Count > PhoneLimits.MaxLinesPerCall
@@ -200,10 +220,19 @@ public sealed class MemoryPhoneHistoryStore : IPhoneHistoryStore
             : c;
 }
 
+/// Optional at-rest byte protector for persisted call history (DPAPI on Windows; null only for non-Windows/tests).
+public interface IPhoneHistoryProtector
+{
+    byte[] Protect(byte[] plain);
+    byte[]? Unprotect(byte[] stored);
+}
+
 /// Disk-backed per-account call history store (`PhoneHistory.swift` port):
 /// SHA-256 hashed account filename, capped at 50 calls and 300 lines per call.
-public sealed class FilePhoneHistoryStore(string rootDirectory) : IPhoneHistoryStore
+/// When a protector is provided, new saves are sealed with a magic header while legacy plaintext JSON remains readable.
+public sealed class FilePhoneHistoryStore(string rootDirectory, IPhoneHistoryProtector? protector = null) : IPhoneHistoryStore
 {
+    private static readonly byte[] SealedHeader = "HQPH1\0"u8.ToArray();
     private readonly object _gate = new();
 
     public string FilePathFor(string accountId)
@@ -220,17 +249,30 @@ public sealed class FilePhoneHistoryStore(string rootDirectory) : IPhoneHistoryS
             if (!File.Exists(path)) return [];
             try
             {
-                if (J.Parse(File.ReadAllText(path)) is not JsonArray arr) return [];
+                var raw = File.ReadAllBytes(path);
+                string text;
+                if (raw.AsSpan().StartsWith(SealedHeader))
+                {
+                    if (protector == null) return [];
+                    var plain = protector.Unprotect(raw[SealedHeader.Length..]);
+                    if (plain == null) return [];
+                    text = Encoding.UTF8.GetString(plain);
+                }
+                else
+                {
+                    text = Encoding.UTF8.GetString(raw);
+                }
+                if (J.Parse(text) is not JsonArray arr) return [];
                 return [.. arr.Select(PhoneCallRecord.FromJson).OfType<PhoneCallRecord>().Take(PhoneLimits.MaxHistoryCalls)];
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or PlatformNotSupportedException)
             {
                 return [];
             }
         }
     }
 
-    public void Save(string accountId, IReadOnlyList<PhoneCallRecord> calls)
+    public bool Save(string accountId, IReadOnlyList<PhoneCallRecord> calls)
     {
         lock (_gate)
         {
@@ -242,21 +284,42 @@ public sealed class FilePhoneHistoryStore(string rootDirectory) : IPhoneHistoryS
                         ? c with { Lines = [.. c.Lines.TakeLast(PhoneLimits.MaxLinesPerCall)] }
                         : c);
                 var arr = new JsonArray([.. trimmed.Select(c => (JsonNode)c.ToJson())]);
-                File.WriteAllText(FilePathFor(accountId), arr.ToJsonString());
+                var plain = Encoding.UTF8.GetBytes(arr.ToJsonString());
+                var payload = plain;
+                if (protector != null)
+                {
+                    // Never write an unprotected transcript if the configured protector is unavailable.
+                    var sealedBytes = protector.Protect(plain);
+                    payload = new byte[SealedHeader.Length + sealedBytes.Length];
+                    Buffer.BlockCopy(SealedHeader, 0, payload, 0, SealedHeader.Length);
+                    Buffer.BlockCopy(sealedBytes, 0, payload, SealedHeader.Length, sealedBytes.Length);
+                }
+                var path = FilePathFor(accountId);
+                var tmp = path + ".tmp";
+                File.WriteAllBytes(tmp, payload);
+                File.Move(tmp, path, overwrite: true);
+                return true;
             }
-            catch (IOException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException or PlatformNotSupportedException)
             {
-                // Best-effort local persistence; keep in-memory history intact.
+                return false;
             }
         }
     }
 
-    public void Clear(string accountId)
+    public bool Clear(string accountId)
     {
         lock (_gate)
         {
             var path = FilePathFor(accountId);
-            try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
+            try
+            {
+                File.Delete(path);
+                File.Delete(path + ".tmp");
+                return true;
+            }
+            catch (DirectoryNotFoundException) { return true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         }
     }
 }

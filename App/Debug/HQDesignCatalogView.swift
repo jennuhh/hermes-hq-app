@@ -8,6 +8,9 @@ import SwiftUI
 import UIKit
 
 struct HQDesignCatalogView: View {
+    @State private var originalSide: ThemeSide?
+    @State private var scopeActive = true
+    @State private var refreshFailed = true
     @State private var showConfirm = false
     @State private var demoText = "https://example.com"
     @State private var stableSwapped = false
@@ -19,8 +22,9 @@ struct HQDesignCatalogView: View {
         let _ = Theme.touch()
         List {
             themeControlsSection
-            buttonsSection
+            examplesSection
             badgesSection
+            buttonsSection
             bannersSection
             fieldsSection
             loadingSection
@@ -28,6 +32,12 @@ struct HQDesignCatalogView: View {
         .hqGroupedPage()
         .listStyle(.insetGrouped)
         .navigationTitle("Design System")
+        .onAppear { if originalSide == nil { originalSide = theme.state.side } }
+        .onDisappear {
+            if let originalSide, originalSide != theme.state.side {
+                theme.follow(openClaw: originalSide == .openClaw)
+            }
+        }
         .hqConfirmDialog(
             isPresented: $showConfirm,
             title: "Reset Demo Workspace?",
@@ -43,7 +53,15 @@ struct HQDesignCatalogView: View {
 
     private var themeControlsSection: some View {
         Section {
-            Toggle("Desktop Look", isOn: Binding(
+            Picker("Gateway family", selection: Binding(
+                get: { theme.state.side },
+                set: { theme.follow(openClaw: $0 == .openClaw) }
+            )) {
+                Text("Hermes").tag(ThemeSide.hermes)
+                Text("OpenClaw").tag(ThemeSide.openClaw)
+            }
+            .hqMenuPicker()
+            Toggle(theme.state.side.lookName, isOn: Binding(
                 get: { theme.state.desktopLook },
                 set: { theme.setDesktopLook($0) }
             ))
@@ -55,7 +73,7 @@ struct HQDesignCatalogView: View {
                 get: { theme.state.skinID },
                 set: { theme.pick(skin: $0) }
             )) {
-                ForEach(SkinCatalog.all, id: \.id) { skin in
+                ForEach(theme.state.side.skins, id: \.id) { skin in
                     Text(skin.label).tag(skin.id)
                 }
             }
@@ -67,14 +85,46 @@ struct HQDesignCatalogView: View {
         }
     }
 
+    private var examplesSection: some View {
+        Section {
+            if refreshFailed {
+                HQBanner(tone: .danger, title: "Couldn’t refresh", message: "Showing your last saved list.",
+                         recordError: false, actionTitle: "Try Again", onAction: { refreshFailed = false })
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            } else {
+                Button("Show refresh error") { refreshFailed = true }
+            }
+            if scopeActive {
+                VStack(alignment: .leading, spacing: dp(HQSpace.s8)) {
+                    PageFilterButton(text: "Ivy", identifier: "catalog.filter.bot", clearWords: "Clear bot filter") {
+                        scopeActive = false
+                    }
+                    Text("No results for “invoice”").font(Font.hq(.headline))
+                    Text("Try removing a filter.").foregroundStyle(Color.hqLabel2)
+                }
+            } else {
+                HQResponsiveRow {
+                    Text("Review invoice").font(Font.hq(.body))
+                } trailing: {
+                    HQBadge(text: "Otto", tone: .accent)
+                }
+                Button("Restore Ivy filter") { scopeActive = true }
+            }
+        } header: {
+            HQSectionLabel { Text("Recovery and filters") }
+        }
+    }
+
     private var buttonsSection: some View {
         Section {
             VStack(alignment: .leading, spacing: dp(HQSpace.s8)) {
-                HStack(spacing: dp(HQSpace.s8)) {
+                HQResponsiveRow {
                     HQAsyncButton("Async Save (\(asyncCount))", symbol: "checkmark", role: .primary, size: .regular, loadingTitle: "Saving…") {
                         try? await Task.sleep(for: .milliseconds(800))
                         asyncCount += 1
                     }
+                } trailing: {
                     Button {
                         stableSwapped.toggle()
                     } label: {
@@ -115,15 +165,14 @@ struct HQDesignCatalogView: View {
             VStack(spacing: dp(HQSpace.s8)) {
                 HQBanner(tone: .accent, title: "Ready for Ivy", message: "Connected cleanly to example.com.", recordError: false)
                 HQBanner(tone: .success, title: "Backup Saved", message: "All workspace settings synced.", recordError: false)
-                HQBanner(tone: .warning, title: "Slow Gateway", message: "Responses are taking longer than usual.", recordError: false, actionTitle: "Retry") {}
+                HQBanner(tone: .warning, title: "Slow Gateway", message: "Responses are taking longer than usual.", recordError: false)
                 HQBanner(
                     tone: .danger,
                     title: "Couldn’t Sync",
                     message: "The gateway timed out.",
                     detail: "HTTP 504 on https://example.com/api/sync?token=secret123",
-                    recordError: false,
-                    actionTitle: "Try Again"
-                ) {}
+                    recordError: false
+                )
             }
             .padding(.vertical, dp(HQSpace.s4))
         } header: {
@@ -189,6 +238,7 @@ struct HQDesignCatalogView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             let page = UIHostingController(rootView: HQScaledRoot(HQDesignCatalogView()))
             let nav = ChatSheet.wrap(page, title: "Design System")
+            nav.sheetPresentationController?.selectedDetentIdentifier = .large
             var top = presenter
             while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
             top.present(nav, animated: true)

@@ -46,6 +46,7 @@ public static class BrowserFeature
         NoteFixedTitles();
         AppState.ClientChanged += OnClientChanged;
         ChatExtensions.OnOpen.Add(HookChat);
+        ChatExtensions.OnOpen.Add(PreviewPanel.Attach);
     }
 
     /// The signed-in account's BrowserService, created lazily on the UI thread and shut down on account switch/sign-out.
@@ -204,7 +205,11 @@ public static class BrowserFeature
     public static void SignedOut(string accountId)
     {
         if (_serviceAccount == accountId) Drop();
-        if (!string.IsNullOrEmpty(accountId)) LastPages.Purge(accountId);
+        if (!string.IsNullOrEmpty(accountId))
+        {
+            LastPages.Purge(accountId);
+            PreviewStorage.Purge(accountId);
+        }
     }
 
     /// Clean app shutdown hook (called from AppShutdown before gateway teardown).

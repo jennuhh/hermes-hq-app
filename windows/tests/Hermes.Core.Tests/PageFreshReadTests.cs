@@ -51,6 +51,24 @@ public class PageFreshReadTests
     private static async Task<string> Text(Task<string> file) => File.ReadAllText(await file.WaitAsync(Deadline));
 
     [Fact]
+    public async Task GeneratedImagesUseTheGatewayWithoutResolvingTheLinkOnThePC()
+    {
+        var (store, gateway) = Rig();
+        const string url = "sandbox:/mnt/data/finished%20%231+A.png";
+        const string path = "/mnt/data/finished #1+A.png";
+        gateway.Disk[path] = B("example image bytes");
+        var file = Assert.IsType<string>(LinkTargets.SandboxPath(url));
+        var name = AttachmentCenter.SafeName(file);
+        Assert.Equal("finished #1+A.png", name);
+        Assert.Equal(MediaKind.Image, MediaKinds.Kind(name));
+        Assert.Equal(0, gateway.Reads);
+        Assert.Equal("example image bytes", await Text(store.GatewayImageAsync(file, name, "ivy", "s1")));
+        Assert.Equal(1, gateway.Reads);
+        Assert.NotNull(store.CachedImage("ivy", path));
+        Assert.Null(store.CachedImage("otto", path));
+    }
+
+    [Fact]
     public async Task ARewrittenPageOpensAsItsNewCopy()
     {
         var (store, gateway) = Rig();
@@ -159,7 +177,8 @@ public class PageFreshReadTests
         Assert.Contains("if (openIt) await MediaActions.OpenAsync(PageEncoding.DrawableFile(file), a.Name);", rows);
         var pictures = Source("src", "HermesHQ.Windows", "Features", "Transcript", "PagePictures.cs");
         Assert.Contains("await m.Center.Media.PagePictureFileAsync(path, name, m.Profile, m.SessionId);", pictures);
-        Assert.Contains("new Uri(PageEncoding.DrawableFile(file)).AbsoluteUri;", pictures);
+        Assert.Contains("PageEncoding.DrawableFile(file)", pictures);
+        Assert.Contains("WebViewSecurityPolicy.ArtifactPageUri", pictures);
         Assert.DoesNotContain("Media.GatewayFileAsync(path, name, m.Profile, m.SessionId)", pictures);
     }
 }

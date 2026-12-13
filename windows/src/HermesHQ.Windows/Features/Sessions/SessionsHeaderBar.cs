@@ -13,19 +13,19 @@ namespace HermesHQ.Features.Sessions;
 
 /// What one drawing of the row under Sessions' bar shows: the switch's side, the menu's name and flyout, the counts.
 internal sealed record SessionsHeaderInput(
-    bool ShowsSwitch, bool ProjectsShown, Action Flip,
+    bool ShowsSwitch, bool ProjectsShown, Action<SessionPills> Select,
     string? MenuTitle, Func<FlyoutBase>? Menu,
     IReadOnlyList<(SessionStatusChip Chip, int Count, bool Picked, Action Pick)> Counts);
 
-/// [WIN-SESSIONS-WORKING-CHIP] The Mac's row under Sessions' bar (93f984bb1 App/Sessions/SessionsHeaderView.swift
-/// `macRow`, numbers in Hermes.Core `SessionsHeaderRow`): the Chats | Projects switch at the left, the All Bots / All
-/// Projects menu and the New and Working counts at the right, one height, corner and type size. `Fit` draws the four
-/// drawings the Mac's `ViewThatFits` tries and keeps the first that fits the pane (the counts' words go first, then the
-/// switch's glyphs), so a count is never cut at the pane's edge; in the last only the menu's name gives way.
+/// Keep both view choices focusable. When space is tight, shorten counts, then move the counts to a
+/// second line so that an active destination, a scope and a filter can all stay visible.
 internal static class SessionsHeaderBar
 {
     public const string RowAutomationId = "sessions.header";
-    public static string CountAutomationId(SessionStatusChip chip) => "sessions.chip.status." + (chip == SessionStatusChip.New ? "new" : "working");
+    public static string CountAutomationId(SessionStatusChip chip) => "sessions.chip.status." + (chip switch
+    {
+        SessionStatusChip.NeedsYou => "needsYou", SessionStatusChip.Working => "working", _ => "new",
+    });
 
     private static Brush Ink(Hermes.Core.Settings.Rgba c) => new SolidColorBrush(ThemeService.ToColor(c));
 
@@ -33,7 +33,7 @@ internal static class SessionsHeaderBar
     public static SessionsHeaderRowPanel Build(SessionsHeaderInput input, SessionsHeaderVariant variant)
     {
         var desktop = ThemeService.State.DesktopLook;
-        var row = new SessionsHeaderRowPanel { Spacing = variant.Spacing, Height = SessionsHeaderRow.ControlHeight, Variant = variant };
+        var row = new SessionsHeaderRowPanel { Spacing = variant.Spacing, Variant = variant };
         if (input.ShowsSwitch) row.Switch = Switch(input, variant, desktop);
         if (input.MenuTitle != null && input.Menu != null) row.Menu = Menu(input.MenuTitle, input.Menu, desktop);
         foreach (var c in input.Counts) row.Counts.Add(Count(c.Chip, c.Count, c.Picked, c.Pick, variant, desktop));
@@ -44,8 +44,8 @@ internal static class SessionsHeaderBar
         return row;
     }
 
-    /// `SessionsPillsSwitch.macBody`: a click anywhere flips the view; the side shown is a raised grey box.
-    private static Button Switch(SessionsHeaderInput input, SessionsHeaderVariant variant, bool desktop)
+    /// Each destination can be invoked again to return to its own home.
+    private static Border Switch(SessionsHeaderInput input, SessionsHeaderVariant variant, bool desktop)
     {
         var tokens = ThemeService.Tokens;
         var sides = new StackPanel { Orientation = Orientation.Horizontal };
@@ -60,34 +60,30 @@ internal static class SessionsHeaderBar
                 Text = projects ? "Projects" : "Chats", FontSize = SessionsHeaderRow.FontSize(desktop),
                 FontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)(SessionsHeaderRow.ControlWeight) }, VerticalAlignment = VerticalAlignment.Center,
             });
-            sides.Children.Add(new Border
+            var title = projects ? "Projects" : "Chats";
+            var help = here ? $"Return to all {title.ToLowerInvariant()} and scroll to the top" : "Show " + title;
+            var button = new Button
             {
-                Child = face, Padding = new Thickness(variant.SwitchPadding, 0, variant.SwitchPadding, 0),
+                Content = face, Padding = new Thickness(variant.SwitchPadding, 0, variant.SwitchPadding, 0),
+                BorderThickness = new Thickness(0), MinWidth = 0, MinHeight = 0,
+                Height = SessionsHeaderRow.ControlHeight - 2 * SessionsHeaderRow.SwitchTrack,
                 CornerRadius = new CornerRadius(SessionsHeaderRow.SwitchThumbRadius),
-                Background = here ? Ink(tokens.Label.Alpha(SessionsHeaderRow.SwitchThumbShare)) : null,
-                // Foreground flows to the glyph and the name.
-            });
-            foreach (var t in face.Children.OfType<TextBlock>()) t.Foreground = Ink(here ? tokens.Label : tokens.Label2);
-            foreach (var g in face.Children.OfType<FontIcon>()) g.Foreground = Ink(here ? tokens.Label : tokens.Label2);
+                Background = here ? Ink(tokens.Label.Alpha(SessionsHeaderRow.SwitchThumbShare)) : Ink(tokens.Label.Alpha(0)),
+                Foreground = Ink(here ? tokens.Label : tokens.Label2),
+            };
+            ToolTipService.SetToolTip(button, help);
+            AutomationProperties.SetName(button, title);
+            AutomationProperties.SetHelpText(button, help);
+            AutomationProperties.SetItemStatus(button, here ? "Selected" : "");
+            AutomationProperties.SetAutomationId(button, "sessions.pills." + (projects ? "projects" : "bots"));
+            button.Click += (_, _) => input.Select(projects ? SessionPills.Projects : SessionPills.Bots);
+            sides.Children.Add(button);
         }
-        var track = new Border
+        return new Border
         {
             Child = sides, Padding = new Thickness(SessionsHeaderRow.SwitchTrack), Height = SessionsHeaderRow.ControlHeight,
             CornerRadius = new CornerRadius(SessionsHeaderRow.ControlRadius), Background = Ink(tokens.Fill3),
         };
-        var other = input.ProjectsShown ? "Chats" : "Projects";
-        var button = new Button
-        {
-            Content = track, Padding = new Thickness(0), BorderThickness = new Thickness(0), MinWidth = 0, MinHeight = 0,
-            Height = SessionsHeaderRow.ControlHeight, CornerRadius = new CornerRadius(SessionsHeaderRow.ControlRadius),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(button, "Show " + other);
-        AutomationProperties.SetName(button, "Switch to " + other);
-        AutomationProperties.SetItemStatus(button, input.ProjectsShown ? "Projects" : "Chats");
-        AutomationProperties.SetAutomationId(button, "sessions.pills." + (input.ProjectsShown ? "bots" : "projects"));
-        button.Click += (_, _) => input.Flip();
-        return button;
     }
 
     /// The view's menu as a Mac pop-up: an outline, its name cut at the tail, a chevron 8 after it.
@@ -139,8 +135,13 @@ internal static class SessionsHeaderBar
             CornerRadius = new CornerRadius(SessionsHeaderRow.ControlRadius),
             Background = picked ? Ink(tokens.Fill3) : new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Center,
         };
-        var noun = chip == SessionStatusChip.New ? "New" : "Working";
-        ToolTipService.SetToolTip(button, chip == SessionStatusChip.New ? "Chats with a reply you haven’t read" : "Chats a bot is working in");
+        var noun = SessionsHeaderRow.StatusName(chip);
+        ToolTipService.SetToolTip(button, chip switch
+        {
+            SessionStatusChip.NeedsYou => "Chats waiting for your input or approval",
+            SessionStatusChip.Working => "Chats a bot is working in",
+            _ => "Chats with a reply you haven’t read",
+        });
         AutomationProperties.SetName(button, $"{noun}, {count} {(count == 1 ? "chat" : "chats")}");
         if (picked) AutomationProperties.SetItemStatus(button, "Selected");
         AutomationProperties.SetAutomationId(button, CountAutomationId(chip));
@@ -148,10 +149,21 @@ internal static class SessionsHeaderBar
         return button;
     }
 
-    /// `StatusChipMark` (unpicked): New the tint's 8 pt dot; Working a still quarter ring on a faint full one, 12 pt, 2 wide.
+    /// A diamond for Needs You, a dot for New and a still quarter ring for Working.
     private static FrameworkElement Mark(SessionStatusChip chip)
     {
         var tokens = ThemeService.Tokens;
+        if (chip == SessionStatusChip.NeedsYou)
+        {
+            var mark = new Rectangle
+            {
+                Width = SessionsHeaderRow.NewDot, Height = SessionsHeaderRow.NewDot,
+                Fill = Ink(tokens.Orange), VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform { Angle = 45 },
+            };
+            AutomationProperties.SetAccessibilityView(mark, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            return mark;
+        }
         if (chip == SessionStatusChip.New)
             return new Ellipse { Width = SessionsHeaderRow.NewDot, Height = SessionsHeaderRow.NewDot, Fill = Ink(tokens.Tint), VerticalAlignment = VerticalAlignment.Center };
         var side = SessionsHeaderRow.WorkingMark;
@@ -200,6 +212,23 @@ internal sealed partial class SessionsHeaderRowPanel : Panel
     public FrameworkElement? Switch { get; set; }
     public FrameworkElement? Menu { get; set; }
     public List<FrameworkElement> Counts { get; } = [];
+    private IEnumerable<FrameworkElement> Controls
+    {
+        get
+        {
+            if (Switch is Border { Child: StackPanel sides })
+                foreach (var button in sides.Children.OfType<Button>()) yield return button;
+            if (Menu != null) yield return Menu;
+            foreach (var count in Counts) yield return count;
+        }
+    }
+
+    // A status update or a resize may replace the entire row while the user tabs through it.
+    public string? KeyboardFocusId => Controls.FirstOrDefault(c => c.FocusState == FocusState.Keyboard) is { } focused
+        ? AutomationProperties.GetAutomationId(focused) : null;
+
+    public void RestoreKeyboardFocus(string id) =>
+        (Controls.FirstOrDefault(c => AutomationProperties.GetAutomationId(c) == id) ?? Menu)?.Focus(FocusState.Keyboard);
     public double Spacing { get; set; } = SessionsHeaderRow.WordsSpacing;
     public SessionsHeaderVariant Variant { get; set; } = SessionsHeaderRow.Variants[0];
     /// The row's width with every item whole (`IdealWidth`), from the last measure.
@@ -221,6 +250,7 @@ internal sealed partial class SessionsHeaderRowPanel : Panel
         {
             var place = SessionsHeaderRow.Place(availableSize.Width, Switch?.DesiredSize.Width, _menuIdeal, counts, Spacing);
             Menu.Measure(new Size(place.MenuWidth, availableSize.Height));
+            if (place.CountsBelow) height += SessionsHeaderRow.ControlHeight + Spacing;
         }
         return new Size(Math.Min(Ideal, availableSize.Width), height);
     }
@@ -228,14 +258,15 @@ internal sealed partial class SessionsHeaderRowPanel : Panel
     protected override Size ArrangeOverride(Size finalSize)
     {
         var place = SessionsHeaderRow.Place(finalSize.Width, Switch?.DesiredSize.Width, _menuIdeal, CountWidths, Spacing);
-        void Put(FrameworkElement e, double x, double width)
+        void Put(FrameworkElement e, double x, double width, bool count = false)
         {
             var h = Math.Min(e.DesiredSize.Height, finalSize.Height);
-            e.Arrange(new Rect(x, (finalSize.Height - h) / 2, width, h));
+            var y = place.CountsBelow ? (count ? SessionsHeaderRow.ControlHeight + Spacing : 0) : (finalSize.Height - h) / 2;
+            e.Arrange(new Rect(x, y, width, h));
         }
         if (Switch != null && place.SwitchX is { } sx) Put(Switch, sx, Switch.DesiredSize.Width);
         if (Menu != null && place.MenuX is { } mx) Put(Menu, mx, place.MenuWidth);
-        for (var i = 0; i < Counts.Count; i++) Put(Counts[i], place.CountXs[i], Counts[i].DesiredSize.Width);
+        for (var i = 0; i < Counts.Count; i++) Put(Counts[i], place.CountXs[i], Counts[i].DesiredSize.Width, count: true);
         return finalSize;
     }
 }

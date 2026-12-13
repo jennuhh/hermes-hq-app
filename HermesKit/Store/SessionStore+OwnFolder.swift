@@ -92,7 +92,7 @@ extension SessionStore {
 
 extension SessionProjects {
     /// A folder as a key: no blanks around it, no trailing slash (never expanded: it is the gateway computer's).
-    static func folderKey(_ folder: String) -> String {
+    nonisolated static func folderKey(_ folder: String) -> String {
         var root = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         while root.count > 1, root.hasSuffix("/") { root.removeLast() }
         return root

@@ -76,6 +76,15 @@ struct SessionsNewChipTests {
         #expect(layout.filterBudget(rowWidth: 288, reservedWidth: 108) == 288)
     }
 
+    @Test func phoneHasNoSecondTriageRow() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let model = SessionsHeaderModel()
+        model.statusChips = [.working: 2, .needsYou: 1]
+        #expect(!model.hasRail, "Working and Needs You never open a header rail row on iPhone")
+        model.statusChips[.new] = 1
+        #expect(model.hasRail, "Inline New still shows on Row 1")
+    }
+
     private final class Frames {
         var filter: CGRect?
         var reserved: CGRect?

@@ -43,5 +43,6 @@ enum PluginPageTheme {
             ("--hq-text-min", DeviceWord.isMac ? "\(Int(HQFont.macSmallest))px" : "0px"),
         ]
         return ":root{" + vars.map { "\($0.0):\($0.1);" }.joined() + "color-scheme:\(dark ? "dark" : "light");}"
+            + "*{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}"
     }
 }

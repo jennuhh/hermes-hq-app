@@ -4,8 +4,9 @@
 //   Application Support/transcripts/<accountKey>/<profile>/<storedId>.hqt   (accountKey = SHA-256 prefix of the account id)
 // Entry: newest 40 messages, tool details reduced to short heads; ≤256 KiB encoded, else 40 without tool details, then
 // the web's ladder 8 → 3 → 1 → a `partial` display copy (used only for the offline cold-launch restore). 64 entries /
-// 16 MiB on disk, LRU by last read or write, the chat on screen is never evicted. ≤8 decoded entries kept in memory. `load` is synchronous (it runs inside the push) and reads one small
-// file at most; `save` updates memory at once and writes 100 ms later, coalesced per chat, atomically, off the main thread.
+// 16 MiB on disk, LRU by last read or write, the chat on screen is never evicted. ≤8 decoded entries kept in memory.
+// On push only memory is synchronous. Disk misses join a per-chat read on the writer queue. `save` updates memory
+// at once and writes 100 ms later, coalesced per chat, atomically, off the main thread.
 
 import CryptoKit
 import Foundation
@@ -49,6 +50,8 @@ nonisolated final class TranscriptCache: Sendable {
         var generation = 0
         var visible: Set<Key> = []
         var purgeGeneration = 0
+        var invalidation = 0
+        var reads: [Key: ReadFlight] = [:]
         /// [load-cache] Chats deleted this run (`account` + "\n" + stored id): a later save of one is dropped, so the
         /// chat deleted from its own screen doesn't write its tail back as it closes.
         var deleted: Set<String> = []
@@ -99,30 +102,61 @@ nonisolated final class TranscriptCache: Sendable {
     private func fileURL(_ relative: String) -> URL { root.appending(path: relative, directoryHint: .notDirectory) }
     private var indexURL: URL { root.appending(path: "index.json", directoryHint: .notDirectory) }
 
-    // MARK: Reads (main thread, synchronous, fast)
+    // MARK: Reads (screen opens use memoryEntry + warm; loadEntry is synchronous)
 
     /// The cached tail for a chat, nil when there is none (partial offline copies are not returned here).
     func load(account: String, profile: String, storedId: String) -> [ChatMessage]? {
         loadEntry(account: account, profile: profile, storedId: storedId)?.messages
     }
 
-    func loadEntry(account: String, profile: String, storedId: String, allowPartial: Bool = false) -> TranscriptEntry? {
+    nonisolated private struct ReadFlight: Sendable {
+        let id = UUID()
+        var callbacks: [@MainActor @Sendable () -> Void] = []
+    }
+
+    /// Never touches disk. A shortened copy is still a hit for the purposes of avoiding a second decode.
+    func memoryEntry(_ key: Key, allowPartial: Bool = false) -> TranscriptEntry? {
+        let rel = relativePath(key)
+        return state.withLock { s in
+            guard let entry = s.pending[key]?.entry ?? s.memory[key] else { return nil }
+            touchMemory(&s, key, entry)
+            if s.index[rel] != nil { s.index[rel]?.used = Date().timeIntervalSince1970; s.indexDirty = true }
+            return entry.partial && !allowPartial ? nil : entry
+        }
+    }
+
+    /// All opens of this key join one read on the writer queue. Callbacks re-peek memory on main,
+    /// so a purge or replacement after decode but before delivery cannot resurrect the old entry.
+    func warm(_ key: Key, completion: @escaping @MainActor @Sendable () -> Void) {
+        let flight = state.withLock { s -> UUID? in
+            guard !s.purged.contains(key.account), !s.deleted.contains(Self.deletedKey(key.account, key.storedId)) else { return nil }
+            let start = s.reads[key] == nil
+            s.reads[key, default: ReadFlight()].callbacks.append(completion)
+            return start ? s.reads[key]?.id : nil
+        }
+        guard let flight else { return }
+        io.async { [self] in
+            guard state.withLock({ $0.reads[key]?.id == flight }) else { return }
+            if memoryEntry(key, allowPartial: true) == nil { _ = readDisk(key, flight: flight) }
+            let callbacks = state.withLock { s -> [@MainActor @Sendable () -> Void] in
+                guard s.reads[key]?.id == flight else { return [] }
+                return s.reads.removeValue(forKey: key)?.callbacks ?? []
+            }
+            DispatchQueue.main.async { callbacks.forEach { $0() } }
+        }
+    }
+
+    func loadEntry(account: String, profile: String, storedId: String, allowPartial: Bool = false,
+                   memoryOnly: Bool = false) -> TranscriptEntry? {
         let key = Self.key(account: account, profile: profile, storedId: storedId)
+        guard let entry = memoryEntry(key, allowPartial: true) ?? (memoryOnly ? nil : readDisk(key)) else { return nil }
+        return entry.partial && !allowPartial ? nil : entry
+    }
+
+    private func readDisk(_ key: Key, flight: UUID? = nil) -> TranscriptEntry? {
         let rel = relativePath(key)
         let now = Date().timeIntervalSince1970
-        if let hit = state.withLock({ s -> TranscriptEntry? in
-            if let pending = s.pending[key] {
-                touchMemory(&s, key, pending.entry)
-                if s.index[rel] != nil { s.index[rel]?.used = now; s.indexDirty = true }
-                return pending.entry
-            }
-            guard let entry = s.memory[key] else { return nil }
-            touchMemory(&s, key, entry)
-            if s.index[rel] != nil { s.index[rel]?.used = now; s.indexDirty = true }
-            return entry
-        }) {
-            return (hit.partial && !allowPartial) ? nil : hit
-        }
+        let before = state.withLock { $0.invalidation }
         let url = fileURL(rel)
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         guard let entry = try? TranscriptEntry.decode(data) else {
@@ -140,11 +174,15 @@ nonisolated final class TranscriptCache: Sendable {
             }
             return nil
         }
-        state.withLock { s in
+        return state.withLock { s -> TranscriptEntry? in
+            guard !s.purged.contains(key.account), !s.deleted.contains(Self.deletedKey(key.account, key.storedId)),
+                  flight != nil || before == s.invalidation else { return nil }
+            if let flight, s.reads[key]?.id != flight { return nil }
+            if let newer = s.pending[key]?.entry ?? s.memory[key] { return newer }
             touchMemory(&s, key, entry)
             if s.index[rel] != nil { s.index[rel]?.used = now; s.indexDirty = true }
+            return entry
         }
-        return (entry.partial && !allowPartial) ? nil : entry
     }
 
     /// When the chat's tail was saved (staleness, spec 03 §4.1: `savedAt + 1 s < last_active`).
@@ -195,8 +233,14 @@ nonisolated final class TranscriptCache: Sendable {
     func save(_ messages: [ChatMessage], meta: [String: MessageMeta], account: String, profile: String, storedId: String,
               savedAt: Date = Date()) {
         let key = Self.key(account: account, profile: profile, storedId: storedId)
-        let settled = messages.filter { !$0.isPending && !$0.isStreaming }
-        let tail = Array(settled.suffix(limits.messagesPerEntry)).map { m -> ChatMessage in var c = m; c.revision = 0; return c }
+        var tail: [ChatMessage] = []
+        for message in messages.reversed() where !message.isPending && !message.isStreaming {
+            guard tail.count < limits.messagesPerEntry else { break }
+            var copy = message
+            copy.revision = 0
+            tail.append(copy)
+        }
+        tail.reverse()
         let newestAssistant = tail.last { $0.role == .assistant }?.id
         var tailMeta: [String: MessageMeta] = [:]
         for m in tail {
@@ -208,6 +252,12 @@ nonisolated final class TranscriptCache: Sendable {
             tailMeta[m.id] = mm
         }
         let entry = TranscriptEntry(messages: tail, meta: tailMeta, savedAt: savedAt)
+        // A settle and its immediately following synchronization commonly describe exactly the same tail.
+        // Compare outside the lock and keep the pending write's order/deadline.
+        if let previous = state.withLock({ $0.pending[key] }),
+           abs(previous.entry.savedAt.timeIntervalSince(savedAt)) < 0.1,
+           previous.entry.messages == tail, previous.entry.meta == tailMeta,
+           state.withLock({ $0.pending[key]?.generation == previous.generation }) { return }
         guard let generation = state.withLock({ s -> Int? in
             guard !s.deleted.contains(Self.deletedKey(account, storedId)), !s.purged.contains(account) else { return nil }
             s.generation += 1
@@ -463,6 +513,8 @@ nonisolated final class TranscriptCache: Sendable {
         let key = Self.key(account: account, profile: profile, storedId: storedId)
         let rel = relativePath(key)
         state.withLock { s in
+            s.invalidation &+= 1
+            s.reads[key] = nil
             s.pending[key] = nil; s.memory[key] = nil; s.memoryOrder.removeAll { $0 == key }; s.index[rel] = nil
         }
         io.async { [self] in
@@ -481,6 +533,8 @@ nonisolated final class TranscriptCache: Sendable {
         let file = Self.safeComponent(storedId) + ".hqt"
         let matches: @Sendable (String) -> Bool = { rel in rel.hasPrefix(Self.accountKey(account) + "/") && rel.hasSuffix("/" + file) }
         state.withLock { s in
+            s.invalidation &+= 1
+            s.reads = s.reads.filter { $0.key.account != account || $0.key.storedId != storedId }
             s.deleted.insert(Self.deletedKey(account, storedId))
             for key in s.memory.keys where key.account == account && key.storedId == storedId { s.memory[key] = nil }
             for key in s.pending.keys where key.account == account && key.storedId == storedId { s.pending[key] = nil }
@@ -508,6 +562,8 @@ nonisolated final class TranscriptCache: Sendable {
             .appending(path: Self.safeComponent(p), directoryHint: .isDirectory)
         let prefix = "\(Self.accountKey(account))/\(Self.safeComponent(p))/"
         state.withLock { s in
+            s.invalidation &+= 1
+            s.reads = s.reads.filter { $0.key.account != account || $0.key.profile != p }
             s.pending = s.pending.filter { !($0.key.account == account && $0.key.profile == p) }
             s.memory = s.memory.filter { !($0.key.account == account && $0.key.profile == p) }
             s.memoryOrder.removeAll { $0.account == account && $0.profile == p }
@@ -536,6 +592,8 @@ nonisolated final class TranscriptCache: Sendable {
         let oldPrefix = "\(accountKey)/\(Self.safeComponent(oldProfile))/"
         let newPrefix = "\(accountKey)/\(Self.safeComponent(newProfile))/"
         let movedPending: [(Key, Int)] = state.withLock { s in
+            s.invalidation &+= 1
+            s.reads = s.reads.filter { $0.key.account != account || ![oldProfile, newProfile].contains($0.key.profile) }
             var moved: [(Key, Int)] = []
             for key in Array(s.pending.keys) where key.account == account && key.profile == oldProfile {
                 if let item = s.pending.removeValue(forKey: key) {
@@ -586,7 +644,9 @@ nonisolated final class TranscriptCache: Sendable {
     func purge(account: String) {
         let prefix = Self.accountKey(account) + "/"
         state.withLock { s in
+            s.invalidation &+= 1
             s.purgeGeneration += 1
+            s.reads = s.reads.filter { $0.key.account != account }
             s.purged.insert(account)
             s.pending = s.pending.filter { $0.key.account != account }
             s.memory = s.memory.filter { $0.key.account != account }
@@ -612,7 +672,9 @@ nonisolated final class TranscriptCache: Sendable {
     /// Clear everything (connection re-home).
     func purgeAll() {
         state.withLock { s in
+            s.invalidation &+= 1
             s.purgeGeneration += 1
+            s.reads.removeAll()
             s.pending = [:]; s.memory = [:]; s.memoryOrder = []; s.index = [:]; s.indexLoaded = false; s.indexDirty = false; s.rootExcludedFromBackup = false
         }
         io.sync { [self] in try? FileManager.default.removeItem(at: root) }

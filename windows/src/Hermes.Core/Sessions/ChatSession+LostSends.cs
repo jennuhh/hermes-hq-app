@@ -83,7 +83,9 @@ public sealed partial class ChatSession
             foreach (var entry in lost.Entries(_client.AccountId, Profile, chatId))
             {
                 if (LostIndexOf(_t.Messages, entry.Id) >= 0) continue;
+                // An authority snapshot can still confirm a queued submission by its original input_id.
                 var id = entry.Id.StartsWith(Transcript.LostPrefix, StringComparison.Ordinal)
+                    || entry.Id.StartsWith("local-user-queued-", StringComparison.Ordinal)
                     ? entry.Id
                     : Transcript.LostPrefix + Guid.NewGuid().ToString("N")[..8];
                 var bubble = new ChatMessage(id, Role.User, [new TextPart(entry.Text)], entry.At, Error: UnconfirmedMark);

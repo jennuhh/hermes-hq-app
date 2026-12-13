@@ -11,7 +11,7 @@ if ($LASTEXITCODE) { throw 'Core tests failed' }
 
 $out = "build/HermesHQ-$Arch"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-dotnet publish src/HermesHQ.Windows -c Release -r "win-$Arch" -p:Platform=$Arch -o $out
+dotnet publish src/HermesHQ.Windows -c Release -r "win-$Arch" -p:Platform=$Arch -p:HermesShipRelease=true -o $out
 if ($LASTEXITCODE) { throw 'Publish failed' }
 
 $zip = "build/HermesHQ-$Arch.zip"

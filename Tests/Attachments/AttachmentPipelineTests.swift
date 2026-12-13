@@ -31,6 +31,7 @@ nonisolated final class FakeTransferClient: GatewayFileTransfers, Sendable {
     func onUpload(_ responder: @escaping UploadResponder) { state.withLock { $0.responder = responder } }
     func onDownload(_ responder: @escaping DownloadResponder) { downloads.withLock { $0.responder = responder } }
     var downloadCount: Int { downloads.withLock { $0.count } }
+    let ceilings = Mutex<[Int64]>([])
 
     /// The `path` field of a multipart body.
     static func destination(_ body: Data) -> String {
@@ -51,6 +52,7 @@ nonisolated final class FakeTransferClient: GatewayFileTransfers, Sendable {
 
     func download(_ path: String, query: [URLQueryItem], to file: URL, ceiling: Int64, priority: Float,
                   progress: (@Sendable (Int64, Int64) -> Void)?) async throws -> HTTPURLResponse {
+        ceilings.withLock { $0.append(ceiling) }
         let (attempt, responder) = downloads.withLock { d -> (Int, DownloadResponder?) in d.count += 1; return (d.count, d.responder) }
         guard let responder else { throw HTTPError(status: 404, body: "not in this fake") }
         try await responder(path, query, file, attempt)
@@ -104,6 +106,143 @@ struct AttachmentUploadQueueTests {
     }
 
     private func state(_ center: AttachmentCenter, _ id: String) -> DraftAttachment.Upload? { center.items[id]?.upload }
+
+    @Test func authorityImagesWaitLocallyWhileFilesStageAndAClassicReconnectGetsAPath() async throws {
+        let (center, client) = center()
+        client.inner.setReady(["session_authority": true])
+        let image = try makeFile(center, kind: .image, name: "image.jpg")
+        let file = try makeFile(center, kind: .file, name: "report.pdf")
+        defer { center.debugReset() }
+        center.add(image, scope: "s", profile: "ivy")
+        center.add(file, scope: "s", profile: "ivy")
+        #expect(await waitUntil { center.items[file.id]?.isUploaded == true })
+        #expect(client.uploads.count == 1)
+        #expect(center.items[image.id]?.upload == .waiting)
+        #expect(center.staging.exists(image))
+        client.inner.setReady(["session_authority": false])
+        center.debugSetConnectionReady(true)
+        #expect(await waitUntil { center.items[image.id]?.isUploaded == true })
+        #expect(client.uploads.count == 2)
+    }
+
+    @Test func cancelledFileWaiterReturnsBeforeOtherWaitersOrKeptFallback() async throws {
+        let client = FakeTransferClient()
+        let context = MediaContext(accountId: client.account.id, profile: "ivy", storedSessionId: "s")
+        _ = AttachmentCenter.center(for: client.account, client: client)
+        defer { AttachmentCenter.signedOut(accountId: client.account.id) }
+        let path = "fixture.html"
+        let store = MediaLoader.shared.store(for: client.account.id)
+        let key = MediaStore.gatewayKey(accountId: client.account.id, profile: context.profile, path: path)
+        let kept = store.fileURL(key, name: path)
+        try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: kept)
+        let release = Latch()
+        defer { release.open() }
+        client.onDownload { _, _, _, _ in
+            try await release.wait()
+            throw HTTPError(status: 503, body: "synthetic unavailable")
+        }
+        func refresh() -> Task<URL, Error> {
+            Task { try await MediaLoader.shared.file(path: path, name: path, context: context,
+                                                      progressKey: "test.refresh", fresh: true) }
+        }
+        let first = refresh()
+        let second = refresh()
+        let joined = await waitUntil { MediaLoader.shared.debugFileWaiters(path: path, context: context) == 2 }
+        try #require(joined)
+        let cancelled = Mutex(false)
+        let observer = Task {
+            if case .failure(let error) = await first.result, error is CancellationError {
+                cancelled.withLock { $0 = true }
+            }
+        }
+        first.cancel()
+        let finishedBeforeRelease = await waitUntil { cancelled.withLock { $0 } }
+        #expect(finishedBeforeRelease)
+        #expect(MediaLoader.shared.debugFileWaiters(path: path, context: context) == 1)
+        release.open()
+        await observer.value
+        let fallback = try await second.value
+        #expect(fallback == kept)
+        #expect(client.downloadCount == 1)
+    }
+
+    @Test func playPromotesPrefetchToOneForegroundTransferAndKeepsSharedWaiters() async throws {
+        let client = FakeTransferClient()
+        let context = MediaContext(accountId: client.account.id, profile: "ivy", storedSessionId: "s")
+        _ = AttachmentCenter.center(for: client.account, client: client)
+        defer { AttachmentCenter.signedOut(accountId: client.account.id) }
+        let path = "test.mp4"
+        let release = Latch()
+        client.onDownload { _, _, url, attempt in
+            if attempt == 1 {
+                try await Task.sleep(for: .seconds(10))
+                throw GatewayFailure.responseTooLarge
+            }
+            try await release.wait()
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.truncate(atOffset: 80 << 20)
+        }
+        let prefetch = Task { try await MediaLoader.shared.prefetchVideo(path: path, name: path, context: context) }
+        let didStart = await waitUntil { client.downloadCount == 1 }
+        try #require(didStart)
+        func play() -> Task<URL, Error> {
+            Task { try await MediaLoader.shared.file(path: path, name: path, context: context, progressKey: "test.video") }
+        }
+        let first = play()
+        defer { release.open() }
+        let didPromote = await waitUntil { client.downloadCount == 2 }
+        try #require(didPromote)
+        let other = play()
+        #expect(await waitUntil { MediaLoader.shared.debugFileWaiters(path: path, context: context) == 2 })
+        first.cancel()
+        release.open()
+        let file = try await other.value
+        #expect(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == 80 << 20)
+        #expect(client.ceilings.withLock { $0 } == [64 << 20, 512 << 20])
+        if case .success = await first.result { Issue.record("Cancelled waiter returned a URL") }
+        if case .success = await prefetch.result { Issue.record("Replaced prefetch returned a URL") }
+        client.onDownload { _, _, _, _ in throw GatewayFailure.responseTooLarge }
+        do {
+            _ = try await MediaLoader.shared.file(path: "huge.mp4", name: "huge.mp4", context: context, progressKey: "test.huge")
+            Issue.record("Accepted a file above the foreground ceiling")
+        } catch let error as MediaLoadError { #expect(error == .tooLarge) }
+    }
+
+    @Test func removingDuringThumbnailAndUploadDefersOnlyPhysicalDeletion() async throws {
+        let (center, client) = center()
+        let gate = Latch()
+        defer { gate.open() }
+        client.onUpload { _, _ in try await gate.wait(); throw CancellationError() }
+        let photo = try makeFile(center, kind: .image, name: "photo.jpg", upload: .preparing(fraction: nil))
+        center.add(photo, scope: "s", profile: "default")
+        #expect(center.debugCurrent == nil)
+        center.finishPreparing(photo)
+        #expect(center.debugCurrent == photo.id)
+        let preview = try #require(center.staging.lease(photo.id))
+        #expect(await waitUntil { client.uploads.count == 1 })
+        center.remove(photo.id, scope: "s")
+        #expect(!preview.canPublish)
+        #expect(center.staging.lease(photo.id) == nil)
+        #expect(center.items[photo.id] == nil)
+        gate.open()
+        #expect(await waitUntil { center.debugCurrent == nil })
+        #expect(center.staging.exists(photo))
+        preview.end()
+        #expect(!center.staging.exists(photo))
+    }
+
+    @Test func finishingPreparationStillDefersAudio() throws {
+        let (center, client) = center()
+        let audio = try makeFile(center, kind: .file, name: "voice.m4a", upload: .preparing(fraction: nil))
+        center.add(audio, scope: "s", profile: "default")
+        center.finishPreparing(audio)
+        #expect(center.debugCurrent == nil && center.debugQueue.isEmpty && client.uploads.isEmpty)
+        center.remove(audio.id, scope: "s")
+    }
 
     @Test func uploadsStartAtOnceOneAtATimeOldestFirst() async throws {
         let (center, client) = center()
@@ -281,7 +420,7 @@ struct AttachmentPipelineTests {
 
     private static let attachMethods: Set<String> = ["image.attach", "file.attach", "image.detach", "prompt.submit", "session.resume"]
 
-    private func setup() async throws -> Setup {
+    private func setup(waitingPhotos: Bool = false) async throws -> Setup {
         let h = try ChatHarness()
         try h.setPage("24", "perf-page-latest-24.json")
         let s = h.make()
@@ -289,9 +428,14 @@ struct AttachmentPipelineTests {
         center.debugReset()
         AttachmentCenter.debugRegister(center)
         #expect(await h.open())
+        if waitingPhotos {
+            h.client.setReady(["heartbeat": true, "replay_epoch": "fixture-epoch", "session_authority": true])
+        }
         func uploaded(_ kind: DraftAttachment.Kind, _ name: String) throws -> DraftAttachment {
             var a = try makeFile(center, kind: kind, name: name)
-            a.upload = .uploaded(path: "/r/.dispatch-attachments/\(a.id)/\(name)", folder: "/r/.dispatch-attachments/\(a.id)")
+            if !waitingPhotos || kind != .image {
+                a.upload = .uploaded(path: "/r/.dispatch-attachments/\(a.id)/\(name)", folder: "/r/.dispatch-attachments/\(a.id)")
+            }
             center.add(a, scope: s.draftScope, profile: "default")
             return a
         }
@@ -375,8 +519,10 @@ struct AttachmentPipelineTests {
     /// [authority] A gateway-hosted Hermes's session authority has no path `image.attach` (it answered `4001 session not
     /// found` for every photo, tester log 2026-11-14): the phone's bytes go up with `image.attach_bytes`, and the staged
     /// copies ride on `prompt.submit` as `attachments: [{path, mime}]`. Files keep the authority's own `file.attach`.
-    @Test func onASessionAuthorityPhotosGoAsBytesAndRideOnTheSubmit() async throws {
-        let t = try await setup()
+    @Test(arguments: [false, true])
+    func onASessionAuthorityPhotosGoAsBytesAndRideOnTheSubmit(waitingPhotos: Bool) async throws {
+        let t = try await setup(waitingPhotos: waitingPhotos)
+        if waitingPhotos { #expect(t.center.items[t.photo1.id]?.upload == .waiting) }
         t.h.client.setReady(["heartbeat": true, "replay_epoch": "fixture-epoch", "session_authority": true])
         let resume = try ChatFixtures.json("perf-resume.json")["result"]!
         let staged = Mutex(0)
@@ -394,6 +540,7 @@ struct AttachmentPipelineTests {
         let order = t.h.client.calls.map(\.method).filter { ["image.attach", "image.attach_bytes", "file.attach", "image.detach", "prompt.submit"].contains($0) }
         #expect(order == ["image.attach_bytes", "file.attach", "image.attach_bytes", "prompt.submit"])
         let bytes = t.h.client.calls("image.attach_bytes")
+        try #require(bytes.count == 2)
         #expect(Set((bytes[0].params.object ?? [:]).keys) == ["session_id", "content_base64", "filename", "profile"])
         #expect(bytes[0].params["content_base64"]?.string.flatMap { Data(base64Encoded: $0) } == Data("xyz".utf8), "the phone's own copy")
         #expect(bytes.map { $0.params["filename"]?.string } == ["photo.jpg", "chart.jpg"])
@@ -479,6 +626,62 @@ struct AttachmentPipelineTests {
         #expect(back.map(\.id) == taken.map(\.id))
         let allUploaded = back.allSatisfy { $0.isUploaded }
         #expect(allUploaded)                                                 // a resend skips the uploads
+    }
+
+    @Test func refusedDirectPhotoCanBeSentAgainFromTheSameLocalCopy() async throws {
+        let t = try await setup(waitingPhotos: true)
+        let resume = try ChatFixtures.json("perf-resume.json")["result"]!
+        let attempts = Mutex(0)
+        t.h.client.onCall { method, params in
+            if method == "image.attach_bytes" {
+                let n = attempts.withLock { $0 += 1; return $0 }
+                if n == 1 { return ["attached": false] }
+                return ["attached": true, "path": .string("/cache/received_\(n).jpg"), "mime": "image/jpeg"]
+            }
+            return try Self.answer(method, params, resume: resume)
+        }
+        let taken = t.center.takeForSend(t.scope).attachments
+        t.s.send("look", attachments: taken)
+        let restored = await waitUntil { t.center.draft(t.scope).attachments.count == taken.count }
+        try #require(restored)
+        let back = t.center.draft(t.scope).attachments
+        #expect(back == taken)
+        #expect(t.center.staging.exists(t.photo1))
+        #expect(t.h.client.calls("prompt.submit").isEmpty)
+        t.s.send("again", attachments: t.center.takeForSend(t.scope).attachments)
+        #expect(await waitUntil { t.h.client.calls("prompt.submit").count == 1 && t.h.lastUser?.isPending == false })
+        #expect(t.h.client.calls("image.attach_bytes").map { $0.params["filename"]?.string } == ["photo.jpg", "photo.jpg", "chart.jpg"])
+        #expect(await waitUntil { t.center.items[t.photo1.id] == nil && t.center.items[t.photo2.id] == nil })
+        #expect(!t.center.debugQueue.contains(t.photo1.id))
+    }
+
+    @Test func failedPhotoAmongFiveClearsProgressAndRestoresOrder() async throws {
+        let t = try await setup()
+        for name in ["four.jpg", "five.jpg"] {
+            let photo = try makeFile(t.center, kind: .image, name: name, upload: .uploaded(path: "/r/\(name)", folder: "/r"))
+            t.center.add(photo, scope: t.scope, profile: "default")
+        }
+        let taken = t.center.takeForSend(t.scope).attachments
+        let resume = try ChatFixtures.json("perf-resume.json")["result"]!
+        let failed = t.photo2.gatewayPath
+        t.h.client.onCall { method, params in
+            if method == "image.attach", params["path"]?.string == failed { return [:] }
+            return try Self.answer(method, params, resume: resume)
+        }
+        var stages: [String] = []
+        let observation = t.center.observeItems { id in
+            if id == taken[0].id, let stage = t.center.sendStage[id], stages.last != stage { stages.append(stage) }
+        }
+        defer { observation.cancel() }
+        t.s.send("look", attachments: taken)
+        #expect(await waitUntil { t.h.drafts.count == 1 })
+        #expect(stages.filter { $0.hasPrefix("Attaching") } == ["Attaching 1 of 5", "Attaching 2 of 5", "Attaching 3 of 5"])
+        #expect(methods(t.h) == ["image.attach", "file.attach", "image.attach", "image.detach"])
+        #expect(t.h.client.calls("image.attach").map { $0.params["path"]?.string } == [t.photo1.gatewayPath, failed])
+        #expect(t.center.sendStage.isEmpty)
+        #expect(t.center.draft(t.scope).attachments.map(\.id) == taken.map(\.id))
+        #expect(t.h.client.calls("image.detach").count == 1)
+        #expect(t.h.client.calls("prompt.submit").isEmpty)
     }
 
     @Test func refusalReturnsUploadedAttachments() async throws {

@@ -15,8 +15,8 @@ import Testing
         return [ShareAttachment(kind: .image, file: photo, name: "p01.jpg"), ShareAttachment(kind: .file, file: note, name: "note.txt")]
     }
 
-    private let full = ["GET /api/auth/me", "GET /api/files", "POST /api/files/upload-stream", "POST /api/files/upload-stream",
-                        "POST /api/auth/ws-ticket", "connect", "client.capabilities", "session.resume", "image.attach", "file.attach",
+    private let full = ["GET /api/auth/me", "POST /api/auth/ws-ticket", "connect", "GET /api/files",
+                        "POST /api/files/upload-stream", "POST /api/files/upload-stream", "client.capabilities", "session.resume", "image.attach", "file.attach",
                         "DELETE /api/files", "prompt.submit"]
 
     // MARK: The sequence
@@ -43,7 +43,7 @@ import Testing
         for label in ["GET /api/files", "POST /api/files/upload-stream", "DELETE /api/files"] {
             #expect(gateway.event(label)?.text.hasPrefix("profile=ivy\n") == true, "\(label)")
         }
-        #expect(gateway.sockets.map(\.absoluteString) == ["ws://\(gateway.host):8642/api/ws?ticket=ticket-1"])
+        #expect(gateway.sockets.map(\.absoluteString) == ["wss://\(gateway.host):8642/api/ws?ticket=ticket-1"])
         // Uploads go to <root>/.dispatch-attachments/<UUID>/<name>, one folder each; the attach calls name those paths.
         let uploads = gateway.events.filter { $0.label == "POST /api/files/upload-stream" }
         #expect(uploads.allSatisfy { $0.headers["Content-Type"]?.hasPrefix("multipart/form-data; boundary=hermes-") == true && $0.timeout == 120 })
@@ -78,9 +78,20 @@ import Testing
         #expect(gateway.count("image.attach") == 0 && gateway.count("image.attach_bytes") == 1)
         #expect(gateway.event("image.attach_bytes")?.keys == ["content_base64", "filename", "profile", "session_id"])
         #expect(gateway.event("prompt.submit")?.keys == ["attachments", "profile", "queued", "session_id", "submission_id", "text"])
-        // The photo's upload was not needed: its folder goes as well as the file's.
-        #expect(gateway.count("DELETE /api/files") == 2)
+        #expect(gateway.count("POST /api/files/upload-stream") == 1)
+        #expect(gateway.count("DELETE /api/files") == 1)
         #expect(gateway.event("prompt.submit")?.text == "@file:/fixture-home/attachments/note.txt\n\nFrom the test")
+    }
+
+    @Test func authorityPhotosNeverRequireAnUploadsFolder() async throws {
+        let gateway = ShareStubGateway()
+        gateway.sessionAuthority = true
+        gateway.onHTTP { seen in seen.path.hasPrefix("/api/files") ? .status(403) : nil }
+        let photo = attachments()[0]
+        let request = ShareRequest(bot: ShareSamples.bot(), message: "Look", attachments: Array(repeating: photo, count: 10))
+        _ = try await gateway.sender(gateway.keychain()).send(request, roster: gateway.roster())
+        #expect(gateway.count("image.attach_bytes") == 10)
+        #expect(!gateway.labels.contains { $0.contains("/api/files") })
     }
 
     @Test func onASessionAuthorityAPlainTextShareStillNamesItsRequest() async throws {
@@ -218,7 +229,7 @@ import Testing
         let request = ShareRequest(bot: ShareSamples.bot(), message: "hi", attachments: attachments())
         let failure = await shareFailure { try await gateway.sender(gateway.keychain(), interfaces: interfaces).send(request, roster: gateway.roster()) }
         #expect(failure == .tailscaleOff)
-        #expect(gateway.labels == ["GET /api/auth/me", "GET /api/files"])
+        #expect(gateway.labels == ["GET /api/auth/me", "POST /api/auth/ws-ticket", "connect", "GET /api/files"])
     }
 
     @Test func anAddressWithCredentialsOrAnotherSchemeIsNeverContacted() async {
@@ -324,7 +335,7 @@ import Testing
             // files, once the uploads were through; nothing when the very first upload failed).
             let ended = gateway.endedWith
             #expect(ended.steps.last == fault.label && gateway.count("prompt.submit") == 0, "\(fault.label): \(gateway.labels)")
-            #expect(ended.removed == (fault.label == "POST /api/auth/ws-ticket" ? 2 : 0), "\(fault.label): \(gateway.labels)")
+            #expect(ended.removed == 0, "\(fault.label): \(gateway.labels)")
         }
     }
 
@@ -355,7 +366,7 @@ import Testing
             // Refused before the prompt: both uploads are removed again. A refused prompt was written, so nothing is.
             let ended = gateway.endedWith
             #expect(ended.steps.last == fault.method, "\(fault.method): \(gateway.labels)")
-            #expect(ended.removed == (fault.method == "prompt.submit" ? 0 : 2), "\(fault.method): \(gateway.labels)")
+            #expect(ended.removed == (["connect", "prompt.submit"].contains(fault.method) ? 0 : 2), "\(fault.method): \(gateway.labels)")
             if fault.method == "prompt.submit" { #expect(gateway.labels.last == "prompt.submit") }
             if fault.method != "connect" { #expect(gateway.closed == 1, "\(fault.method)") }      // the socket never stays open
         }
@@ -390,8 +401,8 @@ import Testing
         let request = ShareRequest(bot: ShareSamples.bot(), message: "hi", attachments: attachments())
         let failure = await shareFailure { try await gateway.sender(gateway.keychain()).send(request, roster: gateway.roster()) }
         #expect(failure == .refused("This bot is busy. Try again in a moment."))
-        #expect(gateway.labels == ["GET /api/auth/me", "GET /api/files", "POST /api/files/upload-stream", "POST /api/files/upload-stream",
-                                   "POST /api/auth/ws-ticket", "connect", "client.capabilities", "session.resume",
+        #expect(gateway.labels == ["GET /api/auth/me", "POST /api/auth/ws-ticket", "connect", "GET /api/files",
+                                   "POST /api/files/upload-stream", "POST /api/files/upload-stream", "client.capabilities", "session.resume",
                                    "DELETE /api/files", "DELETE /api/files"])
         let uploaded = uploadedFolders(gateway)
         #expect(uploaded.count == 2 && Set(uploaded).count == 2)
@@ -441,8 +452,11 @@ import Testing
 
         // The first removal goes unanswered: the second is not tried (the failure is never held back for long).
         let silent = ShareStubGateway()
+        silent.onRPC { method, _ in
+            if method == "session.resume" { throw ShareFailure.gateway(500) }
+            return nil
+        }
         silent.onHTTP { seen in
-            if seen.path == "/api/auth/ws-ticket" { return .status(500) }
             return seen.method == "DELETE" ? .fail(.timedOut) : nil
         }
         #expect(await shareFailure { try await silent.sender(silent.keychain()).send(request, roster: silent.roster()) } == .gateway(500))
@@ -450,8 +464,11 @@ import Testing
 
         // A folder that is already gone (404) is no reason to stop: the next one is still removed.
         let gone = ShareStubGateway()
+        gone.onRPC { method, _ in
+            if method == "session.resume" { throw ShareFailure.gateway(500) }
+            return nil
+        }
         gone.onHTTP { seen in
-            if seen.path == "/api/auth/ws-ticket" { return .status(500) }
             return seen.method == "DELETE" && gone.count("DELETE /api/files") == 1 ? .status(404) : nil
         }
         #expect(await shareFailure { try await gone.sender(gone.keychain()).send(request, roster: gone.roster()) } == .gateway(500))
@@ -528,7 +545,7 @@ import Testing
             #expect(failure == .cancelled, "cancelled at \(full[k])")
             #expect(gateway.labels == Array(full.prefix(k + 1)), "cancelled at \(full[k]): \(gateway.labels)")
             #expect(gateway.count("prompt.submit") == 0)
-            if k >= 5 { #expect(gateway.closed == 1) }
+            if k >= 2 { #expect(gateway.closed == 1) }
         }
     }
 

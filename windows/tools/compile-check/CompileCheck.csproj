@@ -20,8 +20,12 @@
     <!-- __XamlChecks is never called; it only has to compile. -->
     <NoWarn>$(NoWarn);CS8321;IDE0051</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(HermesShipRelease)' == 'true'">
+    <DefineConstants>$(DefineConstants);HERMES_SHIP_RELEASE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/HermesHQ.Windows/**/*.cs" Exclude="../../src/HermesHQ.Windows/obj/**;../../src/HermesHQ.Windows/bin/**" />
+    <Compile Remove="../../src/HermesHQ.Windows/Services/ProofWalks*.cs;../../src/HermesHQ.Windows/Services/ReplyQuietReadback*.cs;../../src/HermesHQ.Windows/Features/Kanban/KanbanWalks.cs" Condition="'$(HermesShipRelease)' == 'true'" />
     <Compile Include="obj/XamlStubs.g.cs" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />

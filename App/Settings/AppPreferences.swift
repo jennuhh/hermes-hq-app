@@ -1,14 +1,33 @@
 // App-side preferences Settings controls on this iPhone (not the gateway): In-App Tips (`vendor/.../store/tips.ts`,
-// default on; it gates the app's tips, today the voice memo tips) and the completion sound picker
+// default on; it gates the app's tips) and the completion sound picker
 // (`CompletionCue.variant`). Rows the web has but this app has no behaviour for are left out (see SettingsRootView).
 
 import Foundation
 
+/// A local display choice. Saved progress stays available in the conversation's info.
+enum ChatProgressPreference {
+    static let key = "hqn.showTaskProgress"
+    static let didChange = Notification.Name("hqn.showTaskProgress.changed")
+
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set {
+            guard newValue != isEnabled else { return }
+            UserDefaults.standard.set(newValue, forKey: key)
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+}
+
 enum InAppTips {
     static let key = "hqn.inAppTips"
 
+    static func isOn(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? true
+    }
+
     static var isOn: Bool {
-        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        get { isOn(in: .standard) }
         set {
             guard newValue != isOn else { return }
             UserDefaults.standard.set(newValue, forKey: key)
@@ -93,6 +112,16 @@ enum FileBrowserPref {
     /// Whether a chat shows the bar button: the switch is on and the chat has a folder to list.
     nonisolated static func showsButton(on: Bool, directory: String?) -> Bool {
         on && !(directory ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Settings › Chat › Quick Swipe to Thinking.
+enum QuickThinkingSwipePref {
+    static let key = "hqn.quickThinkingSwipe"
+    static let defaultValue = true
+
+    static var isOn: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? defaultValue
     }
 }
 
@@ -253,31 +282,83 @@ enum NewChatKeyBot {
     }
 }
 
-/// [send-while-busy] Tester 2026-11-08 (Discord): "How do I make the default chat send mode queue and not steer".
-/// What Send (and Return) does with typed words while a reply runs: Steer (the default) adds them to that reply, Queue
-/// sends them when it finishes. Send's hold menu offers both either way, and ⌘Return does the other one. The gateway's
-/// own `display.busy_input_mode` doesn't reach this app: it asks for the steer or the queue itself.
+/// The saved choice governs a normal send. A held Send or ⌘Return overrides just that message.
 enum SendWhileBusy: String, CaseIterable, Identifiable {
-    case steer, queue
+    case auto, steer, queue
     var id: String { rawValue }
-    var title: String { self == .steer ? "Steer" : "Queue" }
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .steer: "Steer"
+        case .queue: "Queue"
+        }
+    }
+    var pickerTitle: String { self == .auto ? "Auto (recommended)" : title }
+    var explanation: String {
+        switch self {
+        case .auto: ChatRowNotes.sendAuto
+        case .steer: ChatRowNotes.sendSteer
+        case .queue: ChatRowNotes.sendQueue
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .auto: "sparkles"
+        case .steer: "arrow.turn.down.right"
+        case .queue: "clock"
+        }
+    }
 
     static let key = "hqn.sendWhileBusy"
+    private static let installKey = "hqn.sendWhileBusy.installDefault"
+    static let autoTipSeenKey = "hqn.sendWhileBusy.autoTipSeen"
+
+    /// Capture this before onboarding marks a new user as returning. Implicit defaults stay
+    /// local so signing in on a new device cannot overwrite a choice from another device.
+    static func prepareForLaunch(returningUser: Bool, defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: installKey) == nil else { return }
+        defaults.set((returningUser ? Self.steer : .auto).rawValue, forKey: installKey)
+    }
+
+    static func chosen(in defaults: UserDefaults) -> SendWhileBusy {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:))
+            ?? defaults.string(forKey: installKey).flatMap(Self.init(rawValue:)) ?? .auto
+    }
+
+    /// Only an upgraded installation still using its original default. A saved or synced Steer is intentional.
+    static func canEnableAutoFromTip(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) == nil && chosen(in: defaults) == .steer && InAppTips.isOn(in: defaults)
+    }
+
+    static func canInviteToAuto(in defaults: UserDefaults = .standard) -> Bool {
+        !defaults.bool(forKey: autoTipSeenKey) && canEnableAutoFromTip(in: defaults)
+    }
 
     static var chosen: SendWhileBusy {
-        get { UserDefaults.standard.string(forKey: key).flatMap(SendWhileBusy.init(rawValue:)) ?? .steer }
+        get { chosen(in: .standard) }
         set {
-            guard newValue != chosen else { return }
+            guard UserDefaults.standard.string(forKey: key) != newValue.rawValue else { return }
             UserDefaults.standard.set(newValue.rawValue, forKey: key)
             AppLog.note("settings", "Send While Replying set to \(newValue.rawValue)")
         }
     }
 
-    /// Whether a send while a reply runs waits in the queue: `picked` from Send's hold menu (nil: a tap on Send or
-    /// Return); `command`, ⌘Return, the one not chosen.
+    /// Only a Hermes chat can request background work. Leave the saved choice intact on OpenClaw.
+    nonisolated func available(allowAuto: Bool) -> Self { self == .auto && !allowAuto ? .steer : self }
+
+    nonisolated static func options(running: Bool, allowAuto: Bool) -> [Self] {
+        if running { return allowAuto ? [.auto, .steer, .queue] : [.steer, .queue] }
+        return allowAuto ? [.auto, .steer] : []
+    }
+
+    nonisolated static func mode(picked: Self? = nil, command: Bool = false, chosen: Self) -> Self {
+        if let picked { return picked }
+        if command { return chosen == .queue ? .steer : .queue }
+        return chosen
+    }
+
     nonisolated static func queues(picked: SendWhileBusy? = nil, command: Bool = false, chosen: SendWhileBusy) -> Bool {
-        if let picked { return picked == .queue }
-        return command ? chosen == .steer : chosen == .queue
+        mode(picked: picked, command: command, chosen: chosen) == .queue
     }
 }
 
@@ -337,7 +418,7 @@ enum ChatSwipeLeft: String, CaseIterable, Identifiable {
     /// Short description shown under each choice in Settings › Chat.
     var subtitle: String {
         switch self {
-        case .chats: "Other chats with this bot"
+        case .chats: "This bot’s chats and projects"
         case .sideQuestion: "Ask a side question without interrupting"
         case .threads: "This chat's threads"
         case .browser: "Watch this chat's browser"
@@ -359,7 +440,7 @@ enum ChatSwipeLeft: String, CaseIterable, Identifiable {
     /// The edge tab's VoiceOver hint.
     var hint: String {
         switch self {
-        case .chats: "Shows this bot's other chats."
+        case .chats: "Shows this bot’s chats and projects."
         case .sideQuestion: "Asks a side question without interrupting this chat."
         case .threads: "Shows this chat's threads."
         case .browser: "Opens this chat's browser."

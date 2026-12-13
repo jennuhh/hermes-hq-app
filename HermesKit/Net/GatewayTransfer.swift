@@ -43,7 +43,7 @@ nonisolated enum GatewayTransfer {
             }
             guard (200..<300).contains(response.statusCode) else {
                 let detail = String(decoding: data.prefix(64 << 10), as: UTF8.self)
-                AppLog.note("transfer", "upload failed: \(response.statusCode) \(detail.prefix(200)), \(AppLog.ms(since: began)) ms")
+                AppLog.note("transfer", "upload failed: \(response.statusCode) \(AppLog.scrub(String(detail.prefix(200)))), \(AppLog.ms(since: began)) ms")
                 throw HTTPError(status: response.statusCode, body: detail)
             }
             AppLog.trace("transfer", "upload finished: \(response.statusCode), \(AppLog.ms(since: began)) ms")
@@ -82,7 +82,7 @@ nonisolated enum GatewayTransfer {
             guard (200..<300).contains(response.statusCode) else {
                 try? FileManager.default.removeItem(at: file)
                 let detail = errorBody.map { String(decoding: $0.prefix(64 << 10), as: UTF8.self) }
-                AppLog.note("transfer", "download failed: \(response.statusCode) \(detail?.prefix(200) ?? "")")
+                AppLog.note("transfer", "download failed: \(response.statusCode) \(detail.map { AppLog.scrub(String($0.prefix(200))) } ?? "")")
                 throw HTTPError(status: response.statusCode, body: detail)
             }
             AppLog.trace("transfer", "download finished: \(response.statusCode), \(AppLog.ms(since: began)) ms")

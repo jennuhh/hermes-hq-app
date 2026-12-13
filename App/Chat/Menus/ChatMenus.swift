@@ -94,9 +94,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                                            bareName: bare == name ? nil : bare)
                 }
                 screen.composer.modelChip.onTap = { [weak menus] in menus?.presentModelPanel() }
+                if !DeviceWord.isMac {
+                    screen.composer.onThinkingPull = { [weak menus] pan in menus?.handleThinkingPull(pan) }
+                    screen.composer.onQuickThinkingAction = { [weak menus] in menus?.presentQuickThinking(pinned: true) }
+                }
             }
             live.menus.transcriptUserLine = ChatTranscriptText.userLine
             live.slashHooks = ChatSlashHooks(
+                branch: { [weak menus] title in menus?.branch(fromMessage: nil, title: title) },
+                openSessions: { UIApplication.shared.sendAction(KeyCommands.searchSessions, to: nil, from: nil, for: nil) },
                 prefill: { [weak screen] text in
                     guard let screen else { return }
                     screen.composer.text = text
@@ -109,6 +115,10 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 newChat: { [weak screen, weak menus] draft in
                     guard let screen, let menus, let host = menus.host else { return false }
                     return host.openNewChat(like: menus.session, draft: draft, replacing: screen)
+                },
+                shareExport: { [weak screen] file in
+                    guard let screen else { return false }
+                    return TranscriptExportSheet.present(file, from: screen, sourceItem: screen.moreBarItem)
                 })
         }
         return menus
@@ -143,6 +153,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             case .tiles: out.append(tiles(state))
             case .model:
                 if let row = newChatRow() { out.append(row) }
+                #if targetEnvironment(macCatalyst)
+                if let screen, let strip = screen.topAccessory as? SessionStripController, strip.besideOwnProject {
+                    let chats = UIAction(title: "Chats with \(screen.botName)", image: UIImage(systemName: "bubble.left.and.bubble.right")) { [weak strip] _ in
+                        strip?.showAll()
+                    }
+                    chats.accessibilityIdentifier = "chat.more.bot-chats"
+                    out.append(chats)
+                }
+                #endif
                 if let row = modelRow() { out.append(row) }
             case .tools: out += toolRows()
             case .openClaw: out += openClawRows()
@@ -244,17 +263,29 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     private func openClawRows() -> [UIMenuElement] {
         guard let live, live.client.account.isOpenClaw, !isTaskChat, !(session is ChatRoomSurface) else { return [] }
         var out: [UIMenuElement] = []
-        let side = UIAction(title: "Side Chat",
-                            image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak live] _ in
+        let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
+        let available: UIMenuElement.Attributes = key.isEmpty ? .disabled : []
+        let side = UIAction(title: "Side Chat", image: UIImage(systemName: "bubble.left.and.text.bubble.right"),
+                            attributes: available) { [weak live, weak screen] _ in
             guard let live else { return }
-            let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
-            guard !key.isEmpty else { return }
-            NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
-                                            userInfo: ["sessionKey": key, "title": live.title])
+            var info = ["sessionKey": key, "title": live.title]
+            #if targetEnvironment(macCatalyst)
+            info["quote"] = ChatTextSelector.selectedText(in: screen?.viewIfLoaded)
+            #endif
+            NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: live.client, userInfo: info)
         }
         side.accessibilityHint = "Ask without interrupting (/btw)"
         side.accessibilityIdentifier = "chat.more.sideChat"
         out.append(side)
+        let tools = UIAction(title: "Session Tools", image: UIImage(systemName: "wrench.and.screwdriver"),
+                             attributes: available) { [weak live, weak screen] _ in
+            guard let live, let screen else { return }
+            screen.stowKeys()
+            let page = OpenClawSessionWorkspaceScreen.make(client: live.client, account: live.account, sessionKey: key, title: live.title)
+            screen.present(ChatSheet.wrap(page, title: "Session Tools", detents: [.large()]), animated: true)
+        }
+        tools.accessibilityIdentifier = "chat.more.sessionTools"
+        out.append(tools)
         if live.openClawParentId != nil, let screen, let app = host as? AppModel {
             let title = live.openClawParentTitle ?? "Main chat"
             let back = UIAction(title: "Open \(title)", image: UIImage(systemName: "arrow.turn.up.left")) { [weak live, weak screen, weak app] _ in
@@ -434,16 +465,18 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// [compact-composer] Sets this chat's thinking effort directly from the + sheet's Thinking slider.
     func setEffort(_ level: String) async {
         guard let switcher, let screen else { return }
+        await quickThinkingSaves?.saves.task?.value
+        let saved = await switcher.setReasoning(level)
         #if DEBUG
-        Self.debugSampleEffort = level
+        if saved { Self.debugSampleEffort = level }
         #endif
-        _ = await switcher.setReasoning(level)
         screen.composer.refreshModelChip()
         screen.refreshModelChrome()
     }
 
     /// [compact-composer] Pushes the full Model controls sheet inside the + sheet's navigation container on iPhone.
     func pushModelSheet(in navigation: ComposerContextNavigation) {
+        quickThinking?.close()
         guard modelPanel == nil, let screen, let switcher, context != nil else { return }
         if let context, !context.offline, context.cache.fresh(context.key) == nil {
             Task { _ = try? await context.load() }
@@ -466,6 +499,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     // MARK: Model panel (owner 2026-10-31)
 
     private weak var modelPanel: ModelPanelView?
+    private weak var quickThinking: QuickThinkingOverlay?
+    private var quickThinkingSaves: (key: String, saves: QuickThinkingSaves)?
 
     /// What the panel shows now: the ⋯ › Model input with this chat's context window, the price and what is left.
     private func modelPanelState() -> ModelPanelState? {
@@ -514,6 +549,10 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         // 2026-11-08 ask for the card centred on the Mac. The card below stays the iPhone's and iPad's.
         if DeviceWord.isMac { presentMacModelPicker(query: nil); return }
         #endif
+        if let quickThinking {
+            quickThinking.close { [weak self] in self?.presentModelPanel() }
+            return
+        }
         guard modelPanel == nil, let screen, let switcher, context != nil else { return }
         // [ghost-stars] The catalog is read as the panel opens (when the one in memory isn't fresh), so Switch Model's
         // Favorites are the bot's own by the time the menu is opened, not the last read's.
@@ -571,13 +610,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 screen?.composer.refreshModelChip()
                 screen?.refreshModelChrome()
             },
-            setEffort: { [weak screen] level in
-                #if DEBUG
-                Self.debugSampleEffort = level
-                #endif
-                _ = await switcher.setReasoning(level)
-                screen?.composer.refreshModelChip()
-                screen?.refreshModelChrome()
+            setEffort: { [weak self] level in
+                await self?.setEffort(level)
             },
             setFast: { [weak screen] on in
                 _ = await switcher.setFast(on)
@@ -754,15 +788,85 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         #if targetEnvironment(macCatalyst)
         if macPicker?.presentingViewController != nil { return true }
         #endif
-        return modelPanel != nil
+        return modelPanel != nil || quickThinking != nil
     }
 
-    /// Closes the model panel if it is open (a send: the chat moves on, the settings already took).
+    /// Closes the model panel (or quick thinking overlay) if open (a send: the chat moves on, the settings already took).
     func closeModelPanel() {
         modelPanel?.close()
+        quickThinking?.close()
         #if targetEnvironment(macCatalyst)
         macPicker?.close()
         #endif
+    }
+
+    // MARK: Quick thinking slider ([quick-thinking])
+
+    /// Drives the compact thinking slider from `ComposerView`'s upward pan gesture (iOS/iPad).
+    func handleThinkingPull(_ pan: UIPanGestureRecognizer) {
+        if let quickThinking {
+            quickThinking.updateExternalPan(pan)
+            return
+        }
+        guard pan.state == .began, let screen else { return }
+        presentQuickThinking(pinned: false)
+        guard let quickThinking else { return }
+        quickThinking.updateExternalPan(pan, origin: screen.composer.thinkingPullOrigin(in: quickThinking))
+    }
+
+    /// Presents the compact floating thinking slider above the composer without dismissing the keyboard.
+    func presentQuickThinking(pinned: Bool) {
+        guard !DeviceWord.isMac, !modelPanelOpen, let screen, let switcher,
+              screen.presentedViewController == nil, screen.drawer?.isOpen != true,
+              let state = modelPanelState() else { return }
+        let model = switcher.context.current()
+        let saves: QuickThinkingSaves
+        if let pending = quickThinkingSaves, pending.key == model.key {
+            saves = pending.saves
+        } else {
+            saves = QuickThinkingSaves()
+            quickThinkingSaves = (model.key, saves)
+        }
+        let floor: () -> CGFloat = { [weak screen] in
+            guard let screen else { return 0 }
+            let composer = screen.composer
+            let tray = composer.topAccessoryHeight > 0 ? composer.topAccessory?.frame.minY : nil
+            let restsOn = min(composer.fieldFrame.minY, composer.editBanner?.frame.minY ?? .infinity, tray ?? .infinity)
+            return composer.frame.minY + restsOn - dp(12)
+        }
+        let actions = QuickThinkingOverlay.Actions(
+            saves: saves,
+            setEffort: { [weak screen, weak self] level in
+                guard switcher.context.current().key == model.key else { return false }
+                let saved = await switcher.setReasoning(level)
+                #if DEBUG
+                if saved { Self.debugSampleEffort = level }
+                #endif
+                screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
+                self?.modelPanel?.refresh()
+                return saved
+            },
+            openFullPanel: { [weak self] in
+                self?.presentModelPanel()
+            },
+            closed: { [weak self] in
+                self?.quickThinking = nil
+            }
+        )
+        AppLog.trace("chatui", "quick thinking opened \(AppLog.tag(logScope)) pinned=\(pinned)")
+        let overlay = QuickThinkingOverlay.present(
+            in: screen.view,
+            under: screen.composer,
+            messageField: screen.composer.textView,
+            state: state,
+            modelId: model.id,
+            pinned: pinned,
+            floor: floor,
+            actions: actions
+        )
+        quickThinking = overlay
+        screen.tuckJumpButton(under: overlay)
     }
 
     #if DEBUG
@@ -860,30 +964,81 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     // MARK: ModelSwitchUI (spec 1x §5)
 
-    func confirmModelChange(_ message: String) async -> Bool {
-        // A sheet still closing (the Models sheet after a pick) would refuse the alert without an error: wait it out.
-        for _ in 0..<40 {
-            guard let top = MenusSheet.top(screen),
-                  top.transitionCoordinator != nil || top.presentedViewController?.isBeingDismissed == true else { break }
-            try? await Task.sleep(for: .milliseconds(50))
+    struct ModelPresentationGate {
+        private var pending = true
+        mutating func begin(cancelled: Bool) -> Bool {
+            defer { pending = false }
+            return pending && !cancelled
         }
-        return await withCheckedContinuation { continuation in
-            // Answered exactly once: by a button, or as Cancel when the alert never showed.
-            // [intents] Or when it went away with no button tapped (a shortcut, a quick action, a tapped notification).
-            let once = AlertAnswer(continuation, unanswered: false)
-            let alert = UIAlertController(title: "Change Model?", message: message.isEmpty ? nil : message, preferredStyle: .alert)
+    }
+
+    /// Weak ownership preserves AlertAnswer's unanswered fallback when UIKit removes the alert.
+    @MainActor final class ModelConfirmation {
+        private var gate = ModelPresentationGate()
+        private weak var alert: UIAlertController?
+        private weak var answer: AlertAnswer<Bool>?
+        private var cancelled = false
+
+        func wait(message: String, configure: (UIAlertController, AlertAnswer<Bool>) -> Void) async -> Bool {
+            let accepted: Bool = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let once = AlertAnswer(continuation, unanswered: false)
+                    let alert = UIAlertController(title: "Change Model?", message: message.isEmpty ? nil : message, preferredStyle: .alert)
+                    self.answer = once
+                    self.alert = alert
+                    guard !cancelled, !Task.isCancelled else { cancel(); return }
+                    configure(alert, once)
+                }
+            } onCancel: {
+                Task { @MainActor in self.cancel() }
+            }
+            return accepted && !Task.isCancelled
+        }
+
+        func begin(cancelled: Bool) -> Bool { gate.begin(cancelled: cancelled || self.cancelled) }
+
+        func cancel() {
+            cancelled = true
+            _ = begin(cancelled: true)
+            answer?.answer(false)
+            guard let alert, let presenter = alert.presentingViewController,
+                  presenter.presentedViewController === alert, alert.presentedViewController == nil,
+                  !alert.isBeingDismissed else { return }
+            alert.dismiss(animated: false)
+        }
+    }
+
+    func confirmModelChange(_ message: String) async -> Bool {
+        guard !Task.isCancelled, let top = MenusSheet.top(screen) else { return false }
+        let request = ModelConfirmation()
+        return await request.wait(message: message) { alert, once in
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in once.answer(false) })
             let change = UIAlertAction(title: "Change Model", style: .default) { _ in once.answer(true) }
             alert.addAction(change)
             alert.preferredAction = change
-            guard let top = MenusSheet.top(screen) else { once.answer(false); return }
-            top.present(alert, animated: true) { [weak alert] in
-                if alert?.presentingViewController == nil { once.answer(false) }
+            // Never time out a visible alert (including while VoiceOver reads it).
+            Task { @MainActor [weak alert] in
+                try? await Task.sleep(for: .seconds(3))
+                if alert?.presentingViewController == nil { request.cancel() }
             }
-            // `present` can drop the alert without calling back (another presentation or dismissal won the race).
-            Task { [weak alert] in
-                try? await Task.sleep(for: .seconds(1))
-                if alert?.presentingViewController == nil { once.answer(false) }
+            let present: @MainActor (Bool) -> Void = { [weak self, weak top] cancelled in
+                guard request.begin(cancelled: cancelled), let top, top === MenusSheet.top(self?.screen),
+                      top.viewIfLoaded?.window != nil, !top.isBeingDismissed, top.presentedViewController == nil else {
+                    once.answer(false)
+                    return
+                }
+                top.present(alert, animated: true)
+            }
+            let closing = top.presentedViewController
+            if let coordinator = closing?.transitionCoordinator ?? top.transitionCoordinator {
+                let registered = coordinator.animate(alongsideTransition: nil) { context in
+                    let cancelled = context.isCancelled
+                    // UIKit clears the presentation relationship after completion callbacks.
+                    Task { @MainActor in present(cancelled) }
+                }
+                if !registered { present(true) }
+            } else {
+                present(closing != nil)
             }
         }
     }
@@ -996,41 +1151,31 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         guard let actions = session as? ChatSessionActions else { return }
         let current = session.title
         let unnamed = Self.isUnnamed(current)
-        let alert = UIAlertController(title: unnamed ? "Name Chat" : "Rename Chat", message: nil, preferredStyle: .alert)
-        var field: UITextField?
-        alert.addTextField { text in
-            text.text = prefill ?? (unnamed ? "" : current)
-            text.placeholder = unnamed ? "Chat Name" : "Untitled Chat"
-            text.autocapitalizationType = .sentences
-            text.autocorrectionType = .yes
-            text.clearButtonMode = .whileEditing
-            text.accessibilityIdentifier = "rename.field"
-            field = text
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        let save = UIAlertAction(title: "Save", style: .default) { [weak self] _ in
-            let typed = field?.text ?? ""
+        let initial = prefill ?? (unnamed ? "" : current)
+        TextPrompt.present(
+            title: unnamed ? "Name Chat" : "Rename Chat",
+            text: initial,
+            placeholder: unnamed ? "Chat Name" : "Untitled Chat",
+            action: "Save",
+            allowBlank: !unnamed,
+            requireChange: false,
+            identifier: "rename.field",
+            selectText: !unnamed && prefill == nil,
+            autocapitalization: .sentences,
+            autocorrection: .yes,
+            isValid: { trimmed in trimmed != current && !(unnamed && Self.isUnnamed(trimmed)) },
+            from: MenusSheet.top(screen)
+        ) { [weak self] typed in
             self?.rename(actions, to: typed)
         }
-        func savable(_ typed: String) -> Bool {
-            let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed != current && !(unnamed && Self.isUnnamed(trimmed))
-        }
-        save.isEnabled = savable(prefill ?? (unnamed ? "" : current))
-        alert.addAction(save)
-        #if targetEnvironment(macCatalyst)
-        alert.preferredAction = save.isEnabled ? save : nil
-        #else
-        alert.preferredAction = save
-        #endif
-        field?.addAction(UIAction { [weak alert] _ in
-            let ok = savable(field?.text ?? "")
-            save.isEnabled = ok
-            #if targetEnvironment(macCatalyst)
-            alert?.preferredAction = ok ? save : nil
-            #endif
-        }, for: .editingChanged)
-        MenusSheet.top(screen)?.present(alert, animated: true)
+    }
+
+    /// Commits a name typed inline in the empty chat's intro (`ChatPlaceholderView`).
+    func renameChat(to typed: String) {
+        guard let actions = session as? ChatSessionActions else { return }
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != session.title, !Self.isUnnamed(trimmed) else { return }
+        rename(actions, to: typed)
     }
 
     private func rename(_ actions: ChatSessionActions, to typed: String) {
@@ -1089,13 +1234,24 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     func presentCommandsSheet() {
         guard let live, let screen else { return }
         screen.stowKeys()
+        let scope = CommandScope(live)
+        let cached = scope.cached(live)
+        var displayed = cached.map(CommandRevision.init)
+        let current: () -> Bool = { [weak live] in
+            guard let live, let displayed, scope == CommandScope(live) else { return false }
+            return scope.cached(live).map(CommandRevision.init) == displayed
+        }
         let loader: (Bool) async throws -> CommandsCatalog = { [weak live] fresh in
             guard let live else { throw CancellationError() }
-            return try await live.loadCommandsCatalog(fresh: fresh)
+            let catalog = try await scope.load(live, fresh: fresh)
+            guard !Task.isCancelled, scope == CommandScope(live) else { throw CancellationError() }
+            displayed = CommandRevision(catalog)
+            return catalog
         }
         // [mac-popups] The Mac gives the caret back to the field after a pick (and after an Esc), as a pop-over does.
         let refocus = DeviceWord.isMac
         let onPick: (SlashCatalog.Row, SlashCatalog.PickAction) -> Void = { [weak self, weak screen, weak live] row, action in
+            guard current() else { return }
             switch action {
             case .send:
                 guard let screen else { return }
@@ -1110,6 +1266,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                     if refocus { screen?.focusComposer() }
                 })
                 alert.addAction(UIAlertAction(title: confirm.button, style: .destructive) { [weak screen] _ in
+                    guard current() else { return }
                     screen?.runCommand(row.command)
                     if refocus { screen?.focusComposer() }
                 })
@@ -1120,15 +1277,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         }
         #if targetEnvironment(macCatalyst)
         // [mac-popups] Owner 2026-10-31: the ☰ opened an iPhone form sheet. On the Mac it is a pop-over hung off the ☰.
-        let panel = MacCommandsPanel(anchor: Self.composerAnchor(screen), clearOf: screen.composer, cached: live.latestCommandsCatalog, isBotChat: live.isBotChat,
+        let panel = MacCommandsPanel(anchor: Self.composerAnchor(screen), clearOf: screen.composer, cached: cached, isBotChat: live.isBotChat,
                                      favorites: CommandFavorites(accountId: live.account.id), loader: loader, onPick: onPick,
                                      onCancel: { [weak screen] in screen?.focusComposer() })
         if let host = MenusSheet.top(screen) { _ = MacPickPanel.present(panel.panel, from: host) }
         #else
-        // This profile's list paints at once when one was read before (then the fresh answer replaces it).
+        // This scope's list paints at once when one was read before (then the fresh answer replaces it).
         let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.commandsButton
         PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or ☰ (Classic)
-        let sheet = CommandsSheetViewController.make(cached: live.latestCommandsCatalog, isBotChat: live.isBotChat,
+        let sheet = CommandsSheetViewController.make(cached: cached, isBotChat: live.isBotChat,
                                                      favorites: CommandFavorites(accountId: live.account.id), loader: loader, onPick: onPick)
         MenusSheet.top(screen)?.present(sheet, animated: true)
         #endif
@@ -1194,6 +1351,16 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             }
             reply.accessibilityIdentifier = "message.reply"
             children.insert(reply, at: 1)
+        }
+        if let live, live.account.isOpenClaw, !message.isPending, message.error == nil, !markdown.isEmpty,
+           let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId, !key.isEmpty {
+            let side = UIAction(title: "Ask in Side Chat", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak live] _ in
+                guard let live else { return }
+                NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: live.client,
+                    userInfo: ["sessionKey": key, "title": live.title, "quote": markdown])
+            }
+            side.accessibilityIdentifier = "message.sideChat"
+            children.insert(side, at: min(2, children.count))
         }
         // [threads] Reply in Thread, in a bot's own chat: the next message starts a thread hung under this one
         // (the way in when the bot is idle; while it works the thread button stands before Send).
@@ -1466,6 +1633,15 @@ extension ChatViewController {
             return UIMenu(title: path, children: [open] + (pin.map { [$0] } ?? []) + [copy])
         }
         var children: [UIMenuElement] = [open]
+        #if targetEnvironment(macCatalyst)
+        if let preview = onOpenPreviewSuggestion, PreviewAddress.restorable(url) {
+            let action = UIAction(title: "Open in HQ Browser", image: UIImage(systemName: "globe")) { _ in
+                preview(url.absoluteString)
+            }
+            action.accessibilityIdentifier = "link.open-preview"
+            children.append(action)
+        }
+        #endif
         if case .page(let page) = LinkTargets.target(url) {
             let safari = UIAction(title: LinkOpener.outsideTitle, image: UIImage(systemName: "safari")) { _ in LinkOpener.openOutside(page) }   // [links-browser]
             safari.accessibilityIdentifier = "link.safari-open"

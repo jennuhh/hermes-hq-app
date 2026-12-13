@@ -29,7 +29,7 @@ internal sealed class CapabilitiesModel
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
 
     public CapabilitiesApi? Api => CapabilitiesServices.Api;
-    public bool ReadOnly => Api?.ReadOnly ?? false;
+    public bool ReadOnly => CapabilitiesServices.ReadOnly;
     public bool IsConnected => CapabilitiesServices.Client?.Rpc.State == Hermes.Core.Rpc.ConnectionState.Open;
     public string BotName => CapabilitiesServices.BotName(Profile);
     public string Query { get; set; } = "";
@@ -787,7 +787,8 @@ internal sealed class CapabilitiesModel
         Notify();
     }
 
-    public List<PluginInfo> ShownPlugins => [.. (Plugins ?? []).Where(p => Matches(p.Name, p.Description, null))];
+    public List<PluginInfo> ShownPlugins => [.. (Plugins ?? []).Where(p => Matches(p.Name, p.Description, null)
+        || (p.Name == GBrainHome.PluginName && GBrainHome.Matches(Trimmed)))];
 
     public async void SetPlugin(PluginInfo plugin, bool enabled)
     {

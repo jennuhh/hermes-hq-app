@@ -101,6 +101,7 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
     private let clock: TalkClock
     let folder: URL
     private let emit: @Sendable (Event) -> Void
+    private let delivery: DispatchQueue?
     private var take: Take?
     private var monitor: BargeMonitor?
     private var utterance: [Int16]?
@@ -115,7 +116,9 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
     /// Samples ever fed: the stall watchdog compares it across two looks.
     private var fed = 0
 
-    init(clock: TalkClock = TalkClock(), folder: URL = TalkCaptureCore.takesFolder, emit: @escaping @Sendable (Event) -> Void) {
+    init(clock: TalkClock = TalkClock(), folder: URL = TalkCaptureCore.takesFolder, delivery: DispatchQueue? = nil,
+         emit: @escaping @Sendable (Event) -> Void) {
+        self.delivery = delivery
         self.clock = clock
         self.folder = folder
         self.emit = emit
@@ -188,11 +191,21 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
         } else {
             preRoll.append(samples)
         }
-        lock.unlock()
-        // [live words] Outside the lock: a listener only queues the samples, but the tap never waits on it.
-        hearing?.feed(samples)
-        write(saves)
-        for event in events { emit(event) }
+        if let delivery {
+            // The tap owns this pointer only until it returns. Queue a small copy
+            // before unlocking so Send Now cannot overtake the last spoken buffer.
+            if let hearing {
+                let chunk = Array(samples)
+                delivery.async { chunk.withUnsafeBufferPointer { hearing.feed($0) } }
+            }
+            enqueue(events, saves: saves, on: delivery)
+            lock.unlock()
+        } else {
+            lock.unlock()
+            hearing?.feed(samples)
+            write(saves)
+            for event in events { emit(event) }
+        }
     }
 
     func beginTake(silenceMs: Int, words: (any LiveWordsListening)? = nil) {
@@ -236,9 +249,14 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
             monitor = nil
             event = .bargeUtterance(finishUtterance(saves: &saves))
         }
-        lock.unlock()
-        write(saves)
-        if let event { emit(event) }
+        if let delivery {
+            if let event { enqueue([event], saves: saves, on: delivery) }
+            lock.unlock()
+        } else {
+            lock.unlock()
+            write(saves)
+            if let event { emit(event) }
+        }
     }
 
     func cancelTake() {
@@ -288,8 +306,13 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
             ended.words = nil
             event = .takeEnded(ended)
         }
-        lock.unlock()
-        if let event { emit(event) }
+        if let delivery {
+            if let event { enqueue([event], saves: saves, on: delivery) }
+            lock.unlock()
+        } else {
+            lock.unlock()
+            if let event { emit(event) }
+        }
     }
 
     func reset() {
@@ -334,6 +357,16 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
         return TalkTake(url: url, ms: Int(utteranceMs), heardSpeech: true, meterFailed: false, words: words)
     }
 
+    /// Production uses one FIFO per capture for speech analysis and WAV delivery.
+    /// The direct core API also supports deterministic synchronous fixtures.
+    private func enqueue(_ events: [Event], saves: [Save], on queue: DispatchQueue) {
+        guard !events.isEmpty || !saves.isEmpty else { return }
+        queue.async { [self] in
+            write(saves)
+            for event in events { emit(event) }
+        }
+    }
+
     /// Called without the lock: each file is new (a fresh UUID), so writes never race.
     private func write(_ saves: [Save]) {
         for item in saves { save(item.samples, to: item.url) }
@@ -370,18 +403,24 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
 
     init(clock: TalkClock) {
         self.clock = clock
-        core = TalkCaptureCore(clock: clock) { [weak self] event in
-            // The main queue keeps the tap's order.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.deliver(event) } }
+        let delivery = DispatchQueue(label: "hq.audio.take", qos: .userInitiated)
+        core = TalkCaptureCore(clock: clock, delivery: delivery) { [weak self] event in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let self { self.deliver(event) }
+                    else { Self.discard(event) }
+                }
+            }
         }
     }
 
+    private static func discard(_ event: TalkCaptureCore.Event) {
+        if case .takeEnded(let take) = event { TalkCaptureCore.discard(take.url); take.words?.cancel() }
+        if case .bargeUtterance(let take?) = event { TalkCaptureCore.discard(take.url); take.words?.cancel() }
+    }
+
     private func deliver(_ event: TalkCaptureCore.Event) {
-        guard !isShutDown else {
-            if case .takeEnded(let take) = event { TalkCaptureCore.discard(take.url); take.words?.cancel() }
-            if case .bargeUtterance(let take?) = event { TalkCaptureCore.discard(take.url); take.words?.cancel() }
-            return
-        }
+        guard !isShutDown else { Self.discard(event); return }
         switch event {
         case .level(let level): onLevel?(level)
         case .takeEnded(let take): onTakeEnded?(take)
@@ -590,7 +629,6 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
 /// The engine, its tap and the reply's player node. Made, driven and stopped only on `AudioWork.queue`.
 nonisolated final class TalkEngineBox: @unchecked Sendable {
     private var engine: AVAudioEngine?
-    private var converter: AVAudioConverter?
     private let hostLock = NSLock()
     private var current: TalkPlaybackHost?
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)
@@ -628,12 +666,12 @@ nonisolated final class TalkEngineBox: @unchecked Sendable {
         guard let target, let converter = AVAudioConverter(from: format, to: target) else {
             throw TalkCaptureError.failed("The microphone’s format can’t be converted.")
         }
-        self.converter = converter
+        let tap = TapConverter(converter: converter, target: target)
         let player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.convert(buffer, into: core)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            tap.convert(buffer, into: core)
         }
         engine.prepare()
         do {
@@ -656,15 +694,30 @@ nonisolated final class TalkEngineBox: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
-        converter = nil
+    }
+}
+
+/// Owned by one serial tap, even when a replacement engine starts up. The core
+/// consumes the samples before returning so the output buffer can be reused.
+private nonisolated final class TapConverter: @unchecked Sendable {
+    private let converter: AVAudioConverter
+    private let target: AVAudioFormat
+    private var output: AVAudioPCMBuffer?
+
+    init(converter: AVAudioConverter, target: AVAudioFormat) {
+        self.converter = converter
+        self.target = target
     }
 
-    /// On the tap's thread.
-    private func convert(_ buffer: AVAudioPCMBuffer, into core: TalkCaptureCore) {
-        guard let converter, let target, buffer.frameLength > 0 else { return }
+    func convert(_ buffer: AVAudioPCMBuffer, into core: TalkCaptureCore) {
+        guard buffer.frameLength > 0 else { return }
         let ratio = target.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+        if (output?.frameCapacity ?? 0) < capacity {
+            output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+        }
+        guard let out = output else { return }
+        out.frameLength = 0
         let once = BufferOnce(buffer)
         var error: NSError?
         let status = converter.convert(to: out, error: &error) { _, state in

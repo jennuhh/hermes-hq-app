@@ -8,6 +8,11 @@ import UIKit
 /// page, PluginPagesMore.swift). What stays here is the shortcut a plugin's row and its Marketplace card open.
 enum PluginPagesSection {
     static func open(_ page: PluginDashboardPage, model: CapabilitiesModel, router: SettingsRouter) {
+        if page.name == PluginCatalogEntry.gbrainPluginName, let home = GBrainHomeController.shortcut(for: model) {
+            Haptics.play(.light)
+            router.push(home)
+            return
+        }
         guard let controller = PluginWebPageController.make(page: page, model: model) else { return }
         Haptics.play(.light)
         AppLog.trace("plugin-pages", "open \(page.name) for \(AppLog.tag(model.profile))")

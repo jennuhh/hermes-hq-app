@@ -196,6 +196,8 @@ nonisolated struct GatewayEvent: Sendable {
     var replayed = false
     /// [authority] The turn this frame belongs to (`execution_generation`, sent by a gateway-hosted Hermes's session authority).
     var generation: Int? = nil
+    /// Authority events may settle a queued input while another turn is still running.
+    var admissionId: String? = nil
 }
 
 /// Structured OpenClaw Protocol v4 error metadata attached to `RPCError` without altering `data` or conforming
@@ -739,6 +741,10 @@ protocol ChatSessionDetails: AnyObject {
 /// A chat whose sends wait in a local queue while a reply runs (spec 04 §6.2 M1). The chat screen shows the queue as a
 /// card above the composer; the live session adopts it.
 protocol ChatQueueing: AnyObject {
+    /// Already accepted by Hermes. These never belong in the local outbox or its drainer.
+    var serverQueuedMessages: [QueuedMessage] { get }
+    var serverQueueHeld: Bool { get }
+    func canDiscardQueued(_ id: String) -> Bool
     /// Oldest first.
     var queuedMessages: [QueuedMessage] { get }
     /// Stop parked the queue: it waits for Send Now or the next send.
@@ -750,7 +756,7 @@ protocol ChatQueueing: AnyObject {
     var isReplyRunning: Bool { get }
     /// Whether Send Now may steer this row into the running reply (text only, no slash command; gateway supports it).
     func canSteer(_ id: String) -> Bool
-    /// Puts this row into the running reply with `session.redirect`; false (the row stays queued) when refused.
+    /// Steer this row into the reply. A refusal leaves it queued. An uncertain delivery may need Check.
     func steerQueued(_ id: String) async -> Bool
     /// The row is going out now (Send Now steering it into the reply): its caption reads "Sending…".
     func isQueuedSending(_ id: String) -> Bool
@@ -770,6 +776,9 @@ protocol ChatQueueing: AnyObject {
 }
 
 extension ChatQueueing {
+    var serverQueuedMessages: [QueuedMessage] { [] }
+    var serverQueueHeld: Bool { false }
+    func canDiscardQueued(_ id: String) -> Bool { true }
     var isReplyRunning: Bool { false }
     func canSteer(_ id: String) -> Bool { false }
     func steerQueued(_ id: String) async -> Bool { false }

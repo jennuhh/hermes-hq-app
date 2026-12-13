@@ -292,7 +292,8 @@ public sealed class NewChatSheetModel
         var last = _last.Project(Bot);
         var words = query.Trim();
         var rows = Projects.OrderBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase)
-            .Where(p => words.Length == 0 || p.Label.Contains(words, StringComparison.CurrentCultureIgnoreCase))
+            .Where(p => words.Length == 0 || p.Label.Contains(words, StringComparison.CurrentCultureIgnoreCase)
+                || ProjectDirectory.Folder(p.Key)?.Contains(words, StringComparison.CurrentCultureIgnoreCase) == true)
             .Select(p => new NewChatRow(p, NewChatLast.Marks(last, p.Key))).ToList();
         var mixed = Projects.Any(p => p.IsFolder);
         string? empty = rows.Count == 0 ? (mixed ? NewChatText.NothingMatches : NewChatText.NoProjectsMatch) : null;

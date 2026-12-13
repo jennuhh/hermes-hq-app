@@ -14,13 +14,61 @@ nonisolated struct SessionProjectEntry: Hashable, Sendable, Identifiable {
     var label: String
     /// [own-folder] New Chat: a folder Hermes found by itself, not a saved project (listed under "In a folder").
     var isFolder = false
+    /// Shortest path ending that distinguishes this name in the account, computed before filtering.
+    var pathSuffix: String? = nil
     var id: String { key }
+    var displayName: String { pathSuffix.map { "\(label) · \($0)" } ?? label }
+
+    func matches(_ query: String) -> Bool {
+        let path = key.hasPrefix("/") || key.hasPrefix("~/") ? key : ""
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { part in
+            label.localizedStandardContains(String(part)) || path.localizedStandardContains(String(part))
+        }
+    }
 }
 
 nonisolated enum SessionProjects {
     /// The key and name of "no project" (the web's `isNoProject` bucket, `B/ui-lists-gates.ts:110-113`).
     static let homeKey = "home"
     static let homeLabel = "Home"
+
+    /// Select whole characters, including composed letters and digits in non-Latin names.
+    static func initials(_ label: String) -> String? {
+        let words = label.split { !$0.isLetter && !$0.isNumber }
+        guard let first = words.first?.first else { return nil }
+        var mark = String(first)
+        if words.count > 1, let next = words[1].first { mark.append(next) }
+        return String(mark.uppercased().prefix(2))
+    }
+
+    /// Compare names as users search them. Retain real path casing, and include the leading slash
+    /// when a complete root is the suffix of another root (e.g. /site and /other/site).
+    static func pathSuffixes(_ entries: [SessionProjectEntry]) -> [String: String] {
+        var byName: [String: Set<String>] = [:]
+        for entry in entries {
+            let name = entry.label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            byName[name, default: []].insert(entry.key)
+        }
+        var result = [String: String]()
+        for keys in byName.values where keys.count > 1 {
+            var counts = [String: Int]()
+            var parts = [String: [String]]()
+            for path in keys where path.hasPrefix("/") || path.hasPrefix("~/") {
+                var tail = ""
+                for part in path.split(separator: "/").reversed() {
+                    tail = tail.isEmpty ? String(part) : "\(part)/\(tail)"
+                    counts[tail, default: 0] += 1
+                    parts[path, default: []].append(tail)
+                }
+                if tail.isEmpty { result[path] = path }
+            }
+            for (path, tails) in parts {
+                result[path] = tails.first { counts[$0] == 1 } ?? path
+            }
+        }
+        return result
+    }
 
     /// A project's key: its folder without a trailing slash (never expanded: the folder is the gateway computer's).
     static func key(_ project: SessionProject, profile: String) -> String {
@@ -42,6 +90,8 @@ nonisolated enum SessionProjects {
                 out.append(SessionProjectEntry(key: key, label: project.label))
             }
         }
+        let suffixes = pathSuffixes(out + [SessionProjectEntry(key: homeKey, label: homeLabel)])
+        for index in out.indices { out[index].pathSuffix = suffixes[out[index].key] }
         return out.sorted { a, b in
             let order = a.label.compare(b.label, options: [.caseInsensitive, .numeric])
             return order == .orderedSame ? a.key < b.key : order == .orderedAscending
@@ -53,6 +103,19 @@ nonisolated enum SessionProjects {
     static func menuEntries(_ projectsByProfile: [String: [SessionProject]], order: [String]) -> [SessionProjectEntry] {
         let entries = entries(projectsByProfile, order: order)
         return entries.isEmpty ? [] : entries + [SessionProjectEntry(key: homeKey, label: homeLabel)]
+    }
+
+    /// A missing total is unknown. Trust a zero only when every participating profile agrees.
+    static func verifiedEmpty(_ projectsByProfile: [String: [SessionProject]], bot: String?) -> Set<String> {
+        var confirmed = Set<String>(), unknownOrOccupied = Set<String>()
+        for (profile, projects) in projectsByProfile where bot == nil || bot == profile {
+            for project in projects {
+                let id = key(project, profile: profile)
+                if project.sessionCount == 0 && project.hasMore != true { confirmed.insert(id) }
+                else { unknownOrOccupied.insert(id) }
+            }
+        }
+        return confirmed.subtracting(unknownOrOccupied)
     }
 
     /// The key of the project that holds a chat's folder (the longest folder match); Home when none does.
@@ -154,13 +217,17 @@ nonisolated enum SessionProjectState: Int, Hashable, Sendable, CaseIterable {
     case working
     case quiet
 
-    /// The states one chat puts its project in.
+    /// One state per chat, including when a pending approval arrives during a running turn.
+    static func primary(_ session: SessionSummary) -> Self {
+        if session.status == .needsInput { return .needsYou }
+        if session.unread { return .ready }
+        if session.isRunning || session.status == .working { return .working }
+        return .quiet
+    }
+
     static func of(_ session: SessionSummary) -> Set<SessionProjectState> {
-        var out = Set<SessionProjectState>()
-        if session.status == .needsInput { out.insert(.needsYou) }
-        if session.unread { out.insert(.ready) }
-        if session.isRunning || session.status == .working { out.insert(.working) }
-        return out
+        let state = primary(session)
+        return state == .quiet ? [] : [state]
     }
 
     /// VoiceOver's word for it; nil when quiet.
@@ -182,6 +249,7 @@ nonisolated struct SessionProjectPill: Hashable, Sendable, Identifiable {
     var id: String { entry.key }
     var key: String { entry.key }
     var label: String { entry.label }
+    var pathSuffix: String? { entry.pathSuffix }
     /// The first of its states in rank order (`quiet` with none).
     var state: SessionProjectState { SessionProjectState.allCases.first(where: states.contains) ?? .quiet }
 
@@ -223,6 +291,8 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var manageSessions = false
     /// OpenClaw gateway currently has coding/worktree sessions with repository metadata (enables Group By › Repo).
     var anyOpenClawRepo = false
+    /// Live counts per `SessionStatus` under the active scope, shown beside each Filter › Status option.
+    var statusCounts: [SessionStatus: Int] = [:]
 }
 
 nonisolated enum SessionFilterWords {
@@ -298,7 +368,7 @@ nonisolated enum SessionFilterWords {
         guard count > 0 else { return nil }
         let picked = countedProjects(state)
         let names = SessionStatus.allCases.filter(state.prefs.statusFilter.contains).map(name)
-            + state.projects.filter { picked.contains($0.key) }.map(\.label)
+            + state.projects.filter { picked.contains($0.key) }.map(\.displayName)
         return names.count == count && count <= 2 ? names.joined(separator: " · ") : "\(count) \(count == 1 ? "Filter" : "Filters")"
     }
 
@@ -328,7 +398,7 @@ nonisolated enum SessionFilterWords {
     /// nil when there are no projects to list (the submenu then holds only New Project…).
     static func projectSubtitle(_ state: SessionFilterState) -> String? {
         guard !state.projects.isEmpty else { return nil }
-        return picked(state.projects.filter { state.prefs.projectFilter.contains($0.key) }.map(\.label))
+        return picked(state.projects.filter { state.prefs.projectFilter.contains($0.key) }.map(\.displayName))
     }
 
     /// Show's checks that are on, in the menu's order: one by its row's own title ("Outside Chats"), two or three by
@@ -503,15 +573,17 @@ nonisolated enum SessionFilterMenuModel {
         let status = SessionFilterNode(
             id: "sessions.filter.status", title: "Status", subtitle: W.statusSubtitle(state), symbol: "circle.dashed",
             kind: .submenu(single: false),
-            children: SessionStatus.allCases.map {
-                check("sessions.filter.status.\($0.rawValue)", W.name($0), prefs.statusFilter.contains($0), .status($0))
+            children: SessionStatus.allCases.map { s in
+                let count = state.statusCounts[s] ?? 0
+                let title = count > 0 ? "\(W.name(s)) (\(count))" : W.name(s)
+                return check("sessions.filter.status.\(s.rawValue)", title, prefs.statusFilter.contains(s), .status(s))
             })
         var filter: [SessionFilterNode] = [status]
         if !state.openClaw {
             let newProject = SessionFilterNode(id: "sessions.filter.project.new", title: "New Project…", symbol: "folder.badge.plus",
                                                kind: .action(.newProject))
             var projectRows = state.projects.enumerated().map { index, entry in
-                check("sessions.filter.project.\(index)", entry.label, prefs.projectFilter.contains(entry.key), .project(entry.key))
+                check("sessions.filter.project.\(index)", entry.displayName, prefs.projectFilter.contains(entry.key), .project(entry.key))
             }
             if projectRows.isEmpty {
                 projectRows = [newProject]

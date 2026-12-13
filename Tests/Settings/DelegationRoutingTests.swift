@@ -786,6 +786,345 @@ struct DelegationRoutingAPITests {
         #expect(installs[1].params["identifier"] == .string(DelegationMode.advancedDelegationRepoSource))
         #expect(installs[1].params["profile"] == "ivy")
     }
+
+    // MARK: - Stress tests: variables, validation, concurrency, rollbacks, presets, ephemeral store flush
+
+    @Test func subagentNumericVariablesValidateRangesUnitsDescriptionsAndReasoningNormalization() {
+        // Every subagent tuning variable has a plain-English description.
+        for key in ["delegation.max_iterations", "delegation.max_concurrent_children",
+                    "delegation.child_timeout_seconds", "delegation.reasoning_effort"] {
+            let desc = ConfigCopy.descriptions[key] ?? ""
+            #expect(!desc.isEmpty, "missing description for \(key)")
+        }
+
+        // Turn limit: whole number 1...1000.
+        for ok in [1.0, 50, 1000] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.max_iterations", value: ok) == nil)
+        }
+        for bad in [0.0, -1, -50, 1.5, 1001, 1e30, .nan, .infinity] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.max_iterations", value: bad) != nil, "should reject \(bad)")
+        }
+
+        // Parallel subagents: whole number 1...50.
+        for ok in [1.0, 3, 50] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.max_concurrent_children", value: ok) == nil)
+        }
+        for bad in [0.0, -2, 2.5, 51, 1e20] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.max_concurrent_children", value: bad) != nil, "should reject \(bad)")
+        }
+
+        // Child timeout: whole number 1...86400.
+        for ok in [1.0, 600, 86_400] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.child_timeout_seconds", value: ok) == nil)
+        }
+        for bad in [0.0, -10, 30.5, 86_401, 1e25] {
+            #expect(ConfigRenderer.numberProblem(key: "delegation.child_timeout_seconds", value: bad) != nil, "should reject \(bad)")
+        }
+
+        // Overflow safety on voice.max_recording_seconds (must not trap on Int conversion).
+        #expect(ConfigRenderer.numberProblem(key: "voice.max_recording_seconds", value: 1e30) != nil)
+
+        // iOS summaries include units for delegation numeric fields.
+        let turns = ConfigFieldModel(key: "delegation.max_iterations", label: "Subagent Turn Limit", description: nil,
+                                     control: .number, value: .number(50), defaultValue: .number(50))
+        let oneTurn = ConfigFieldModel(key: "delegation.max_iterations", label: "Subagent Turn Limit", description: nil,
+                                       control: .number, value: .number(1), defaultValue: .number(50))
+        let parallel = ConfigFieldModel(key: "delegation.max_concurrent_children", label: "Parallel Subagents", description: nil,
+                                        control: .number, value: .number(3), defaultValue: .number(3))
+        let timeout = ConfigFieldModel(key: "delegation.child_timeout_seconds", label: "Subagent Timeout", description: nil,
+                                       control: .number, value: .number(600), defaultValue: .number(600))
+        #expect(ConfigRenderer.summary(turns).contains("turns"))
+        #expect(ConfigRenderer.summary(oneTurn).contains("turn") && !ConfigRenderer.summary(oneTurn).contains("turns"))
+        #expect(ConfigRenderer.summary(parallel).contains("subagents"))
+        #expect(ConfigRenderer.summary(timeout).contains("seconds"))
+
+        // `delegation.reasoning_effort` normalizes false/disabled to none ("Off") and never adds a bogus "False" option.
+        #expect(DelegationMode.normalizedReasoningEffort(.bool(false)) == "none")
+        #expect(DelegationMode.normalizedReasoningEffort(.string("disabled")) == "none")
+        #expect(DelegationMode.normalizedReasoningEffort(.string("HIGH")) == "high")
+        #expect(DelegationMode.normalizedReasoningEffort(.string("")) == "")
+        let schema = ConfigFieldSchema(kind: .string)
+        let falseField = ConfigRenderer.model(key: "delegation.reasoning_effort", schema: schema,
+                                              value: .bool(false), config: .object([:]), defaults: nil)
+        #expect(ConfigRenderer.summary(falseField) == "Off")
+        if case .choice(let options, _, _) = falseField.control {
+            #expect(!options.contains("false"), "normalized false should not create an extra option")
+        } else {
+            Issue.record("expected choice control for delegation.reasoning_effort")
+        }
+    }
+
+    @Test func routeValidationCoversCaseInsensitiveDuplicatesBaseURLCapabilitiesAndDuplicateFallbacks() {
+        var draft = DelegationModelRouteDraft()
+        draft.name = "FAST"
+        draft.description = "Quick work"
+        draft.provider = "anthropic"
+        draft.model = "claude-sonnet-5"
+        #expect(draft.validate(taken: ["fast"])[.name] == .duplicate, "case-insensitive duplicate rejected")
+
+        draft.name = "local"
+        draft.provider = ""
+        for badURL in ["localhost:8080", "ftp://example.com/v1", "javascript:alert(1)", "http://", "https://bad host/v1", "http://ok\n/v1"] {
+            draft.baseURL = badURL
+            #expect(draft.validate(taken: [])[.baseURL] == .invalidBaseURL, "should reject \(badURL)")
+        }
+        for goodURL in ["http://localhost:8080/v1", "https://api.example.com/v1"] {
+            draft.baseURL = goodURL
+            #expect(draft.validate(taken: []).isEmpty, "should accept \(goodURL)")
+        }
+
+        // Duplicate / self fallback checks are case-insensitive on provider.
+        draft.provider = "Anthropic"
+        draft.model = "claude-sonnet-5"
+        draft.fallbackProviders = [DelegationFallback(provider: "openrouter", model: "google/gemini-3-flash")]
+        #expect(draft.matchesPrimary(provider: "anthropic", model: "claude-sonnet-5"))
+        #expect(!draft.matchesPrimary(provider: "anthropic", model: "claude-opus-5"))
+        #expect(draft.hasFallback(provider: "OpenRouter", model: "google/gemini-3-flash"))
+        #expect(!draft.hasFallback(provider: "openrouter", model: "google/gemini-3-pro"))
+
+        // Capability-aware effort and speed tier options preserve existing saved values.
+        let caps = ModelCapabilities(fast: false, reasoning: true, canDisableReasoning: true,
+                                     daybreak: false, ultrafast: false, contextWindow: nil,
+                                     reasoningEfforts: ["low", "high"])
+        #expect(DelegationMode.reasoningEffortOptions(for: caps, current: "") == ["", "none", "low", "high"])
+        #expect(DelegationMode.reasoningEffortOptions(for: caps, current: "xhigh") == ["", "none", "low", "high", "xhigh"])
+        #expect(DelegationMode.serviceTierOptions(for: caps, current: "") == ["", "normal"])
+        #expect(DelegationMode.serviceTierOptions(for: caps, current: "fast") == ["", "normal", "fast"])
+
+        let ultraCaps = ModelCapabilities(fast: true, reasoning: true, canDisableReasoning: false,
+                                          daybreak: true, ultrafast: true, contextWindow: nil, reasoningEfforts: nil)
+        #expect(DelegationMode.serviceTierOptions(for: ultraCaps, current: "") == ["", "normal", "fast", "ultrafast"])
+        #expect(DelegationMode.serviceTierOptions(for: nil, current: "") == ["", "normal", "fast", "ultrafast"])
+
+        // Summary shows configured subagent model in Default mode and detects orphaned direct-endpoint keys.
+        #expect(DelegationRoutingState.summaryFromConfig(["delegation": ["backend": "default", "model": "claude-haiku-4.5", "provider": "anthropic"]])
+                == ModelNames.displayModelName("claude-haiku-4.5", provider: "anthropic"))
+        #expect(DelegationRoutingState.summaryFromConfig(["delegation": ["backend": "default", "base_url": "http://localhost:8080/v1"]]) == "localhost")
+        #expect(DelegationRoutingState.hasDirectEndpoint(in: ["delegation": ["api_key": "sk-•••1234"]]))
+        #expect(DelegationRoutingState.hasDirectEndpoint(in: ["delegation": ["api_mode": "codex_responses"]]))
+        #expect(!DelegationRoutingState.hasDirectEndpoint(in: ["delegation": ["provider": "anthropic", "model": "claude-sonnet-5"]]))
+    }
+
+    @Test func concurrentRouteAndProfileMutationsNeverLoseUpdates() async {
+        let serverMap = Mutex(DelegationModelMap(
+            options: [
+                DelegationModelRoute(name: "fast", description: "Quick", provider: "openrouter", model: "gemini-flash"),
+                DelegationModelRoute(name: "deep", description: "Careful", provider: "anthropic", model: "claude-opus-5"),
+            ],
+            defaultRoute: nil
+        ))
+        let serverProfiles = Mutex(DelegationProfileRoutes(
+            profiles: [DelegationProfileRoute(name: "ivy", description: "")],
+            defaultProfile: nil
+        ))
+
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/config"):
+                return ["delegation": ["backend": "profile_routes"]]
+            case ("GET", "/api/config/schema"):
+                return ["fields": [:]]
+            case ("GET", "/api/config/defaults"):
+                return .object([:])
+            case ("GET", "/api/delegation/routing"):
+                return [
+                    "configured": "profile_routes",
+                    "blocked_reason": .null,
+                    "backends": [
+                        ["name": "default", "label": "Default", "available": true, "builtin": true],
+                        ["name": "model_map", "label": "Model routes", "available": true, "builtin": false],
+                        ["name": "profile_routes", "label": "Profile routes", "available": true, "builtin": false],
+                    ],
+                    "model_map": serverMap.withLock { $0.wireJSON(includeOriginalName: false) },
+                    "profile_routes": serverProfiles.withLock { $0.wireJSON },
+                    "profiles": [], // Intentionally empty to verify fallback to hostProfiles!
+                ]
+            case ("PUT", "/api/delegation/backends/profile_routes"):
+                try await Task.sleep(for: .milliseconds(30))
+                let saved = DelegationProfileRoutes(request.body)
+                serverProfiles.withLock { $0 = saved }
+                return ["ok": true, "profile_routes": saved.wireJSON]
+            case ("PUT", "/api/delegation/backends/model_map"):
+                try await Task.sleep(for: .milliseconds(30))
+                let saved = DelegationModelMap(request.body)
+                serverMap.withLock { $0 = saved }
+                return ["ok": true, "model_map": saved.wireJSON(includeOriginalName: false)]
+            default:
+                return ["ok": true]
+            }
+        }
+
+        let store = GatewayConfigStore(api: GatewaySettingsAPI(client: client))
+        await store.load()
+        let model = SubagentsRoutingModel(store: store, hostProfiles: ["default", "ivy", "wren"])
+        await model.load()
+        #expect(model.state?.profiles == ["default", "ivy", "wren"], "falls back to hostProfiles when server list is empty")
+
+        // Simulate same-tick UI callbacks: blur-commit describing `ivy`, toggling `wren` ON, then making `wren` default.
+        // Because `enqueueProfileRoutes` mutates optimistic state synchronously in strict FIFO call order, all 3 survive!
+        let r1 = model.enqueueProfileRoutes { $0.describing("ivy", description: "Writes code") }
+        let r2 = model.enqueueProfileRoutes { $0.toggling("wren", enabled: true) }
+        let r3 = model.enqueueProfileRoutes { $0.withDefault("wren") }
+        let results = await (r1.value, r2.value, r3.value)
+        #expect(results.0 && results.1 && results.2)
+        #expect(model.state?.profileRoutes.entry("ivy")?.description == "Writes code")
+        #expect(model.state?.profileRoutes.contains("wren") == true)
+        #expect(model.state?.profileRoutes.defaultProfile == "wren")
+        let finalProfiles = serverProfiles.withLock { $0 }
+        #expect(finalProfiles.entry("ivy")?.description == "Writes code")
+        #expect(finalProfiles.contains("wren"))
+        #expect(finalProfiles.defaultProfile == "wren")
+
+        // Rapid same-tick model_map edits: reorder + make default + add third route.
+        let local = DelegationModelRoute(name: "local", description: "Private", model: "qwen3", baseURL: "http://localhost:8080/v1")
+        let m1 = model.enqueueModelMap { $0.moving(from: 1, to: 0) }
+        let m2 = model.enqueueModelMap { $0.withDefault("deep") }
+        let m3 = model.enqueueModelMap { $0.upserting(local, replacing: nil) }
+        let mResults = await (m1.value, m2.value, m3.value)
+        #expect(mResults.0 && mResults.1 && mResults.2)
+        #expect(model.state?.modelMap.options.map(\.name) == ["deep", "fast", "local"])
+        #expect(model.state?.modelMap.defaultRoute == "deep")
+    }
+
+    @Test func failedWriteDoesNotClobberSupersedingWriteAndForcedReloadNeverDropsWhileLoading() async {
+        let serverBackend = Mutex("default")
+        let failFirstPut = Mutex(true)
+        let loadCount = Mutex(0)
+
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/config"):
+                return ["delegation": ["backend": .string(serverBackend.withLock { $0 })]]
+            case ("GET", "/api/config/schema"):
+                return ["fields": [:]]
+            case ("GET", "/api/config/defaults"):
+                return .object([:])
+            case ("GET", "/api/delegation/routing"):
+                let n = loadCount.withLock { $0 += 1; return $0 }
+                if n == 2 { try await Task.sleep(for: .milliseconds(50)) }
+                return [
+                    "configured": .string(serverBackend.withLock { $0 }),
+                    "blocked_reason": .null,
+                    "backends": [
+                        ["name": "default", "label": "Default", "available": true, "builtin": true],
+                        ["name": "model_map", "label": "Model routes", "available": true, "builtin": false],
+                        ["name": "profile_routes", "label": "Profile routes", "available": true, "builtin": false],
+                    ],
+                    "model_map": ["options": [], "default": .null],
+                    "profile_routes": ["profiles": [], "default": .null],
+                    "profiles": ["default"],
+                ]
+            case ("PUT", "/api/delegation/backend"):
+                try await Task.sleep(for: .milliseconds(30))
+                let shouldFail = failFirstPut.withLock { v -> Bool in
+                    let cur = v; v = false; return cur
+                }
+                if shouldFail { throw httpError(500, "Transient error") }
+                let chosen = DelegationMode.normalized(request.body?["backend"]?.string)
+                serverBackend.withLock { $0 = chosen }
+                return ["ok": true, "backend": .string(chosen)]
+            default:
+                return ["ok": true]
+            }
+        }
+
+        let store = GatewayConfigStore(api: GatewaySettingsAPI(client: client))
+        await store.load()
+        let model = SubagentsRoutingModel(store: store)
+        await model.load()
+        #expect(model.state?.configured == "default")
+
+        // First write fails while a second write is already queued behind it: the second write wins cleanly!
+        async let first = model.chooseBackend("model_map")
+        async let second = model.chooseBackend("profile_routes")
+        let (ok1, ok2) = await (first, second)
+        #expect(!ok1)
+        #expect(ok2)
+        #expect(model.state?.configured == "profile_routes", "newer write survived earlier write's failure")
+
+        // Forced reload while another load is already in flight must NOT be dropped.
+        serverBackend.withLock { $0 = "default" }
+        async let slowLoad: Void = model.load(force: true)
+        try? await Task.sleep(for: .milliseconds(10))
+        serverBackend.withLock { $0 = "model_map" }
+        await model.load(force: true)
+        await slowLoad
+        #expect(model.state?.configured == "model_map", "forced load waited and read fresh server state")
+    }
+
+    @Test func presetOkFalseRefusalPreservesExistingPresetsAndRejectsDuplicateRename() async {
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/delegation/routing"):
+                return [
+                    "configured": "model_map",
+                    "blocked_reason": .null,
+                    "backends": [
+                        ["name": "default", "label": "Default", "available": true, "builtin": true],
+                        ["name": "model_map", "label": "Model routes", "available": true, "builtin": false],
+                    ],
+                    "model_map": ["options": [], "default": .null],
+                    "profile_routes": ["profiles": [], "default": .null],
+                    "profiles": ["default"],
+                ]
+            case ("GET", "/api/plugins/advanced-delegation/presets"):
+                return ["names": ["work", "travel"], "active": "work"]
+            case ("POST", "/api/plugins/advanced-delegation/presets"):
+                return ["ok": false, "error": "Preset already exists"]
+            default:
+                return ["ok": true]
+            }
+        }
+
+        let store = GatewayConfigStore(api: GatewaySettingsAPI(client: client))
+        let model = SubagentsRoutingModel(store: store)
+        await model.load()
+        await model.loadPresets()
+        #expect(model.presets?.names == ["work", "travel"])
+
+        // HTTP 200 with ok:false must surface the error and NOT wipe existing presets!
+        let saved = await model.savePreset("work")
+        #expect(!saved)
+        #expect(model.presetError == "Preset already exists")
+        #expect(model.presets?.names == ["work", "travel"], "refusal must not wipe existing presets")
+
+        // Client-side duplicate rename check fails immediately without sending a POST.
+        let postsBefore = client.log.filter { $0.method == "POST" }.count
+        let renamed = await model.renamePreset(from: "travel", to: "work")
+        #expect(!renamed)
+        #expect(model.presetError?.contains("work") == true)
+        #expect(client.log.filter { $0.method == "POST" }.count == postsBefore)
+    }
+
+    @Test func ephemeralBotConfigStorePreservesEditOnDisappearOrBotSwitch() async throws {
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/config"):
+                return ["delegation": ["max_iterations": 50]]
+            case ("GET", "/api/config/schema"):
+                return ["fields": ["delegation.max_iterations": ["type": "number"]]]
+            case ("GET", "/api/config/defaults"):
+                return .object([:])
+            default:
+                return ["ok": true]
+            }
+        }
+
+        // Simulate a non-default bot's ephemeral store being dropped immediately after `set` (debounced) or `setAndFlush`.
+        do {
+            let ephemeral = GatewayConfigStore(api: GatewaySettingsAPI(client: client, profile: "ivy"))
+            ephemeral.debounce = .milliseconds(30)
+            await ephemeral.load()
+            ephemeral.set("delegation.max_iterations", 80)
+        }
+        // `ephemeral` is now out of scope; its pending debounce must still survive and land on the gateway!
+        for _ in 0..<100 where !client.log.contains(where: { $0.method == "PUT" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let put = try #require(client.log.first { $0.method == "PUT" && $0.path == "/api/config" })
+        #expect(put.query["profile"] == "ivy")
+        #expect(put.body == ["config": ["delegation": ["max_iterations": 80]]])
+    }
 }
 
 private nonisolated final class DelegationPluginFakeClient: GatewayClient, Sendable {

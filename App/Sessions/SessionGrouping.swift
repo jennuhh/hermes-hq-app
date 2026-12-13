@@ -30,6 +30,10 @@ nonisolated struct SessionGroup: Hashable, Sendable {
     var waiting = false
     /// [manual-order] A favorite project's group (first under Group By Project; its header shows a star).
     var favorite = false
+    /// Distinguishes equal display names even in a filtered directory.
+    var pathSuffix: String? = nil
+    /// No recent rows alone cannot establish that a project has never held chats.
+    var verifiedEmpty = false
     /// [sessions-layout] A project's summary row: its newest chat's title (`newest` is that chat's time) and the bots
     /// its chats belong to, the one with the newest chat first. Filled while it is folded too.
     var latestTitle: String? = nil
@@ -53,6 +57,7 @@ nonisolated struct SessionGroup: Hashable, Sendable {
     var busy = 0
     /// Highest-priority chat in a project row for its compact 2-line live digest (1-tap jump straight into the chat).
     var digestKey: String? = nil
+    var digestDate: Date? = nil
     var digestTitle: String? = nil
     var digestSubtitle: String? = nil
     var digestProfile: String? = nil

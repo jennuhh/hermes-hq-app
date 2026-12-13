@@ -6,6 +6,7 @@
 import Observation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class EnvKeysModel {
@@ -102,11 +103,12 @@ final class EnvKeysModel {
             do {
                 try await store.save(key, value)
                 AppLog.trace("settings", "key saved (store) in \(AppLog.ms(since: start)) ms")
-                failure = nil; await load(); return true
+                failure = nil; lastAction = nil; await load(); return true
             } catch {
                 AppLog.note("settings", "key save (store) failed after \(AppLog.ms(since: start)) ms: \(type(of: error))")
                 failure = SettingsErrorText.save(error)
-                lastAction = { [weak self] in _ = await self?.save(key, value) }
+                // Never capture plaintext secret values in retry closures.
+                lastAction = nil
                 return false
             }
         }
@@ -122,12 +124,14 @@ final class EnvKeysModel {
             revealed[key] = plain ? value : nil
             Self.plainValues[Self.memoKey(key, api: api)] = plain ? value : nil
             failure = nil
+            lastAction = nil
             await load()
             return true
         } catch {
             AppLog.note("settings", "key save failed after \(AppLog.ms(since: start)) ms: \(type(of: error))")
             failure = SettingsErrorText.save(error)
-            lastAction = { [weak self] in _ = await self?.save(key, value) }
+            // Never capture plaintext secret values in retry closures.
+            lastAction = nil
             return false
         }
     }
@@ -527,7 +531,10 @@ struct EnvKeyEditor: View {
                             .textSelection(.enabled)
                             .accessibilityIdentifier("env-editor.value")
                         Button("Copy") {
-                            UIPasteboard.general.string = value
+                            UIPasteboard.general.setItems(
+                                [[UTType.plainText.identifier: value]],
+                                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)]
+                            )
                             Haptics.play(.success)
                         }
                         Button("Hide") { model.revealed[key] = nil }
@@ -608,7 +615,13 @@ struct EnvKeyEditor: View {
         .onChange(of: draft) { _, _ in saved = false }
         .environment(\.openURL, LinkOpener.openURLAction)   // [links-browser]
         .task { if !model.loaded { await model.load() } }
-        .onDisappear { draft = "" }
+        .onDisappear {
+            draft = ""
+            if info.isPassword { model.revealed[key] = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            if info.isPassword { model.revealed[key] = nil }
+        }
     }
 }
 

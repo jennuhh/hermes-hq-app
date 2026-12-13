@@ -173,11 +173,28 @@ final class ConnectorPageModel {
         }
     }
 
+    var confirmedEnabled: Bool {
+        server?.enabled == true && !parent.mcpToggling.contains(name)
+    }
+
+    @ObservationIgnored private var probeGeneration = 0
+    @ObservationIgnored private var probeTask: Task<Void, Never>?
+
+    private(set) var desiredEnabled: Bool?
+    @ObservationIgnored private var active = true
+    @ObservationIgnored private var appearance = 0
+
     func appear() {
+        active = true
+        appearance &+= 1
+        let generation = appearance
         Task {
+            guard generation == appearance else { return }
             await readLevels()
+            guard !Task.isCancelled, generation == appearance else { return }
             await readEntry()
-            if toolsState == .idle { await readTools() }
+            guard !Task.isCancelled, generation == appearance else { return }
+            if confirmedEnabled && toolsState == .idle { await readTools() }
         }
     }
 
@@ -187,23 +204,46 @@ final class ConnectorPageModel {
         if UserDefaults.standard.bool(forKey: "HQDebugToolLevels") { levels = true; return }
         #endif
         guard let store, !isPlugin else { return }
+        let generation = appearance
         let answer = await store.addOnToolLevels()
+        guard !Task.isCancelled, generation == appearance else { return }
         levels = answer.enforced
         levelsCanAsk = answer.asks
         if !answer.enforced { permissionFilter = nil }
     }
 
-    func disappear() { signIn?.cancel() }
+    func disappear() {
+        active = false
+        appearance &+= 1
+        invalidateProbe()
+        cancelSignIn()
+    }
+
+    private func invalidateProbe() {
+        probeGeneration &+= 1
+        probeTask?.cancel()
+        if toolsState == .reading { toolsState = .idle }
+        probeTask = nil
+    }
+
+    private func cancelSignIn() {
+        signIn?.cancel()
+        signIn = nil
+        signingIn = false
+    }
 
     func readEntry() async {
+        let generation = appearance
         guard let store, !isPlugin else { entryRead = true; return }
         do {
             let value = try await store.mcpEntry(name, profile: profile)
+            guard !Task.isCancelled, generation == appearance else { return }
             entry = value
             redacted = value.map(McpToolFilter.looksRedacted) ?? false
             entryRead = true
             applyRules()
         } catch {
+            guard !Task.isCancelled, generation == appearance else { return }
             entryRead = true
         }
     }
@@ -221,12 +261,26 @@ final class ConnectorPageModel {
         }
     }
 
-    func readTools() async {
-        guard let store, let server, server.enabled, status != .needsAuth else { return }
+    func readTools(refresh: Bool = false) async {
+        guard !Task.isCancelled, active, let store, confirmedEnabled, !signingIn,
+              refresh || status != .needsAuth, toolsState != .reading else { return }
+        let generation = probeGeneration
         toolsState = .reading
+        let task = Task { await self.probe(store, generation: generation, refresh: refresh) }
+        probeTask = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if generation == probeGeneration {
+            probeTask = nil
+            if toolsState == .reading { toolsState = .idle }
+        }
+    }
+
+    private func probe(_ store: CapabilitiesStore, generation: Int, refresh: Bool) async {
+        guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
         let start = ContinuousClock.now
         do {
-            let probe = try await store.mcpTest(name, profile: profile)
+            let probe = try await store.mcpTest(name, profile: profile, refresh: refresh)
+            guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
             if probe.needsSignIn {
                 needsAuthProbe = true; toolsState = .idle
                 AppLog.trace("connect", "connector \(name) probe: needs auth")
@@ -246,6 +300,7 @@ final class ConnectorPageModel {
                 AppLog.note("connect", "connector \(name) probe failed in \(AppLog.ms(since: start)) ms: \(probe.error ?? "")")
             }
         } catch {
+            guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
             probeError = CapabilitiesStore.detail(error)
             toolsState = .failed
             AppLog.note("connect", "connector \(name) probe errored after \(AppLog.ms(since: start)) ms: \(probeError ?? "")")
@@ -256,46 +311,86 @@ final class ConnectorPageModel {
     func check() {
         guard !checking else { return }
         checking = true
+        let generation = probeGeneration
         Task {
             defer { checking = false }
+            guard generation == probeGeneration else { return }
             await readTools()
+            guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
             await parent.reloadServers()
         }
     }
 
+    // Keep the switch responsive, but serialize writes. Only the final acknowledged
+    // state can start discovery, even if SwiftUI never rendered the intermediate off.
     func setEnabled(_ on: Bool) {
-        guard let server else { return }
-        parent.setMcp(server, enabled: on)
-        if on {
-            Task {
-                try? await Task.sleep(for: .seconds(1))
-                await readTools()
-            }
-        } else {
+        guard let server, let service = parent.service, !isPlugin, !readOnly,
+              desiredEnabled != nil || !parent.mcpToggling.contains(name) else { return }
+        Haptics.play(.selection)
+        let writing = desiredEnabled != nil
+        desiredEnabled = on
+        invalidateProbe()
+        cancelSignIn()
+        if !on {
+            ServerIssues.shared.clear(profile: profile, name: name)
             tools = []; toolsState = .idle; needsAuthProbe = false
+        }
+        guard !writing else { return }
+        parent.mcpToggling.insert(name)
+        Task {
+            while let target = desiredEnabled, parent.profile == profile {
+                do {
+                    try await service.setMcp(name, enabled: target, profile: profile)
+                    if parent.profile == profile, let index = parent.servers?.firstIndex(where: { $0.name == name }) {
+                        parent.servers?[index].enabled = target
+                    }
+                } catch {
+                    guard desiredEnabled == target else { continue }
+                    if active, parent.profile == profile {
+                        FailureAlert.present(title: "Couldn’t Change \(name)", reason: CapabilitiesStore.detail(error),
+                                             detail: "\(error)", from: presenter) { [weak self] in self?.setEnabled(target) }
+                    }
+                    break
+                }
+                guard desiredEnabled == target, parent.profile == profile else { continue }
+                await parent.reloadServers()
+                if desiredEnabled == target { break }
+            }
+            desiredEnabled = nil
+            parent.mcpToggling.remove(name)
+            if active, confirmedEnabled, toolsState == .idle { await readTools() }
         }
     }
 
     func startSignIn() {
-        guard let store, !signingIn else { return }
+        guard let store, confirmedEnabled, !signingIn else { return }
         signingIn = true
         let flow = McpSignIn(store: store)
         signIn = flow
         let start = ContinuousClock.now
         AppLog.trace("connect", "connector \(name) sign-in started")
         Task {
+            guard signIn === flow else { return }
+            guard confirmedEnabled else { cancelSignIn(); return }
             let outcome = await flow.run(server: name, profile: profile, serverURL: server?.url, window: presenter?.view.window)
-            signingIn = false
-            signIn = nil
+            guard signIn === flow else { return }
+            defer { if signIn === flow { cancelSignIn() } }
+            guard !Task.isCancelled, confirmedEnabled else { return }
             switch outcome {
             case .signedIn:
                 AppLog.trace("connect", "connector \(name) sign-in ok in \(AppLog.ms(since: start)) ms")
                 Haptics.play(.success)
                 needsAuthProbe = false
                 ServerIssues.shared.clear(profile: profile, name: name)
+                invalidateProbe()
+                toolsState = .idle
+                let generation = probeGeneration
                 await store.reloadMcp()
+                guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
                 await parent.reloadServers()
-                await readTools()
+                guard !Task.isCancelled, generation == probeGeneration, confirmedEnabled else { return }
+                cancelSignIn()
+                await readTools(refresh: true)
             case .cancelled:
                 AppLog.trace("connect", "connector \(name) sign-in cancelled after \(AppLog.ms(since: start)) ms")
             case .failed(let reason):
@@ -573,8 +668,8 @@ struct ConnectorPageView: View {
                 status(server)
                 if !page.readOnly, !page.isPlugin {
                     Section {
-                        Toggle("On for \(page.bot)", isOn: Binding(get: { server.enabled }, set: { page.setEnabled($0) }))
-                            .disabled(page.parent.mcpToggling.contains(server.name))
+                        Toggle("On for \(page.bot)", isOn: Binding(get: { page.desiredEnabled ?? server.enabled }, set: { page.setEnabled($0) }))
+                            .disabled(page.desiredEnabled == nil && page.parent.mcpToggling.contains(server.name))
                             .accessibilityIdentifier("connector-page-switch")
                     }
                 }

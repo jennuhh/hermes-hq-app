@@ -65,6 +65,30 @@ nonisolated struct BotPhotoIndexFile: Codable, Sendable {
 nonisolated final class BotPhotoDisk: @unchecked Sendable {
     static let shared = BotPhotoDisk()
     private let queue = DispatchQueue(label: "hermeshq.bot-photos", qos: .utility)
+    private let indexLock = NSLock()
+    private var pendingIndexes: [URL: UUID] = [:]
+
+    /// Coalesce pending snapshots on the serial file queue. Encoding belongs to
+    /// that queue too, so a roster burst cannot stall the main actor.
+    func writeIndex(_ file: BotPhotoIndexFile, to url: URL) {
+        let token = UUID()
+        indexLock.withLock { pendingIndexes[url] = token }
+        queue.async { [self] in
+            let latest = indexLock.withLock {
+                guard pendingIndexes[url] == token else { return false }
+                pendingIndexes[url] = nil
+                return true
+            }
+            guard latest else { return }
+            do {
+                let data = try JSONEncoder().encode(file)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                AppLog.swallowed("store", "write bot photo index", error)
+            }
+        }
+    }
 
     func write(_ data: Data, to url: URL) {
         queue.async {
@@ -165,6 +189,7 @@ final class BotPhotoStore {
     private var fetching: String?
     private var lastFetchEnded: ContinuousClock.Instant?
     private var connected = false
+    private var unverified: Set<String> = []
     private var active = true
     private var started = false
     private var statesTask: Task<Void, Never>?
@@ -185,10 +210,8 @@ final class BotPhotoStore {
         if let file = RosterDisk.read(BotPhotoIndexFile.self, from: indexURL) {
             order = file.order
             supportsAssets = file.assets ?? false
-            // A photo whose file is gone has nothing to draw: forget the verdict so it is fetched again.
-            entries = file.entries.filter { name, entry in
-                entry.verdict != .photo || FileManager.default.fileExists(atPath: Self.fileURL(folder, name).path)
-            }
+            entries = file.entries
+            unverified = Set(file.entries.compactMap { $0.value.verdict == .photo ? $0.key : nil })
         }
         rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         disk.prune(cacheDirectory, current: folder, keep: 3)
@@ -228,7 +251,14 @@ final class BotPhotoStore {
         return nil
     }
 
-    func hasPhoto(_ profile: String) -> Bool { entries[profile]?.verdict == .photo }
+    func hasPhoto(_ profile: String) -> Bool {
+        guard entries[profile]?.verdict == .photo else { return false }
+        if unverified.remove(profile) != nil, !FileManager.default.fileExists(atPath: Self.fileURL(folder, profile).path) {
+            discardUnreadable(profile)
+            return false
+        }
+        return true
+    }
 
     /// A photo's fingerprint (nil when the head wins).
     func fingerprint(for profile: String) -> String? {
@@ -303,6 +333,7 @@ final class BotPhotoStore {
         let had = entries.filter { $0.value.verdict == .photo }.map(\.key)
         for name in Set(entries.keys).union(rows.keys) { bump(name) }
         entries = [:]
+        unverified = []
         rows = [:]
         pending = [:]
         exhausted = []
@@ -412,7 +443,8 @@ final class BotPhotoStore {
             }
             guard fetching != name else { continue }
             if let entry = entries[name] {
-                if entry.bots != pair.bots || entry.head != pair.head {
+                let avatarChanged = profile.raw["avatar_fingerprint"]?.string.map { $0 != entry.fingerprint } ?? false
+                if avatarChanged || entry.bots != pair.bots || entry.head != pair.head {
                     pending[name] = Pending(due: now + timing.revisionDelay, reason: .revision)
                 }
             } else if !exhausted.contains(name) {
@@ -619,11 +651,12 @@ final class BotPhotoStore {
         let old = entries[name]
         let entry = BotPhotoEntry(verdict: classified.verdict, fingerprint: classified.fingerprint, bots: pair.bots, head: pair.head,
                                   at: Date().timeIntervalSince1970, w: classified.width, h: classified.height)
+        let previouslyUnchecked = unverified.remove(name) != nil
         entries[name] = entry
         let url = Self.fileURL(folder, name)
         let same = old?.verdict == entry.verdict && old?.fingerprint == entry.fingerprint
         if classified.verdict == .photo, let png = classified.png {
-            if !same { disk.write(png, to: url) }
+            if !same || previouslyUnchecked { disk.write(png, to: url) }
         } else if old?.verdict == .photo {
             disk.remove(url)
         }
@@ -632,8 +665,7 @@ final class BotPhotoStore {
     }
 
     private func saveIndex() {
-        guard let data = try? JSONEncoder().encode(BotPhotoIndexFile(entries: entries, order: order, assets: supportsAssets)) else { return }
-        disk.write(data, to: indexURL)
+        disk.writeIndex(BotPhotoIndexFile(entries: entries, order: order, assets: supportsAssets), to: indexURL)
     }
 
     /// Decoding and downsampling happen off the main actor.

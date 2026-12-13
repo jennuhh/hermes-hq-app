@@ -47,6 +47,8 @@ public sealed record ChatMessage(string Id, Role Role, IReadOnlyList<ChatPart> P
     // Reactions: Tapbacks from every row folded in (HermesKit ChatMessage.reactions); ReactionRow: the row holding the
     // words, where a new reaction goes (reactionRow / reactionTarget).
     public string Text => string.Concat(Parts.OfType<TextPart>().Select(p => p.Text));
+    /// The chat still has this follow-up and will deliver it automatically.
+    public bool WaitingForReply { get; init; }
     /// [groups] Another bot's or a room member's name and face on this bubble (ChatMessage.sender; rooms and
     /// deliveries, docs/spec/3x-groups.md §3.4). Null: you, or the chat's own bot.
     public Hermes.Core.Groups.ChatSender? Sender { get; init; }

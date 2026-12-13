@@ -1,6 +1,9 @@
 using Hermes.Core.Chat;
 using Hermes.Core.Model;
+using HermesHQ.Features.Composer;
 using HermesHQ.Services;
+using Microsoft.UI.Input;
+using Windows.UI.Core;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -119,6 +122,10 @@ public static class ThreadWindow
         };
         root.Children.Add(scroll);
 
+        var queue = new QueueCard(session.Outgoing, () => session.Busy);
+        Grid.SetRow(queue.View, 1);
+        root.Children.Add(queue.View);
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var composerRow = new Grid { ColumnSpacing = 8 };
         composerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         composerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -135,12 +142,20 @@ public static class ThreadWindow
         Grid.SetColumn(sendBtn, 1);
         composerRow.Children.Add(input);
         composerRow.Children.Add(sendBtn);
-        Grid.SetRow(composerRow, 1);
+        Grid.SetRow(composerRow, 2);
         root.Children.Add(composerRow);
+
+        void UpdateSend()
+        {
+            var empty = string.IsNullOrWhiteSpace(input.Text);
+            sendBtn.Content = session.Busy && empty ? "Stop" : "Send";
+            sendBtn.IsEnabled = session.Busy || !empty;
+        }
 
         void Render()
         {
             var wasNearBottom = scroll.ScrollableHeight <= 1 || scroll.VerticalOffset >= scroll.ScrollableHeight - 60;
+            queue.Update();
             UiTree.ClearPanel(list);
             var messages = session.Messages;
             if (messages.Count == 0 && !session.Busy)
@@ -173,7 +188,7 @@ public static class ThreadWindow
                     });
                     continue;
                 }
-                var bodyText = text.Length > 0 ? text : (msg.Error ?? "");
+                var bodyText = msg.Error == null ? text : $"{text}\n{msg.Error}".Trim();
                 UIElement content;
                 if (!isUser && bodyText.Length > 0)
                 {
@@ -218,33 +233,42 @@ public static class ThreadWindow
                 });
                 list.Children.Add(working);
             }
-            sendBtn.Content = session.Busy ? "Stop" : "Send";
+            UpdateSend();
             if (wasNearBottom) scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
         }
 
-        void DoSendOrStop()
+        void Send()
         {
-            if (session.Busy)
-            {
-                _ = session.StopAsync();
-                return;
-            }
             var text = input.Text.Trim();
             if (text.Length == 0) return;
             input.Text = "";
-            _ = session.SendAsync(text);
+            session.Outgoing.Send(text);
         }
 
-        sendBtn.Click += (_, _) => DoSendOrStop();
-        input.KeyDown += (_, e) =>
+        input.TextChanged += (_, _) => UpdateSend();
+        sendBtn.ContextRequested += (_, e) => e.Handled = SendModeMenu.Show(sendBtn, session, input.Text, Send);
+        sendBtn.Click += (_, _) =>
         {
-            if (e.Key == VirtualKey.Enter) { DoSendOrStop(); e.Handled = true; }
+            if (session.Busy && string.IsNullOrWhiteSpace(input.Text)) _ = session.StopAsync();
+            else Send();
+        };
+        input.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Enter) return;
+            e.Handled = true;
+            if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down))
+                session.Outgoing.WithAlternateSend(Send);
+            else Send();
         };
 
         void OnChanged() => ui.TryEnqueue(Render);
+        void OnReturned(string draft, string reason) => ui.TryEnqueue(() =>
+            input.Text = ChatSession.ReturnedDraft(input.Text, draft));
 
         session.Observing = true;
         session.Changed += OnChanged;
+        session.Outgoing.Changed += OnChanged;
+        session.DraftReturned += OnReturned;
         Render();
 
         var dialog = new ContentDialog
@@ -262,6 +286,8 @@ public static class ThreadWindow
         finally
         {
             session.Changed -= OnChanged;
+            session.Outgoing.Changed -= OnChanged;
+            session.DraftReturned -= OnReturned;
             session.Observing = false;
             UiTree.DeactivateProgressRings(list);
             onClosed?.Invoke();

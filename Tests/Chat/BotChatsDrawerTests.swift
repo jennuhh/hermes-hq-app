@@ -59,6 +59,88 @@ struct BotChatsDrawerTests {
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 0) == "No other chats yet")
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 1) == "1 other chat")
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 7) == "7 other chats")
+        #expect(BotChatsDrawerRules.subtitle(otherChatCount: 0, projectCount: 1) == "1 project")
+        #expect(BotChatsDrawerRules.subtitle(otherChatCount: 1, projectCount: 2) == "1 chat · 2 projects")
+    }
+
+    @MainActor private func projectStore() -> SessionStore {
+        let store = SessionStore(client: BotsFakeGatewayClient(), account: .botsTestAccount,
+                                 cacheDirectory: BotsTest.tempDirectory(), timing: .fast, autoStart: false)
+        let site = SessionProject(id: "site", label: "Website", root: "/w/site", paths: ["/w/site", "/w/lane"])
+        let shared = SessionProject(id: "other", label: "Site", root: "/w/site/", paths: ["/w/site"])
+        let book = SessionProject(id: "book", label: "Book", root: "/w/book", paths: ["/w/book"])
+        store.projectsByProfile = ["otto": [site], "ivy": [shared], "default": [book]]
+        return store
+    }
+
+    @Test("A shared folder is listed once for each holder, even without a default bot or recent chats")
+    @MainActor func projectMembership() {
+        let store = projectStore()
+        store.setBotFilter("default")
+        func projects(_ profile: String) -> [String] {
+            BotChatProject.list(for: profile, store: store, sessions: [], hidden: [], order: ["otto", "ivy"]).map(\.entry.label)
+        }
+        #expect(projects("otto") == ["Website"])
+        #expect(projects("ivy") == ["Website"])
+        #expect(projects("wren").isEmpty)
+        #expect(projects("") == ["Book"])
+        #expect(BotChatProject.startFolder("/w/site", profile: "otto", store: store) == "/w/site")
+        #expect(BotChatProject.startFolder("/w/site", profile: "ivy", store: store) == "/w/site/")
+        store.setProjectBotChoice("/w/site", "wren")
+        #expect(projects("wren") == ["Website"])
+        #expect(BotChatProject.startFolder("/w/site", profile: "wren", store: store) == nil)
+        #expect(projects("ivy") == ["Website"])
+        store.setProjectBotChoice("/w/site", ProjectDefaultBot.ask)
+        #expect(projects("wren").isEmpty)
+        #expect(projects("otto") == ["Website"])
+        #expect(projects("ivy") == ["Website"])
+        store.setArchivedProject("/w/site", true)
+        #expect(projects("ivy").isEmpty)
+        #expect(BotChatProject.startFolder("/w/site", profile: "ivy", store: store) == nil)
+        #expect(store.botFilter == "default")
+    }
+
+    @Test("A bot's projects respect favorites and the saved project order, even when empty")
+    @MainActor func projectOrder() {
+        let store = projectStore()
+        store.projectsByProfile["otto", default: []].append(
+            SessionProject(id: "app", label: "App", root: "/w/app", paths: ["/w/app"]))
+        func projects() -> [BotChatProject] {
+            BotChatProject.list(for: "otto", store: store, sessions: [], hidden: [], order: ["otto", "ivy"])
+        }
+        #expect(projects().map(\.entry.label) == ["App", "Website"])
+        #expect(projects().map(\.summary) == ["0 chats", "0 chats · 2 bots"])
+        store.setFavoriteProject("/w/site", true)
+        #expect(projects().map(\.entry.label) == ["Website", "App"])
+        store.setProjectPillOrder(["/w/app", "/w/book", "/w/site"])
+        #expect(projects().map(\.entry.label) == ["App", "Website"])
+    }
+
+    @Test("Project chats span bots and worktrees while hidden and archived rows never establish membership")
+    @MainActor func projectChats() throws {
+        let store = projectStore()
+        store.setProjectKept("/w/site", true)
+        func chat(_ id: String, _ profile: String, cwd: String = "/w/site", source: String = "desktop",
+                  archived: Bool = false, at: Double = 1) -> SessionSummary {
+            SessionSummary(id: id, profile: profile, title: id, preview: nil, lastActive: Date(timeIntervalSince1970: at),
+                           source: source, unread: false, isRunning: false, archived: archived, cwd: cwd)
+        }
+        let mine = chat("a", "otto")
+        let shared = chat("a", "ivy", at: 2)
+        let lane = chat("c", "wren", cwd: "/w/lane/subfolder", at: 3)
+        let rows = [mine, shared, lane, chat("tile", "juno"), chat("run", "juno", source: "tool"),
+                    chat("Task: Example", "juno"), chat("old", "juno", archived: true),
+                    chat("elsewhere", "juno", cwd: "/w/site-other"), chat("home", "otto", cwd: "/")]
+        func projects(_ profile: String) -> [BotChatProject] {
+            BotChatProject.list(for: profile, store: store, sessions: rows, hidden: ["tile"], order: ["otto", "ivy"])
+        }
+        #expect(projects("juno").isEmpty)
+        let project = try #require(projects("wren").first)
+        #expect(project.entry.key == "/w/site")
+        #expect(project.chats == [lane, shared, mine])
+        #expect(project.summary == "3 chats · 3 bots")
+        #expect(projects("otto") == [project])
+        #expect(SessionListPipeline.isKeptAway(mine, kept: store.keptProjects, projectsByProfile: store.projectsByProfile))
     }
 
     @Test("The panel slides edge-to-edge full-screen and its frame maps back to the same progress")

@@ -30,6 +30,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Signposts.begin(.launch, "Launch")             // [diagnostics] §10: ends where the launch screen lets go
+        SendWhileBusy.prepareForLaunch(returningUser: OnboardingGate.signedInBefore)
         DeviceWord.name = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"   // [m9/ipad] before any wording is read
         #if targetEnvironment(macCatalyst)
         DeviceWord.name = "Mac"                           // [mac] the iPad idiom, but not an iPad
@@ -98,13 +99,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let delay = max(1, UserDefaults.standard.double(forKey: "HQCrashTestDelay"))
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { DiagnosticsDebug.runawayMainThread() }
         }
-        #endif
         // Launch timing (`-HQLaunchTime`): the wall clock when app code first runs, to measure the time before it.
         if ProcessInfo.processInfo.arguments.contains("-HQLaunchTime") {
             print(String(format: "[Launch] didFinishLaunching %.3f", Date().timeIntervalSince1970))
             // [intents] A5: the time before app code runs, from the kernel's own start time for this process.
             if let ms = LaunchClock.millisecondsSinceProcessStart() { print(String(format: "[Launch] preMain %.1f ms", ms)) }
         }
+        #endif
         // [diagnostics] §2.3 "App launch": the process's start to the end of this method.
         StartupTimings.shared.record("native.loaded", from: StartupTimings.shared.processStart)
         return true
@@ -329,6 +330,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         launchedFromExternalSource = connectionOptions.notificationResponse != nil
             || !connectionOptions.urlContexts.isEmpty || connectionOptions.shortcutItem != nil
             || IntentsLaunch.claims(connectionOptions)
+        StartupTimings.shared.markOnce(launchedFromExternalSource ? "launch.external" : "launch.automatic")
         MainTabController.launchRestorePending = !launchedFromExternalSource   // [intents] a shortcut, a quick action or a donated conversation
         restore()
         // [notifications] A hermes:// link that launched the app (a tapped alert arrives through NotificationHub).
@@ -394,7 +396,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         if PhoneProposal.refusesOutside(url) {
             AppLog.note("link", "phone-call refused: from outside the app")
             if let top = window?.rootViewController {
-                LinkOpener.notice(DeepLink.unavailable(device: DeviceWord.name), from: LinkOpener.noticeHost(root: top))
+                LinkOpener.notice("Open this call suggestion in your HQ chat.", from: LinkOpener.noticeHost(root: top))
             }
             return
         }
@@ -618,6 +620,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
                 model?.makeChatScreen(chat) ?? ChatViewController(session: chat)
             }
             builtRoot = tabs
+            CATransaction.setCompletionBlock { [weak model] in
+                StartupTimings.shared.markOnce("launch.rootPresented")
+                Task { @MainActor in
+                    guard let model, model.account?.id == account.id else { return }
+                    model.releaseIntentCatalog()
+                }
+            }
             // [m9/ipad] iPad: the two-pane root around the tabs (App/Root/RootSplitController.swift); iPhone: the tabs.
             setRoot(AppRoot.make(tabs, window: window), animated: !(window?.rootViewController is LaunchViewController))
         }
@@ -656,7 +665,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         #endif
         // A prefill means this account's saved session ended (refused after renewal, revoked, or the gateway forgot it):
         // say so, as the web does (spec 01 §5, `connection-startup.ts:312-314`), instead of a silent form.
-        let notice: String? = prefill.map { $0.username == nil ? GatewayFailure.sessionEnded.message : SignInCopy.messages["session-ended"]! }
+        let notice: String? = prefill.map {
+            if $0.engine == .openclaw { return SignInCopy.OpenClaw.sessionEnded }
+            return $0.username == nil ? GatewayFailure.sessionEnded.message : SignInCopy.messages["session-ended"]!
+        }
         // [onboarding] The welcome for a first run, the form (one Back from the welcome) for a returning one (§3.2).
         let entry = OnboardingGate.entry(
             linkAddress: nil, prefillAddress: address, notice: notice, signedInBefore: OnboardingGate.signedInBefore,
@@ -680,6 +692,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
             case .update(let info): self.showUpdate(info, account: account, name: name)
             }
         }
+        if !linked, prefill?.engine == .openclaw { flow.formModel.engine = .openclaw }
         // Audit 06-13: a gateway that ended this phone's session doesn't hide the other saved ones (the offline screen's
         // "Switch to <name>", on the form's bar).
         if prefill != nil {

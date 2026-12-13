@@ -227,6 +227,19 @@ nonisolated enum Hydration {
         guard var record = row.object else { return [row] }
         let text = record["content"]?.string ?? Hydration.text(from: record["content"])
         let kind = record["display_kind"]?.string
+        // A latched session.steer can be stored in its model-facing envelope. Trust the
+        // gateway's row kind so quoting this protocol in ordinary chat stays lossless.
+        if kind == "steer", record["role"]?.string == "user" {
+            let end = "\n[/OUT-OF-BAND USER MESSAGE]"
+            for key in ["content", "display_content"] {
+                guard let raw = record[key]?.string, raw.hasPrefix("[OUT-OF-BAND USER MESSAGE"),
+                      raw.hasSuffix(end), let newline = raw.firstIndex(of: "\n"),
+                      raw[..<newline].hasSuffix("]") else { continue }
+                let body = raw[raw.index(after: newline)...].dropLast(end.count)
+                if !body.isEmpty { record[key] = .string(String(body)) }
+            }
+            return [.object(record)]
+        }
         if record["role"]?.string == "user" || record["role"]?.string == "system",
            TimelineNotes.isTaskSnapshot(Hydration.text(from: record["display_content"] ?? record["content"])) {
             // Classify before legacy internal_notification wording can replace it with "Background update".
@@ -1247,7 +1260,7 @@ nonisolated private struct Folder {
         let hasResult = tool.result != nil
         var detail = ToolPresentation.detail(args: tool.args, argsText: tool.argsText.isEmpty ? nil : tool.argsText,
                                              result: tool.result, isError: tool.isError, inlineDiff: tool.inlineDiff,
-                                             payloadRef: tool.payloadRef)
+                                             payloadRef: tool.payloadRef, toolName: tool.name)
         if !hasResult { detail.failed = false }
         if tool.name == "image_generate" {                   // [attachments] the generated-image card (spec §7.7)
             detail.generatedImage = GeneratedImageInfo.from(args: tool.args, result: tool.result, running: false)
@@ -1264,6 +1277,7 @@ nonisolated private struct Folder {
         if hasResult { summary = ClarifySettled.summary(name: tool.name, result: tool.result, fallback: summary) }
         var toolCall = ToolCall(id: tool.id, name: tool.name, title: title.isEmpty ? tool.name : title,
                                 argsText: DraftCards.wholeArgsText(name: tool.name, args: tool.args)   // [drafts]
+                                    ?? ClarifyContext.wholeArgsText(name: tool.name, args: tool.args)   // [clarify-context]
                                     ?? ShoppingCards.wholeArgsText(name: tool.name, args: tool.args)   // [shopping]
                                     ?? TravelCards.wholeArgsText(name: tool.name, args: tool.args)     // [travel]
                                     ?? AskCards.wholeArgsText(name: tool.name, args: tool.args)        // [asks]

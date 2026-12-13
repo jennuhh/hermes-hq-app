@@ -146,13 +146,26 @@ public static class ArtifactCollector
                 bytes.Add(Convert.ToByte(s.Substring(i + 1, 2), 16));
                 i += 2;
             }
-            else bytes.AddRange(Encoding.UTF8.GetBytes(s[i].ToString()));
+            else
+            {
+                // Keep supplementary characters together when the name also contains escapes.
+                var end = s.IndexOf('%', i);
+                if (end < 0) end = s.Length;
+                bytes.AddRange(Encoding.UTF8.GetBytes(s[i..end]));
+                i = end - 1;
+            }
         }
         try { return new UTF8Encoding(false, true).GetString(bytes.ToArray()); }
         catch (DecoderFallbackException) { return null; }
     }
 
-    private static string DecodeMediaHref(string value) => MediaPathFromHref(value) ?? value;
+    private static string DecodeMediaHref(string value)
+    {
+        var destination = MediaPathFromHref(value) ?? value;
+        return destination.StartsWith("sandbox:", StringComparison.OrdinalIgnoreCase)
+            ? Transcripts.LinkTargets.SandboxPath(destination) ?? ""
+            : destination;
+    }
 
     private static readonly Regex TrailingMarks = Rx("""[`"'*_]{1,3}$""");
 

@@ -44,6 +44,38 @@ struct VoiceSeedTests {
         #expect(seed.map(\.text) == ["late 0", "late 1", "late 2", "late 3"])
     }
 
+    @Test func localSeedNeedsSettledMatchingHistoryAndExpiresWithEdits() async throws {
+        let h = try ChatHarness()
+        h.setPage("24", rows: rows(4, from: 10, word: "recent"), hasMore: true)
+        let s = h.make()
+        #expect(await s.localVoiceSeed() == nil)
+        #expect(await h.open())
+        let reads = h.client.restLog.count
+        let local = await s.localVoiceSeed()
+        let prepared = try #require(local)
+        #expect(prepared.matches(s))
+        #expect(prepared.turns.count == 4)
+        #expect(h.client.restLog.count == reads)
+        s.messages[0].revision += 1
+        #expect(!prepared.matches(s))
+        s.chatGone = true
+        #expect(await s.localVoiceSeed() == nil)
+    }
+
+    @Test func confirmedEmptyDoesNotWaitForBackfillButOwedHistoryIsNotEmpty() async throws {
+        let h = try ChatHarness()
+        h.setPage("24", rows: [])
+        let s = h.make()
+        #expect(await h.open())
+        let reads = h.client.restLog.count
+        let empty = await s.prepareVoiceSeed(local: nil)
+        #expect(empty?.turns.isEmpty == true)
+        #expect(h.client.restLog.count == reads)
+        s.firstPageOwed = true
+        #expect(empty?.matches(s) == false)
+        #expect(await s.localVoiceSeed() == nil)
+    }
+
     /// A chat that is whole on screen is not read again.
     @Test func aWholeChatIsNotReadAgain() async throws {
         let h = try ChatHarness()

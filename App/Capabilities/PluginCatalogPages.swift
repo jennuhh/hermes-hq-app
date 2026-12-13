@@ -52,9 +52,12 @@ struct PluginFindSection: View {
 
     private var query: String { model.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// [hq-plugins] Hermes HQ's own plugins this bot doesn't have (while searching: the ones that match, had or not).
+    /// Installed matches already have an actionable row in this same list.
     private var fromHQ: [PluginCatalogEntry] {
-        PluginCatalogEntry.hermesHQ(matching: query).filter { !query.isEmpty || model.installedPlugin(for: $0) == nil }
+        PluginCatalogEntry.hermesHQ(matching: query).filter { entry in
+            guard let installed = model.installedPlugin(for: entry) else { return true }
+            return !query.isEmpty && !model.shownPlugins.contains(where: { $0.name == installed.name })
+        }
     }
 
     var body: some View {
@@ -89,22 +92,24 @@ struct PluginFindSection: View {
                 } }
             } else {
                 let matches = PluginCatalogEntry.search(entries, query)
-                Section {
-                    if matches.isEmpty {
-                        Text("No plugin in the Hermes catalog matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
-                            .accessibilityIdentifier("plugins.find.none")
-                    }
-                    ForEach(matches.prefix(8)) { entry in
-                        PluginCatalogRow(entry: entry, installed: model.installedPlugin(for: entry) != nil) { open(entry) }
-                    }
-                    if matches.count > 8 {
-                        Button { router.push(MarketplaceController(model: model, router: router, kind: .plugins, query: query)) } label: {
-                            BrowseRowLabel(title: "See All Results", count: matches.count)
+                if !matches.isEmpty || (ours.isEmpty && model.shownPlugins.isEmpty) {
+                    Section {
+                        if matches.isEmpty {
+                            Text("No plugin in the Hermes catalog matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
+                                .accessibilityIdentifier("plugins.find.none")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("plugins.find.more")
-                    }
-                } header: { HQSectionLabel { Text("Hermes Marketplace") } }
+                        ForEach(matches.prefix(8)) { entry in
+                            PluginCatalogRow(entry: entry, installed: model.installedPlugin(for: entry) != nil) { open(entry) }
+                        }
+                        if matches.count > 8 {
+                            Button { router.push(MarketplaceController(model: model, router: router, kind: .plugins, query: query)) } label: {
+                                BrowseRowLabel(title: "See All Results", count: matches.count)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("plugins.find.more")
+                        }
+                    } header: { HQSectionLabel { Text("Hermes Marketplace") } }
+                }
             }
         } else if let error = catalog.error {
             Section {
@@ -291,6 +296,10 @@ final class PluginCatalogEntryModel {
 
     func install(router: SettingsRouter) {
         guard canInstall, let store = parent.store else { return }
+        if entry.fromHQ, entry.name == PluginCatalogEntry.gbrainPluginName {
+            openGBrain(router: router)
+            return
+        }
         Haptics.play(.light)
         installing = true
         PluginInstallState.running = true
@@ -304,8 +313,16 @@ final class PluginCatalogEntryModel {
                 let result: PluginResult
                 if entry.fromHQ {
                     // [hq-plugins] Not in Nous's catalog: by its address, the newest version, as Install from Git does.
-                    result = try await store.plugin(.install(identifier: entry.installIdentifier, force: false, enable: true, ref: nil),
-                                                    profile: profile)
+                    // If Hermes's scanner blocks our first-party repo on a community-source "caution" advisory (RPC 5026),
+                    // retry with `force: true` (Hermes still hard-blocks "dangerous" verdicts server-side).
+                    do {
+                        result = try await store.plugin(.install(identifier: entry.installIdentifier, force: false, enable: true, ref: nil),
+                                                        profile: profile)
+                    } catch where CapabilitiesStore.isCautionScanBlock(error) {
+                        AppLog.note("plugins", "catalog install \(entry.name): retrying first-party HQ plugin past caution scan")
+                        result = try await store.plugin(.install(identifier: entry.installIdentifier, force: true, enable: true, ref: nil),
+                                                        profile: profile)
+                    }
                 } else {
                     do {
                         result = try await store.plugin(.installCatalog(name: entry.name, enable: true), profile: profile)
@@ -363,6 +380,16 @@ final class PluginCatalogEntryModel {
     /// Open in Plugins: the plugin's page over this listing, on the stack the listing is on. (A tester, 2026-11-16, Mac:
     /// pushed through the Marketplace's own stack it took the listing's place in the right pane, and its Back, with
     /// nothing under it, did nothing.)
+    func openGBrain(router: SettingsRouter) {
+        guard let home = GBrainHomeController.shortcut(for: parent) else {
+            FailureAlert.present(title: "Couldn’t Open GBrain", reason: "Connect to a gateway and choose a visible bot.", from: host)
+            return
+        }
+        Haptics.play(.light)
+        if let navigation = host?.navigationController { navigation.pushViewController(home, animated: true) }
+        else { router.push(home) }
+    }
+
     func openInstalled(router: SettingsRouter) {
         guard let plugin = installed else { return }
         let page = PluginPageController(model: parent, plugin: plugin, router: router)
@@ -537,10 +564,15 @@ struct PluginCatalogEntryView: View {
                     Label("Installed for \(page.parent.botName)", systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqGreen)
                         .accessibilityIdentifier("plugin-catalog.installed")
-                    if let shown = page.parent.dashboardPage(for: installed) {
+                    let dashboard = page.parent.dashboardPage(for: installed)
+                    let gbrain = entry.fromHQ && entry.name == PluginCatalogEntry.gbrainPluginName
+                    if gbrain || dashboard != nil {
                         // [plugin-pages] A plugin that adds a page opens it first; Plugins is still a tap away.
-                        Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
-                            Text("Open \(shown.label)").font(Font.hq(.body, weight: .semibold))
+                        Button {
+                            if gbrain { page.openGBrain(router: router) }
+                            else if let dashboard { PluginPagesSection.open(dashboard, model: page.parent, router: router) }
+                        } label: {
+                            Text("Open \(dashboard?.label ?? entry.title)").font(Font.hq(.body, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
@@ -562,7 +594,9 @@ struct PluginCatalogEntryView: View {
                     Button { page.install(router: router) } label: {
                         HStack(spacing: dp(8)) {
                             if page.installing { ProgressView().tint(Color.hqOnTintFill) }
-                            Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)")
+                            Text(entry.fromHQ && entry.name == PluginCatalogEntry.gbrainPluginName
+                                 ? "Set Up GBrain for \(page.parent.botName)"
+                                 : page.installing ? "Installing…" : "Install for \(page.parent.botName)")
                                 .font(Font.hq(.body, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity, minHeight: dp(34))

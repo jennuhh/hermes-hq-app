@@ -99,13 +99,11 @@ struct HQButtonStyle: ButtonStyle {
     /// A fill or ink of the screen's own (a call's green Call, red End Call); nil: the role's.
     var fill: Color? = nil
     var ink: Color? = nil
-    /// A 44 pt touch target around a small or regular pill (a row's trailing action on the iPhone).
-    var touchTarget = false
 
     init(_ role: HQButtonRole, size: HQButtonSize = .regular, look: HQButtonLook? = nil, glass: Bool = false,
-         onCard: Bool = false, fullWidth: Bool = false, fill: Color? = nil, ink: Color? = nil, touchTarget: Bool = false) {
+         onCard: Bool = false, fullWidth: Bool = false, fill: Color? = nil, ink: Color? = nil) {
         self.role = role; self.size = size; self.look = look; self.glass = glass; self.onCard = onCard
-        self.fullWidth = fullWidth; self.fill = fill; self.ink = ink; self.touchTarget = touchTarget
+        self.fullWidth = fullWidth; self.fill = fill; self.ink = ink
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -124,11 +122,23 @@ private struct HQButtonBody<Label: View>: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.font) private var font
     @Environment(\.hqGlassSheet) private var onGlassSheet
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var role: HQButtonRole { destructiveRole && style.role != .primary ? .destructive : style.role }
 
     var body: some View {
         let _ = Theme.touch()
+        if DeviceWord.isMac {
+            drawing
+        } else {
+            // Allocate the target in layout, outside the painted shape. Adjacent targets never overlap.
+            drawing
+                .frame(minWidth: HQButtonMetrics.touchHeight, minHeight: HQButtonMetrics.touchHeight)
+                .contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var drawing: some View {
         switch style.look ?? .current(glass: style.glass) {
         case .mac: mac
         case .desktop: desktop
@@ -170,7 +180,7 @@ private struct HQButtonBody<Label: View>: View {
             .font(large ? style.size.font : (font ?? style.size.font))
             .foregroundStyle(nativeInk)
             .multilineTextAlignment(.center)
-            .lineLimit(large ? nil : 1)
+            .lineLimit(large || typeSize.isAccessibilitySize || style.fullWidth ? nil : 1)
         if role == .icon {
             words
                 .frame(minWidth: style.size.height, minHeight: style.size.height)
@@ -190,8 +200,7 @@ private struct HQButtonBody<Label: View>: View {
                     }
                 }
                 .opacity(pressed ? HQButtonMetrics.pressedAlpha : enabled ? 1 : HQButtonMetrics.disabledAlpha)
-                .frame(minHeight: style.touchTarget ? HQButtonMetrics.touchHeight : nil)
-                .contentShape(style.touchTarget ? AnyShape(Rectangle()) : AnyShape(Capsule()))
+                .contentShape(Capsule())
         }
     }
 
@@ -210,7 +219,7 @@ private struct HQButtonBody<Label: View>: View {
         label
             .font(small ? style.size.font : font)
             .foregroundStyle(ink)
-            .lineLimit(small ? 1 : nil)
+            .lineLimit(small && !typeSize.isAccessibilitySize && !style.fullWidth ? 1 : nil)
             .padding(.horizontal, role == .primary && !small ? dp(14) : dp(12))
             .padding(.vertical, small ? dp(6) : dp(8))
             .frame(maxWidth: style.fullWidth ? .infinity : nil, minHeight: small ? style.size.height : nil)
@@ -246,7 +255,7 @@ private struct HQButtonBody<Label: View>: View {
             .font(small ? style.size.font : Font.hq(.body))
             .foregroundStyle(ink)
             .multilineTextAlignment(.center)
-            .lineLimit(small ? 1 : nil)
+            .lineLimit(small && !typeSize.isAccessibilitySize && !style.fullWidth ? 1 : nil)
             .padding(.horizontal, MacPush.insets.leading)
             .padding(.vertical, small ? dp(6) : MacPush.insets.top)
             .frame(maxWidth: style.fullWidth ? .infinity : nil)

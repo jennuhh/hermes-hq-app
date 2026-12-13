@@ -23,7 +23,7 @@ final class DictationRow: UIView {
     private let bars = DictationBars()
     private let liveWave = MemoLiveWave()
     private let doneButton: UIButton
-    /// The status region VoiceOver reads ("Dictating, 0:07", "Transcribing").
+    /// The status region VoiceOver reads ("Dictating, 0:07", "Finishing").
     private let status = UIView()
     private var phase = DictationController.Phase.recording
     private var shownTime = ""
@@ -126,7 +126,7 @@ final class DictationRow: UIView {
         let transcribing = phase == .transcribing || phase == .starting
         if phase != self.phase || title.text == nil {
             self.phase = phase
-            title.text = phase == .starting ? "Starting…" : phase == .transcribing ? "Transcribing" : "Dictating"
+            title.text = phase == .starting ? "Starting…" : phase == .transcribing ? "Finishing…" : "Dictating"
             if style == .composer {
                 title.isHidden = !transcribing
                 dot.isHidden = transcribing
@@ -425,8 +425,21 @@ final class DictationBars: UIView {
 
     private func startTake(chat: any ChatVoiceTurns, held: Bool) {
         // The field's keyboard stays as it is; Stop (■) inserts at the cursor to edit, Send (↑) merges and sends.
+        guard let composer else { return }
+        let tray = screen?.attachments
+        let scope = tray?.scope
+        let memo = composer.memoChip
+        let editingQueued = composer.editingQueued
+        let attachmentCount = composer.attachmentCount
+        let draft = DictationDraft(composer.textView) { [weak self, weak composer, weak chat] in
+            guard let self, let composer, let chat, self.chat === chat, self.composer === composer else { return false }
+            return self.screen?.attachments === tray && tray?.scope == scope &&
+                composer.memoChip === memo && composer.editingQueued == editingQueued &&
+                composer.attachmentCount == attachmentCount
+        }
+        if let tray, let scope { draft.observeTray(tray.center, scope: scope) }
         controller.start(
-            in: chat,
+            in: chat, draft: draft,
             onSend: { [weak self] words in self?.sendWords(words, wasHeld: held) },
             onLimit: { [weak self] in self?.hitLimit() },
             deliver: { [weak self] words in self?.type(words) }

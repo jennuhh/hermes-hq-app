@@ -47,6 +47,9 @@ import UIKit
         let status = try #require(node("sessions.filter.status", in: nodes))
         #expect(status.children.map(\.title) == ["Needs Input", "Working", "Unread", "Draft", "Idle"])
         #expect(status.children.map(\.id).first == "sessions.filter.status.needs-input")
+        let counted = SessionFilterMenuModel.nodes(state { $0.statusCounts = [.needsInput: 2, .working: 1, .unread: 3] })
+        let countedStatus = try #require(node("sessions.filter.status", in: counted))
+        #expect(countedStatus.children.map(\.title) == ["Needs Input (2)", "Working (1)", "Unread (3)", "Draft", "Idle"])
         let project = try #require(node("sessions.filter.project", in: nodes))
         #expect(project.children.map(\.title) == ["Reading", "Site", "Trips", "Home", ""])
         #expect(project.children.last?.children.map(\.title) == ["New Project…"])
@@ -297,6 +300,39 @@ import UIKit
         #expect(SessionProjects.key(cwd: "/w/2/src", profile: "a", projectsByProfile: by) == "/w/2")
         #expect(SessionProjects.key(cwd: "/w/2/src", profile: "b", projectsByProfile: by) == SessionProjects.homeKey)
         #expect(SessionProjects.key(cwd: nil, profile: "a", projectsByProfile: by) == SessionProjects.homeKey)
+    }
+
+    @Test func identityUsesWholeCharactersAndTheShortestUnambiguousPath() {
+        #expect(SessionProjects.initials("  Field-guide   notes") == "FG")
+        #expect(SessionProjects.initials("École") == "É")
+        #expect(SessionProjects.initials("東京 旅行") == "東旅")
+        #expect(SessionProjects.initials("🌊 . 🌗") == nil)
+        let rows = [
+            SessionProjectEntry(key: "/work/web/site", label: "Website"),
+            SessionProjectEntry(key: "/personal/web/site", label: "website"),
+            SessionProjectEntry(key: "/scratch/site", label: "WEBSITE"),
+            SessionProjectEntry(key: "/site", label: "Website"),
+            SessionProjectEntry(key: "/elsewhere", label: "Field Guide")
+        ]
+        let suffixes = SessionProjects.pathSuffixes(rows)
+        #expect(suffixes["/work/web/site"] == "work/web/site")
+        #expect(suffixes["/personal/web/site"] == "personal/web/site")
+        #expect(suffixes["/scratch/site"] == "scratch/site")
+        #expect(suffixes["/site"] == "/site" && suffixes["/elsewhere"] == nil)
+        #expect(rows.filter { $0.matches(" WEBSITE Personal ") }.map(\.key) == ["/personal/web/site"])
+        #expect(!SessionProjectEntry(key: "id:ivy/1", label: "Website").matches("ivy"))
+        let filtered = state {
+            $0.projects = rows.map { row in
+                var entry = row
+                entry.pathSuffix = suffixes[entry.key]
+                return entry
+            }
+            $0.prefs.projectFilter = ["/work/web/site"]
+        }
+        #expect(SessionFilterWords.token(filtered) == "Website · work/web/site")
+        #expect(SessionFilterWords.projectSubtitle(filtered) == "Website · work/web/site")
+        let menu = SessionFilterMenuModel.nodes(filtered)
+        #expect(node("sessions.filter.project.0", in: menu)?.title == "Website · work/web/site")
     }
 
     /// [project-pills] Owner 2026-11-15: the pills can be the projects, and that replaces Group By Project: Group By ›

@@ -49,13 +49,18 @@ private final class SpokenChat: ChatSessionModel, ChatVoiceTurns {
 }
 
 @MainActor @Suite(.serialized) struct SpokenSendScrollTests {
-    private func settle(_ chat: ChatViewController, until done: () -> Bool) {
-        let end = Date().addingTimeInterval(3)
-        while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-        chat.view.layoutIfNeeded()
+    // Layout and appearance callbacks need the main actor. A nested run loop can block both.
+    private func settle(_ chat: ChatViewController, until done: () -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(3)
+        repeat {
+            chat.view.layoutIfNeeded()
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        } while ContinuousClock.now < end
+        try #require(done())
     }
 
-    private func open(_ session: SpokenChat) throws -> (ChatViewController, UIWindow) {
+    private func open(_ session: SpokenChat) async throws -> (ChatViewController, UIWindow) {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let chat = ChatViewController(session: session)
         let window = UIWindow(windowScene: scene)
@@ -63,30 +68,65 @@ private final class SpokenChat: ChatSessionModel, ChatVoiceTurns {
         window.rootViewController = UINavigationController(rootViewController: chat)
         window.makeKeyAndVisible()
         chat.view.layoutIfNeeded()
-        settle(chat) { chat.isAtBottomForTests }
+        do {
+            try await settle(chat) {
+                chat.tableViewForTests.window != nil && chat.tableViewForTests.contentInset.top > 0 &&
+                    chat.isAtBottomForTests && !chat.debugLayoutCorrectionPending
+            }
+        } catch {
+            window.isHidden = true
+            window.rootViewController = nil
+            throw error
+        }
         return (chat, window)
     }
 
-    @Test func aSpokenRequestDuringAConversationBringsTheChatToTheEnd() throws {
+    @Test func aSpokenRequestDuringAConversationBringsTheChatToTheEnd() async throws {
         let session = SpokenChat()
-        let (chat, window) = try open(session)
+        let (chat, window) = try await open(session)
         defer { window.isHidden = true; window.rootViewController = nil }
         chat.debugScroll(by: 1200)
         #expect(!chat.isAtBottomForTests && !chat.followingForTests)
         session.voiceHold = true
         session.ownBubble("Sure, don't send anything to Melissa though, just do it and send it to me.")
-        settle(chat) { chat.isAtBottomForTests }
+        try await settle(chat) { chat.isAtBottomForTests && chat.followingForTests }
         #expect(chat.isAtBottomForTests, "the spoken bubble is on screen")
         #expect(chat.followingForTests, "the reply and its tool rows follow")
     }
 
-    @Test func outsideAConversationANewRowKeepsTheReadersPlace() throws {
+    @Test func relayoutPreservesTheReadersLine() async throws {
+        let (chat, window) = try await open(SpokenChat())
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let table = chat.tableViewForTests
+        // A placeholder's distance from the bottom is not comparable to the distance after layout.
+        // Check the actual message and line as well as displacement once both viewports are measured.
+        func visibleLine() throws -> (id: String, offset: CGFloat) {
+            let line = table.bounds.maxY - table.contentInset.bottom
+            let path = try #require(table.indexPathForRow(at: CGPoint(x: table.bounds.midX, y: line - 1)))
+            let key = try #require(chat.debugLayouts[path.row].key)
+            return (key.messageId, table.rectForRow(at: path).maxY - line)
+        }
+        chat.debugScroll(by: 800)
+        let before = try visibleLine()
+        let distance = chat.distanceFromBottomForTests
+        #expect(distance > 100)
+        chat.debugRelayout()
+        try await settle(chat) { !chat.debugLayoutCorrectionPending }
+        let after = try visibleLine()
+        #expect(after.id == before.id)
+        #expect(abs(after.offset - before.offset) <= 2)
+        #expect(!chat.isAtBottomForTests && !chat.followingForTests)
+        #expect(abs(chat.distanceFromBottomForTests - distance) <= 2)
+    }
+
+    @Test func outsideAConversationANewRowKeepsTheReadersPlace() async throws {
         let session = SpokenChat()
-        let (chat, window) = try open(session)
+        let (chat, window) = try await open(session)
         defer { window.isHidden = true; window.rootViewController = nil }
         chat.debugScroll(by: 1200)
         session.ownBubble("typed elsewhere")
-        settle(chat) { false }
+        let inserted = try #require(session.messages.last?.id)
+        try await settle(chat) { chat.debugLayouts.contains { $0.key?.messageId == inserted } }
         #expect(!chat.isAtBottomForTests && !chat.followingForTests)
     }
 }

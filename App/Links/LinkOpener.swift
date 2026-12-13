@@ -122,11 +122,15 @@ enum LinkOpener {
         openOutside(url, choice: choice, platform: .live)
     }
 
+    // Never hand a gateway path to an installed app, even if its spelling is invalid.
+    private static func staysInChat(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "sandbox" || url.isFileURL || FileLinks.path(fromLink: url) != nil
+            || url.absoluteString.hasPrefix("#media:") || url.absoluteString.hasPrefix("#media-inline:")
+    }
+
     static func openOutside(_ url: URL, choice: LinkBrowserChoice, platform: Platform) {
-        if FileLinks.path(fromLink: url) != nil { AppLog.note("links", "a file link isn't sent outside the app"); return }
+        if staysInChat(url) { AppLog.note("links", "a file link isn't sent outside the app"); return }
         let target = LinkTargets.target(url)
-        // A file never goes to the system: the Mac would hand a page to its browser.
-        if case .file = target { AppLog.note("links", "a file link isn't sent outside the app"); return }
         guard case .page(let page) = target else { platform.openSystem(url); return }
         if case .browser(let id) = choice { hand(page, to: id, platform: platform) } else { hand(page, to: nil, platform: platform) }
     }
@@ -150,15 +154,11 @@ enum LinkOpener {
         host: () -> UIViewController?,
         platform: Platform
     ) -> OpenURLAction.Result {
-        if FileLinks.path(fromLink: url) != nil {
+        if staysInChat(url) {
             AppLog.note("links", "a file link isn't sent outside the app")
             return .handled
         }
         let target = LinkTargets.target(url)
-        if case .file = target {
-            AppLog.note("links", "a file link isn't sent outside the app")
-            return .handled
-        }
         guard case .page = target else { return .systemAction }
         if choice == .inApp {
             if let presenter = host() {

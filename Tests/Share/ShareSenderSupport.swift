@@ -119,9 +119,10 @@ nonisolated final class ShareStubGateway: @unchecked Sendable {
     }
 
     /// `host`: a name ending `.test`, or a tailnet address for the Tailscale test. Nothing is ever resolved.
-    init(host: String = "share-stub-" + UUID().uuidString.prefix(8).lowercased() + ".test", port: Int = 8642) {
+    init(host: String = "share-stub-" + UUID().uuidString.prefix(8).lowercased() + ".test", port: Int = 8642, scheme: String? = nil) {
         self.host = host
-        url = "http://\(host):\(port)"
+        let chosen = scheme ?? (ShareSender.cleartextAllowed(host: host) ? "http" : "https")
+        url = "\(chosen)://\(host):\(port)"
         authority = host + ":" + String(port)
         ShareStubProtocol.register(authority) { [weak self] seen in self?.answer(seen) ?? .status(500) }
     }

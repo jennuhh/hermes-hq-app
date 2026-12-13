@@ -22,6 +22,9 @@ nonisolated enum MarkdownMedia {
         if dest.hasPrefix("#media:") {
             let encoded = String(dest.dropFirst("#media:".count))
             let value = encoded.removingPercentEncoding ?? encoded
+            if SandboxFileLink.matches(value) {
+                return SandboxFileLink.path(value).map { path($0, title: title) }
+            }
             if value.lowercased().hasPrefix("https://"), let url = URL(string: value) { return remote(url, title: title, image: true) }
             return path(value, title: title)
         }
@@ -35,6 +38,9 @@ nonisolated enum MarkdownMedia {
         // A `data:` image still in the text (a live reply, before its stored row is folded) is never decoded here: the
         // renderer can run on the main thread (spec §7.5). It shows its alt text until the turn-end read replaces it.
         if dest.hasPrefix("data:") { return nil }
+        if SandboxFileLink.matches(dest) {
+            return SandboxFileLink.path(dest).map { path($0, title: title) }
+        }
         if isFilePath(dest) {
             var p = dest
             if p.lowercased().hasPrefix("file://") { p = URL(string: p)?.path ?? String(p.dropFirst(7)) }
@@ -91,6 +97,7 @@ nonisolated enum MarkdownMedia {
     /// The media behind a tapped `#media:` / `#media-inline:` link, if it is one.
     static func ref(fromLink url: URL) -> MediaRef? {
         let s = url.absoluteString
+        if url.scheme?.lowercased() == "sandbox" { return ref(destination: s, title: "", image: false) }
         guard s.hasPrefix("#media:") || s.hasPrefix("#media-inline:") else { return nil }
         if s.hasPrefix("#media-inline:") {
             let key = String(s.dropFirst("#media-inline:".count))

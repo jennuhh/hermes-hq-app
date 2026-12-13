@@ -2,6 +2,7 @@ using Hermes.Core.Bots;
 using Hermes.Core.Sessions;
 using HermesHQ.Controls;
 using HermesHQ.Features.Bots;
+using HermesHQ.Features.Sessions;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Text;
@@ -109,6 +110,7 @@ public static class NewChatSheet
     {
         private readonly NewChatSheetModel _model;
         private readonly ListsHub _hub;
+        private readonly Dictionary<string, string> _suffixes;
         private readonly StackPanel _first = new() { Spacing = 4 };
         private readonly StackPanel _list = new() { Spacing = 2 };
         private readonly WrapPills _pills = new();
@@ -127,6 +129,7 @@ public static class NewChatSheet
         public SheetView(NewChatSheetModel model, ListsHub hub)
         {
             _model = model;
+            _suffixes = ProjectDirectory.Distinguish(model.Projects.Select(p => new SessionProjectEntry(p.Key, p.Label)));
             _hub = hub;
             _scroll = new ScrollViewer { MinWidth = 360, MaxHeight = 560, Content = _first };
             _first.Children.Add(Heading(NewChatText.BotHeading));
@@ -257,13 +260,15 @@ public static class NewChatSheet
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.Children.Add(new FontIcon { Glyph = "\uE8B7", FontSize = 16, Foreground = Secondary });
+            grid.Children.Add(ProjectMark.Make(row.Entry.Key, row.Entry.Label, 30, 13));
+            var label = ProjectDirectory.DisplayName(new(row.Entry.Key, row.Entry.Label), _suffixes);
+            if (label != row.Entry.Label) lines = 2;
             var title = new TextBlock
             {
-                Text = row.Entry.Label, MaxLines = lines, TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = label, MaxLines = lines, TextTrimming = TextTrimming.CharacterEllipsis,
                 TextWrapping = lines > 1 ? TextWrapping.Wrap : TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center,
             };
-            ToolTipService.SetToolTip(title, row.Entry.Label);
+            ToolTipService.SetToolTip(title, ProjectDirectory.Folder(row.Entry.Key) ?? label);
             Grid.SetColumn(title, 1);
             grid.Children.Add(title);
             if (row.LastUsed)
@@ -278,7 +283,7 @@ public static class NewChatSheet
                 grid.Children.Add(badge);
             }
             var key = row.Entry.Key;
-            return RowButton(grid, automationId, row.LastUsed ? $"{row.Entry.Label}, {NewChatText.LastUsed}" : row.Entry.Label, () => Choose(key));
+            return RowButton(grid, automationId, row.LastUsed ? $"{label}, {NewChatText.LastUsed}" : label, () => Choose(key));
         }
 
         private Button NewProjectRow()

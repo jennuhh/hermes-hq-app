@@ -8,6 +8,22 @@
 import SwiftUI
 import UIKit
 
+extension ListPullCycle {
+    /// A pull owns both reads, not just the first list snapshot to arrive. Keep the
+    /// existing generation and watchdog even if either endpoint stalls.
+    @discardableResult
+    func refresh(_ scroll: UIScrollView, list: @escaping @MainActor @Sendable () async -> Void,
+                 companion: @escaping @MainActor @Sendable () async -> Void) -> Task<Void, Never> {
+        let token = begin(scroll)
+        return Task { [weak self] in
+            async let primary: Void = list()
+            async let secondary: Void = companion()
+            _ = await (primary, secondary)
+            self?.finish(token)
+        }
+    }
+}
+
 final class TasksViewController: UIViewController, UICollectionViewDelegate, UISearchResultsUpdating,
                                   UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     private nonisolated enum Section: Hashable {
@@ -47,6 +63,19 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     /// On Mac: always nil (single split view with the collapsible Tasks sidebar beside the list).
     private let pinnedView: TodoView?
     private var isOverviewRoot: Bool { !DeviceWord.isMac && pinnedView == nil }
+    // A pushed list can switch to Goals in place. PageBackdrop saves the original color, so
+    // keep it dynamic when switching views or restoring the page after a wallpaper change.
+    private nonisolated struct GroupedPage: UITraitDefinition {
+        static let defaultValue = false
+        static let affectsColorAppearance = true
+        static let color = UIColor { @Sendable traits in
+            let page = traits[GroupedPage.self] ? HQPalette.paneGroupedPage : HQPalette.panePage
+            return page.resolvedColor(with: traits)
+        }
+    }
+    private var usesGroupedPage: Bool {
+        !DeviceWord.isMac && !searching && (isOverviewRoot || current == .goals || current == .suggested)
+    }
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var rows: [String: TodoRowModel] = [:]
@@ -80,6 +109,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     /// Active Priority / Tag filters from the Filter menu (nil = Any).
     private var priorityFilter: Int?
     private var tagFilter: String?
+    private var activeFilters: [TaskActiveFilter] = []
     /// The day picked on it ("2026-11-14"): the list holds that day alone. nil: every coming day.
     private var pickedDay: String?
     private var selecting = false
@@ -138,9 +168,13 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private var searchCapsule: PageBarCapsule?
     private var scopeObserver: UUID?
     private var minuteTimer: Timer?
-    private var refreshStarted: Date?
-    /// Nothing for 400 ms, then skeleton rows (§2.4): the one delayed show (`HQDelayedShow`).
-    private lazy var skeleton = HQDelayedShow(after: 0.4, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
+    private let pull = ListPullCycle()
+    private lazy var slowClock: SlowLoadClock = {
+        let clock = SlowLoadClock()
+        clock.onSlow = { [weak self] in self?.reload(animated: false) }
+        return clock
+    }()
+    private lazy var skeleton = HQDelayedShow(after: RosterStateCopy.indicatorAfter, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
                                               onShow: { [weak self] in self?.reload(animated: false) })
     private var updateAsked = false
     private var ideas: TaskIdeasStore { TasksHub.ideas(for: store) }
@@ -244,12 +278,12 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         return item
     }
 
-    init(store: TasksStore, context: MorePages.Context, pinnedView: TodoView? = nil) {
+    init(store: TasksStore, context: MorePages.Context, pinnedView: TodoView? = nil, scope: PagesScope? = nil) {
         self.store = store
         self.context = context
         self.pinnedView = DeviceWord.isMac ? nil : pinnedView
         self.current = pinnedView ?? .today
-        scope = PagesScope(account: context.account, key: TasksHub.scopeKey(context.account))
+        self.scope = scope ?? PagesScope(account: context.account, key: TasksHub.scopeKey(context.account))
         super.init(nibName: nil, bundle: nil)
         title = isOverviewRoot ? "Tasks" : (DeviceWord.isMac ? "Tasks" : TasksNavigationLayout.title(for: current, sections: store.sections))
         Self.live.add(self)
@@ -439,10 +473,11 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         // The bots are a filter glyph beside the magnifier and +: "All Bots" in words squeezed "Tasks" to "…". The
         // Mac's table has the room for the words.
         scopeItem.compact = true
-        view.backgroundColor = HQPalette.panePage
+        traitOverrides[GroupedPage.self] = usesGroupedPage
+        view.backgroundColor = GroupedPage.color
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = HQPalette.panePage
+        collectionView.backgroundColor = GroupedPage.color
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .onDrag
@@ -451,7 +486,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         collectionView.dropDelegate = self
         collectionView.dragInteractionEnabled = true
         view.addSubview(collectionView)
-        ListBarAppearance.pinTitle(in: self, softEdgeAround: collectionView)
+        ListBarAppearance.pinTitle(in: self, grouped: usesGroupedPage, softEdgeAround: collectionView)
         let backdrop = PageBackdrop.install(in: self, clearing: [collectionView])
         backdrop.onCardsChange = { [weak self] in   // [soft-cards] titles keep a card's room
             BackdropCards.redraw(self?.dataSource)
@@ -467,7 +502,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         searchCapsule = PageBarCapsule.search(on: self, page: "tasks", placeholder: "Search Tasks", updater: self)
         configureDataSource()
         claimStore()
-        scopeObserver = scope.observe { [weak self] _ in self?.reload(animated: false) }
+        scopeObserver = scope.observe { [weak self] _ in self?.filtersChanged(animated: false) }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (vc: TasksViewController, _) in vc.reload(animated: false) }
         store.prepare()
         reload(animated: false)
@@ -735,12 +770,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         let filtersCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
             guard let self else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                TaskActiveFiltersBar(
-                    priority: self.priorityFilter,
-                    tag: self.tagFilter,
-                    clearPriority: { [weak self] in PagesHaptics.selection(); self?.priorityFilter = nil; self?.reload(animated: true) },
-                    clearTag: { [weak self] in PagesHaptics.selection(); self?.tagFilter = nil; self?.reload(animated: true) }
-                )
+                TaskActiveFiltersBar(filters: self.activeFilters) { [weak self] in self?.clearFilter($0) }
             }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
@@ -830,8 +860,19 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             cell.backgroundConfiguration = .clear()
             cell.accessibilityIdentifier = "goals.shelf.cell"
         }
-        let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.hqMargins().margins(.all, 0)
+        let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { [weak self] cell, _, stage in
+            cell.contentConfiguration = UIHostingConfiguration {
+                if stage == 0 {
+                    ProgressView().padding().accessibilityLabel("Loading")
+                } else {
+                    PageSlowNote(retry: { [weak self] in
+                        guard let self else { return }
+                        self.slowClock.restart()
+                        self.reload(animated: false)
+                        Task { await self.store.refresh(force: true) }
+                    }, identifier: "tasks.slow")
+                }
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let overviewSmartCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -960,7 +1001,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         return TodoViews.heading(kind, now: Date(), sections: store.sections, botName: { [bots] in PagesNames.botName($0 ?? "default", bots: bots) })
     }
 
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func configureHeader(_ header: UICollectionViewListCell, _ section: Section) {
         if section == .overviewSuggested {
@@ -1046,6 +1087,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         let listShown = store.hasList && !store.needsAddOn
         let showingOverview = isOverviewRoot && !searching
         if !showingOverview { settleView(tasks: all) }
+        if traitCollection[GroupedPage.self] != usesGroupedPage {
+            traitOverrides[GroupedPage.self] = usesGroupedPage
+        }
+        // Goals have their own unfiltered list. Suggested ideas use bot scope alone. Search spans the task views.
+        let showsTaskFields = searching || current != .suggested
+        activeFilters = current == .goals && !searching ? [] : TaskActiveFilter.make(
+            scope: scoped, bots: bots, priority: showsTaskFields ? activePriority : nil, tag: showsTaskFields ? activeTag : nil)
+
         // Build Grouped Overview / Mac Sidebar models from the currently scoped tasks.
         let navTasks = isOverviewRoot ? all : TodoSections.filtered(all, scope: scoped, query: "", goals: store.goals, priority: activePriority, tag: activeTag)
         let previousSmart = overviewSmart
@@ -1122,9 +1171,10 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        if !store.hasList && store.loading && skeleton.isShown {
+        let showingSkeleton = !store.hasList && store.loading && skeleton.isShown
+        if showingSkeleton {
             snapshot.appendSections([.skeleton])
-            snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .skeleton)
+            snapshot.appendItems([.skeleton(slowClock.slow ? 1 : 0)], toSection: .skeleton)
         }
         var ideasShown = false
         var goalsFound = false
@@ -1167,7 +1217,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             }
         } else if listShown {
             overviewSuggested = nil
-            if (activePriority != nil || activeTag != nil), !searching {
+            if !activeFilters.isEmpty {
                 snapshot.appendSections([.filters])
                 snapshot.appendItems([.filters], toSection: .filters)
             }
@@ -1226,6 +1276,13 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 snapshot.appendSections([.empty])
                 snapshot.appendItems([.viewEmpty(emptyText(scope: scoped))], toSection: .empty)
             }
+        }
+        let listState = PageStates.listState(hasList: store.hasList, loading: store.loading, error: store.error,
+                                             query: query, matches: showingOverview || !groups.isEmpty || goalsFound)
+        // Keep a scoped miss in the same scroll view as its controls, including at large type sizes.
+        if listShown, !activeFilters.isEmpty, case .searchMiss(let words) = listState {
+            snapshot.appendSections([.empty])
+            snapshot.appendItems([.viewEmpty("No results for “\(words)”. Clear a filter or try another search.")], toSection: .empty)
         }
         let previousIdeaCards = shownIdeaCards
         shownIdeaCards = ideaCards
@@ -1291,15 +1348,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         scopeItem.isEnabled = live
         moreItem.isEnabled = live
         searchCapsule?.searchItem?.isEnabled = live
-        updateEmptyState(matches: showingOverview || !groups.isEmpty || goalsFound)
+        updateEmptyState(listState)
         skeleton.update(waiting: !store.hasList && store.loading)
-        if let started = refreshStarted, !store.loading {
-            let wait = max(0, 0.5 - Date().timeIntervalSince(started))
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                self?.refreshStarted = nil
-                self?.collectionView.refreshControl?.endRefreshing()
-            }
-        }
+        slowClock.update(loading: !store.hasList && store.loading)
     }
 
     // MARK: Views
@@ -1330,7 +1381,8 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 top.show(view)
                 return
             }
-            let child = TasksViewController(store: store, context: context, pinnedView: view)
+            // A scope changed in a pushed view must also be the scope of the next search from Overview.
+            let child = TasksViewController(store: store, context: context, pinnedView: view, scope: scope)
             navigationController?.pushViewController(child, animated: self.view.window != nil)
             return
         }
@@ -1354,8 +1406,13 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     /// Builds the three cleanly separated groups for both the iPhone Grouped Overview and the Mac Sidebar:
     /// Smart Views (Today, Upcoming, Inbox, Goals), My Lists, and Agents (Suggested + Bots' own tasks).
+    private var navigationCounts: TodoViews.NavigationCounts?
+
     private func buildNavigationModels(_ scopedTasks: [TodoTask], allTasks: [TodoTask], now: Date) {
-        func count(_ view: TodoView) -> Int { TodoViews.openCount(scopedTasks, view: view, sections: store.sections, now: now) }
+        if navigationCounts?.matches(scopedTasks, sections: store.sections, now: now) != true {
+            navigationCounts = TodoViews.NavigationCounts(tasks: scopedTasks, sections: store.sections, now: now)
+        }
+        func count(_ view: TodoView) -> Int { navigationCounts?[view] ?? 0 }
         var smart: [TasksSmartTileModel] = [
             TasksSmartTileModel(view: .today, title: "Today", symbol: "sun.max", count: count(.today)),
             TasksSmartTileModel(view: .upcoming, title: "Upcoming", symbol: "calendar", count: count(.upcoming)),
@@ -1512,7 +1569,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     /// The page's own states: the add-on to update, a search with no match, a list that couldn't be read. A view with
     /// nothing in it says so in the list itself, under the views.
-    private func updateEmptyState(matches: Bool) {
+    private func updateEmptyState(_ listState: PageStates.ListState) {
         if store.needsAddOn {
             var state = PageStates.empty(symbol: "puzzlepiece.extension", title: "Update the Add-on",
                                          text: "Tasks needs \(AddOnUpdate.pushName) 0.9.32 or later on \(HostWord.phrase).")   // Mac polish #139
@@ -1530,14 +1587,17 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             state.button = button
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.updateAddOn() }
             showEmpty(state)
-        } else if searching, !matches, store.hasList {
-            showEmpty(PageStates.searchMiss(query.trimmingCharacters(in: .whitespaces)))
-        } else if !store.hasList, !store.loading, let reason = store.error {
-            showEmpty(PageStates.error(title: "Couldn’t Load Tasks", reason: reason) { [weak self] in
-                Task { await self?.store.refresh(force: true) }
-            })
         } else {
-            showEmpty(nil)
+            switch listState {
+            case .searchMiss(let words) where activeFilters.isEmpty:
+                showEmpty(PageStates.searchMiss(words))
+            case .failed(let reason):
+                showEmpty(PageStates.error(title: "Couldn’t Load Tasks", reason: reason) { [weak self] in
+                    Task { await self?.store.refresh(force: true) }
+                })
+            default:
+                showEmpty(nil)
+            }
         }
         hqPlaceMacEmptyTitle()
     }
@@ -1603,14 +1663,22 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     }
 
     private func pulledToRefresh() {
-        refreshStarted = Date()
-        Task { await store.refresh(force: true) }
-        if isOverviewRoot || current == .suggested || DeviceWord.isMac { Task { await ideas.refresh(force: true) } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            self?.refreshStarted = nil
-            self?.collectionView.refreshControl?.endRefreshing()
+        let suggested = (isOverviewRoot || current == .suggested || DeviceWord.isMac) ? ideas : nil
+        pull.refresh(collectionView) { [store] in
+            await store.refresh(force: true)
+        } companion: {
+            await suggested?.refresh(force: true)
         }
     }
+
+    #if DEBUG
+    func debugSearch(_ text: String) {
+        guard let search = searchCapsule?.searchController else { return }
+        searchCapsule?.openSearch()
+        search.searchBar.text = text
+        updateSearchResults(for: search)
+    }
+    #endif
 
     func updateSearchResults(for searchController: UISearchController) {
         let text = searchController.searchBar.text ?? ""
@@ -1621,6 +1689,24 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     }
 
     // MARK: Actions
+
+    private func clearFilter(_ kind: TaskActiveFilter.Kind) {
+        PagesHaptics.selection()
+        switch kind {
+        case .bot: scope.set(PagesScope.all); return // The scope observer refreshes every open view.
+        case .priority: priorityFilter = nil
+        case .tag: tagFilter = nil
+        }
+        filtersChanged(animated: true)
+    }
+
+    private func filtersChanged(animated: Bool) {
+        reload(animated: animated)
+        guard viewIfLoaded?.window != nil, store.hasList, !store.needsAddOn,
+              searching || (!isOverviewRoot && current != .goals) else { return }
+        let count = current == .suggested && !searching ? ideaCards.count : rows.count + goalCards.count
+        HQAnnounce.say(TaskActiveFilter.announcement(activeFilters, count: count))
+    }
 
     private var nestsBotScope: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && scopeItem.compact
@@ -1649,7 +1735,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         }
         var filters: [UIMenuElement] = []
         if nestsBotScope, bots.count >= 2 { filters.append(ScopeMenu.filter(scope: scope, bots: bots)) }
-        if store.fieldsSupported && current != .suggested && current != .goals {
+        if store.fieldsSupported && (searching || (current != .suggested && current != .goals)) {
             let priSubtitle = priorityFilter.map { TodoViews.priorityWord($0) }
             let priChoices: [(Int?, String)] = [(nil, "Any Priority"), (1, "High"), (2, "Medium"), (3, "Low")]
             let priMenu = UIMenu(title: "Priority", image: UIImage(systemName: "flag"),
@@ -1657,7 +1743,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 UIAction(title: title, state: priorityFilter == level ? .on : .off) { [weak self] _ in
                     PagesHaptics.selection()
                     self?.priorityFilter = level
-                    self?.reload(animated: true)
+                    self?.filtersChanged(animated: true)
                 }
             })
             priMenu.accessibilityValue = priSubtitle
@@ -1667,13 +1753,13 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 var tagActions = [UIAction(title: "All Tags", state: tagFilter == nil ? .on : .off) { [weak self] _ in
                     PagesHaptics.selection()
                     self?.tagFilter = nil
-                    self?.reload(animated: true)
+                    self?.filtersChanged(animated: true)
                 }]
                 tagActions += tags.map { tag in
                     UIAction(title: "#\(tag)", state: tagFilter?.caseInsensitiveCompare(tag) == .orderedSame ? .on : .off) { [weak self] _ in
                         PagesHaptics.selection()
                         self?.tagFilter = tag
-                        self?.reload(animated: true)
+                        self?.filtersChanged(animated: true)
                     }
                 }
                 let tagMenu = UIMenu(title: "Tag", image: UIImage(systemName: "tag"),
@@ -1946,28 +2032,20 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         // moves to Done.
         PagesHaptics.success()
         ticking.insert(id)
-        reload(animated: false)
         HQAnnounce.say("Done: \(task.title)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + (HQMotion.reduced ? 0.1 : TaskCheckOff.tick)) { [weak self] in
+        let save = TaskCheckOff.submit(id, store: store, reduced: HQMotion.reduced) { _ = blowAway(id) }
+        if HQMotion.reduced { reload(animated: false) }
+        Task { [weak self] in
+            let saved = await save.value
             guard let self else { return }
-            let blown = self.blowAway(id)
-            Task {
-                // The save moves the row at once (the store shows it before the gateway answers), so it waits until
-                // the dust's front is most of the way across: the list closes behind the dust, not under what stands.
-                if blown { try? await Task.sleep(for: .seconds(TaskCheckOff.sweep * 0.8)) }
-                let saved = await self.store.setDone(id, true)
-                if saved { self.offerUndoDone(task) } else { PagesHaptics.error() }   // the notice says why
-                self.ticking.remove(id)
-                self.reload(animated: true)
-                guard blown else { return }
-                // Where the row went (Done on show, its next date, or back where it was when the save was refused)
-                // it comes back in once the list has settled.
-                try? await Task.sleep(for: .seconds(0.35))
-                self.dusted.remove(id)
-                if let path = self.dataSource.indexPath(for: .task(id)), let cell = self.collectionView.cellForItem(at: path) {
-                    UIView.animate(withDuration: HQMotion.pane) { cell.contentView.alpha = 1 }   // motion-ok: opacity only
-                }
+            self.ticking.remove(id)
+            self.dusted.remove(id)
+            if let path = self.dataSource.indexPath(for: .task(id)) {
+                self.collectionView.cellForItem(at: path)?.contentView.alpha = 1
             }
+            self.reload(animated: true)
+            if !saved { PagesHaptics.error() }
+            else if self.store.task(id)?.isDone == true { self.offerUndoDone(task) }
         }
     }
 
@@ -1979,6 +2057,12 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
               TaskDust.play(over: cell.contentView, in: collectionView) else { return false }
         dusted.insert(id)
         cell.contentView.alpha = 0
+        // A slow PATCH must not keep the optimistic destination invisible.
+        DispatchQueue.main.asyncAfter(deadline: .now() + TaskCheckOff.sweep) { [weak self] in
+            guard let self, self.dusted.remove(id) != nil,
+                  let path = self.dataSource.indexPath(for: .task(id)) else { return }
+            self.collectionView.cellForItem(at: path)?.contentView.alpha = 1
+        }
         return true
     }
 

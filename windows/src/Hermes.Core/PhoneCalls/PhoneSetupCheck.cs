@@ -28,6 +28,8 @@ public sealed record PhoneSetupCheckReads
     public bool AssistantNotFound { get; init; }
     public samplehostBalance? Balance { get; init; }
     public string? KeyError { get; init; }
+    public bool KeyUnconfirmed { get; init; }
+    public bool ProfileNotFound { get; init; }
     public string? DestinationNumber { get; init; }
 }
 
@@ -48,7 +50,8 @@ public static class PhoneSetupCheck
         }
         if (!string.IsNullOrWhiteSpace(reads.KeyError))
         {
-            rows.Add(new("key", "samplehost API Key", PhoneSetupCheckState.Fail, reads.KeyError!, "Check that your key is active in the samplehost portal."));
+            rows.Add(new("key", "samplehost API Key", reads.KeyUnconfirmed ? PhoneSetupCheckState.Unknown : PhoneSetupCheckState.Fail,
+                reads.KeyError!, reads.KeyUnconfirmed ? "Try the check again in a moment." : "Review the key and its permissions in samplehost."));
             return rows;
         }
         rows.Add(new("key", "samplehost API Key", PhoneSetupCheckState.Pass, "Connected to samplehost."));
@@ -77,7 +80,7 @@ public static class PhoneSetupCheck
         {
             rows.Add(new("from", "From Number", PhoneSetupCheckState.Fail,
                 $"{PhoneFormatting.FormatShown(setup.FromNumber)} isn’t on the voice connection you chose.",
-                "Click Fix Voice Connection in Phone Settings, or assign the number to this Voice API connection in the samplehost portal."));
+                "Confirm the number assignment and choose Save and Link, or change it in the samplehost portal."));
         }
         else
         {
@@ -120,6 +123,10 @@ public static class PhoneSetupCheck
         {
             rows.Add(new("profile", "Outbound Voice Profile", PhoneSetupCheckState.Fail, "No outbound voice profile attached.", "Click Fix Voice Connection or attach an Outbound Voice Profile to your Call Control app in samplehost."));
         }
+        else if (reads.ProfileNotFound)
+        {
+            rows.Add(new("profile", "Outbound Voice Profile", PhoneSetupCheckState.Fail, "The linked profile is missing.", "Choose another connection or attach a profile in samplehost."));
+        }
         else if (reads.VoiceProfile == null)
         {
             rows.Add(new("profile", "Outbound Voice Profile", PhoneSetupCheckState.Unknown, "Couldn’t read outbound voice profile."));
@@ -130,18 +137,24 @@ public static class PhoneSetupCheck
         }
         else
         {
-            var country = CountryOf(reads.DestinationNumber ?? setup.FromNumber);
+            var specific = !string.IsNullOrWhiteSpace(reads.DestinationNumber);
+            var country = specific ? CountryOf(reads.DestinationNumber)
+                : reads.Numbers?.FirstOrDefault(n => n.PhoneNumber == setup.FromNumber)?.Country;
             var allowed = reads.VoiceProfile.WhitelistedDestinations;
-            if (country != null && allowed.Count > 0 && !allowed.Contains(country, StringComparer.OrdinalIgnoreCase))
+            var restricted = country != null && allowed.Count > 0 && !allowed.Contains(country, StringComparer.OrdinalIgnoreCase);
+            if (specific && restricted)
             {
                 rows.Add(new("profile", "Allowed Countries", PhoneSetupCheckState.Fail,
-                    $"{country} is not whitelisted on {reads.VoiceProfile.Name}.",
-                    $"Add {country} to Whitelisted Destinations in samplehost."));
+                    $"Calls to {country} aren’t enabled on {reads.VoiceProfile.Name}.",
+                    "Review the allowed destinations in samplehost."));
             }
             else
             {
-                rows.Add(new("profile", "Outbound Voice Profile", PhoneSetupCheckState.Pass,
-                    country != null ? $"{reads.VoiceProfile.Name} ({country} allowed)" : reads.VoiceProfile.Name));
+                rows.Add(new("profile", "Outbound Voice Profile", PhoneSetupCheckState.Pass, $"{reads.VoiceProfile.Name} is enabled."));
+                if (restricted)
+                    rows.Add(new("countries", "Allowed Countries", PhoneSetupCheckState.Warn,
+                        $"Calls to your number’s country ({country}) may be restricted. Other destinations can still work.",
+                        "Check the destination country before dialing."));
             }
         }
 
@@ -160,7 +173,7 @@ public static class PhoneSetupCheck
         }
         else if (!reads.Assistant.TelephonyEnabled)
         {
-            rows.Add(new("assistant", "Assistant Telephony", PhoneSetupCheckState.Fail, $"{reads.Assistant.Name} has telephony turned off.", "Enable Telephony on this assistant."));
+            rows.Add(new("assistant", "Assistant Telephony", PhoneSetupCheckState.Fail, $"{reads.Assistant.Name} isn’t configured for phone calls.", "Enable Telephony on this assistant."));
         }
         else
         {
@@ -175,7 +188,7 @@ public static class PhoneSetupCheck
                 || model.Contains("gpt-4o-mini-realtime", StringComparison.OrdinalIgnoreCase);
             rows.Add(new("model", "Assistant Model",
                 isLiveWarn ? PhoneSetupCheckState.Warn : PhoneSetupCheckState.Pass,
-                isLiveWarn ? $"{model} may skip ask_owner tool pauses reliably." : model,
+                isLiveWarn ? $"{model} may speak over a question that needs your input." : model,
                 isLiveWarn ? "Consider switching to a standard tool-calling model if mid-call questions miss." : null));
         }
 
@@ -187,7 +200,7 @@ public static class PhoneSetupCheck
                 synced ? PhoneSetupCheckState.Pass : PhoneSetupCheckState.Warn,
                 synced
                     ? (setup.RecordCalls ? "Recording enabled." : "Recording off.")
-                    : "Assistant recording setting differs; Hermes syncs it automatically when dialing."));
+                    : "The assistant’s recording setting differs. HQ will apply your preference before dialing."));
         }
 
         // 8. Assistant call quality tuning (H14)
@@ -228,54 +241,46 @@ public static class PhoneSetupCheck
         if (string.IsNullOrWhiteSpace(apiKey))
             return Evaluate(setup, hasKey: false, new PhoneSetupCheckReads { DestinationNumber = destinationNumber });
 
-        IReadOnlyList<samplehostNumber>? numbers = null;
-        samplehostCallControlApp? app = null;
-        var connectionNotFound = false;
-        samplehostVoiceProfile? profile = null;
-        samplehostAssistantDetail? assistant = null;
-        var assistantNotFound = false;
-        samplehostBalance? balance = null;
-
-        try
-        {
-            numbers = await api.AllPhoneNumbersAsync(apiKey, ct);
-        }
-        catch (Exception ex)
+        IReadOnlyList<samplehostNumber> numbers;
+        try { numbers = await api.AllPhoneNumbersAsync(apiKey, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return Evaluate(setup, hasKey: true, new PhoneSetupCheckReads
             {
                 KeyError = PhoneMessages.Format(ex, apiKey),
+                KeyUnconfirmed = ex is not samplehostException { Kind: samplehostErrorKind.Unauthorized or samplehostErrorKind.Forbidden },
                 DestinationNumber = destinationNumber,
             });
         }
 
-        if (!string.IsNullOrWhiteSpace(setup.ConnectionId))
+        async Task<(T? Value, bool Missing)> Inspect<T>(Func<Task<T?>> fetch) where T : class
         {
-            try { app = await api.CallControlAppAsync(apiKey, setup.ConnectionId, ct); }
-            catch (samplehostException ex) when (ex.IsNotFound) { connectionNotFound = true; }
-            catch (Exception) { }
+            try { return (await fetch(), false); }
+            catch (samplehostException ex) when (ex.IsNotFound) { return (null, true); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return (null, false); }
         }
-        if (!string.IsNullOrWhiteSpace(app?.OutboundVoiceProfileId))
-        {
-            try { profile = await api.VoiceProfileAsync(apiKey, app!.OutboundVoiceProfileId!, ct); } catch (Exception) { }
-        }
-        if (!string.IsNullOrWhiteSpace(setup.AssistantId))
-        {
-            try { assistant = await api.AssistantAsync(apiKey, setup.AssistantId, ct); }
-            catch (samplehostException ex) when (ex.IsNotFound) { assistantNotFound = true; }
-            catch (Exception) { }
-        }
-        try { balance = await api.BalanceAsync(apiKey, ct); } catch (Exception) { }
 
+        var balance = Inspect(() => api.BalanceAsync(apiKey, ct));
+        var assistant = Inspect(() => string.IsNullOrWhiteSpace(setup.AssistantId)
+            ? Task.FromResult<samplehostAssistantDetail?>(null) : api.AssistantAsync(apiKey, setup.AssistantId, ct));
+        var app = await Inspect(() => string.IsNullOrWhiteSpace(setup.ConnectionId)
+            ? Task.FromResult<samplehostCallControlApp?>(null) : api.CallControlAppAsync(apiKey, setup.ConnectionId, ct));
+        var profileId = app.Value?.OutboundVoiceProfileId;
+        var profile = await Inspect(() => string.IsNullOrWhiteSpace(profileId)
+            ? Task.FromResult<samplehostVoiceProfile?>(null) : api.VoiceProfileAsync(apiKey, profileId, ct));
+        var detail = await assistant;
+        var credit = await balance;
+        ct.ThrowIfCancellationRequested();
         return Evaluate(setup, hasKey: true, new PhoneSetupCheckReads
         {
             Numbers = numbers,
-            Connection = app,
-            ConnectionNotFound = connectionNotFound,
-            VoiceProfile = profile,
-            Assistant = assistant,
-            AssistantNotFound = assistantNotFound,
-            Balance = balance,
+            Connection = app.Value,
+            ConnectionNotFound = app.Missing,
+            VoiceProfile = profile.Value,
+            ProfileNotFound = profile.Missing,
+            Assistant = detail.Value,
+            AssistantNotFound = detail.Missing,
+            Balance = credit.Value,
             DestinationNumber = destinationNumber,
         });
     }

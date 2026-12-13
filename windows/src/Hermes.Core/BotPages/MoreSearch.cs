@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Hermes.Core.Settings;
+using Hermes.Core.Sessions;
 
 namespace Hermes.Core.BotPages;
 
@@ -9,12 +10,13 @@ namespace Hermes.Core.BotPages;
 /// is also what Open Quickly shows (App/Mac/MacOpenQuickly.swift); on Windows the sidebar's search (Ctrl+K) uses it.
 public static class MoreSearch
 {
-    public enum Kind { GoTo, Bots, Sessions, Settings, Actions }
+    public enum Kind { GoTo, Bots, Sessions, Settings, Actions, Projects }
 
     public static string Title(Kind k) => k switch
     {
         Kind.GoTo => "Go To",
         Kind.Bots => "Bots",
+        Kind.Projects => "Projects",
         Kind.Sessions => "Sessions",
         Kind.Settings => "Settings",
         _ => "Actions",
@@ -46,6 +48,7 @@ public static class MoreSearch
         ["usage"] = ["usage", "tokens", "cost"],
         ["passwords"] = ["passwords", "logins", "cards", "addresses", "keys", "vault", "keychain", "1password", "bitwarden"],
         ["composio"] = ["composio", "connect apps", "api key", "gmail", "slack", "apps"],
+        ["gbrain"] = ["g brain", "knowledge base", "knowledge graph", "memory", "wiki", "pages", "backlinks", "saved facts", "recall", "hermes-hq-gbrain"],
         ["webhooks"] = ["webhooks", "hooks", "triggers"],
         ["import-sessions"] = ["import", "claude", "codex", "conversation", "sessions"],
     };
@@ -95,24 +98,26 @@ public static class MoreSearch
         return 3;
     }
 
-    /// Matching rows best first; rows of one score keep the order they came in. Duplicate ids are dropped.
+    /// An exact name beats other prefixes, including when only the first six rows are shown.
     public static IReadOnlyList<Item> Rank(IEnumerable<Item> items, string query)
     {
         var seen = new HashSet<string>();
+        var wanted = Normalize(query);
         return [.. items.Select((item, index) => (item, index))
             .Where(x => seen.Add(x.item.Id))
             .Select(x => (x.item, x.index, score: Score(query, x.item.Title, x.item.Words, x.item.Detail)))
             .Where(x => x.score != null)
-            .OrderBy(x => x.score).ThenBy(x => x.index)
+            .OrderBy(x => x.score).ThenByDescending(x => x.score == 0 && Normalize(x.item.Title) == wanted).ThenBy(x => x.index)
             .Select(x => x.item)];
     }
 
     /// `pages`: every place on show. `settings`: the Settings index (`SettingsShown`), found as Settings' own search finds
-    /// it — pages first, then the index's order, one row per label and place, at most `Limit` (MoreSearch.swift:104-109:
+    /// it — exact labels, pages, then other rows, one row per label and place, at most `Limit` (MoreSearch.swift:104-109:
     /// `SettingsSearch.results`, not More's scores, and not by the "Settings ›" of a row's detail). `allSessions`: after
     /// "Show All N". An empty query has no results.
     public static IReadOnlyList<Group> Results(string query, IEnumerable<Item> pages, IEnumerable<Item> bots, IEnumerable<Item> sessions,
-        IEnumerable<SettingsSearchEntry> settings, IEnumerable<Item> actions, bool allSessions = false)
+        IEnumerable<SettingsSearchEntry> settings, IEnumerable<Item> actions, bool allSessions = false,
+        IEnumerable<SessionProjectEntry>? projects = null)
     {
         if (Normalize(query).Length == 0) return [];
         var groups = new List<Group>();
@@ -121,17 +126,33 @@ public static class MoreSearch
             var ranked = Rank(items, query);
             if (ranked.Count > 0) groups.Add(new Group(kind, [.. ranked.Take(cap)], ranked.Count));
         }
-        Add(Kind.GoTo, pages.Select(p => p with
-        {
-            Keywords = [.. p.Words, .. PageKeywords.TryGetValue(p.Id, out var extra) ? extra : []],
-        }));
+        // A Settings shortcut and its sidebar place share a single direct result, including both sets of
+        // search words. The plugin page host needs a specific dashboard page and cannot open on its own.
+        var places = pages.Where(p => p.Id != Shell.SidebarLayout.PluginPagePlaceId).ToList();
+        var ids = places.Select(p => p.Id).ToHashSet();
+        var byPlace = settings.ToLookup(e => SettingsSearch.SidebarPlace(e.Target) is { } id && ids.Contains(id) ? id : null);
+        Add(Kind.GoTo, places.Select(p => WithPlaceAliases(p, byPlace[p.Id])));
         Add(Kind.Bots, bots);
+        if (projects != null)
+        {
+            var entries = projects.Where(p => ProjectDirectory.Folder(p.Key) != null).ToList();
+            var suffixes = ProjectDirectory.Distinguish(entries);
+            Add(Kind.Projects, entries.Select(p => new Item(p.Key, p.Label,
+                suffixes.GetValueOrDefault(p.Key) ?? p.Key, [p.Key, "project", "folder"])));
+        }
         Add(Kind.Sessions, sessions, allSessions ? int.MaxValue : Limit);
-        var found = SettingsSearch.Results(query, settings, Limit);
+        var found = SettingsSearch.Results(query, byPlace[null], Limit);
         if (found.Count > 0) groups.Add(new Group(Kind.Settings, [.. found.Select(SettingsItem)], found.Count));
         Add(Kind.Actions, actions);
         return groups;
     }
+
+    /// A tool has the same aliases in All Tools and Open Quickly, including Settings shortcuts to that place.
+    internal static Item WithPlaceAliases(Item page, IEnumerable<SettingsSearchEntry> shortcuts) => page with
+    {
+        Keywords = [.. page.Words, .. PageKeywords.GetValueOrDefault(page.Id) ?? [],
+            .. shortcuts.SelectMany(e => e.Keywords.Append(e.Label).Append(e.Context))],
+    };
 
     /// A Settings result as a row: its label, "Settings › <context>" ("Settings" for a page with none), its entry id.
     public static Item SettingsItem(SettingsSearchEntry e) =>

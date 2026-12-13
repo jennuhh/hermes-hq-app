@@ -1,6 +1,6 @@
 // [design-system] Async-safe confirmation dialog primitive (`HQConfirmDialog`).
 // Prevents double-submission while `onConfirm` is awaiting, blocks accidental dismissal while pending
-// unless `dismissWhilePending` is enabled, uses `HQButtonStyle` + `HQStableLabel`, and adapts cleanly
+// unless `dismissWhilePending` is enabled, uses `HQButtonStyle` + `HQAsyncButton`, and adapts cleanly
 // across iPhone, iPad, and Mac Catalyst.
 
 import SwiftUI
@@ -24,56 +24,60 @@ struct HQConfirmDialogSheet: View {
 
     var body: some View {
         let _ = Theme.touch()
-        VStack(alignment: .leading, spacing: dp(HQSpace.s16)) {
-            HStack(alignment: .top, spacing: dp(HQSpace.s12)) {
-                Image(systemName: tone.defaultSymbolName)
-                    .font(Font.hq(.title3, weight: .semibold))
-                    .foregroundStyle(tone.foregroundColor)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: dp(HQSpace.s6)) {
-                    Text(title)
-                        .font(Font.hq(.headline))
-                        .foregroundStyle(Color.hqLabel)
-                    Text(message)
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                        .fixedSize(horizontal: false, vertical: true)
+        ScrollView {
+            VStack(alignment: .leading, spacing: dp(HQSpace.s16)) {
+                HStack(alignment: .top, spacing: dp(HQSpace.s12)) {
+                    Image(systemName: tone.defaultSymbolName)
+                        .font(Font.hq(.title3, weight: .semibold))
+                        .foregroundStyle(tone.foregroundColor)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: dp(HQSpace.s6)) {
+                        Text(title)
+                            .font(Font.hq(.headline))
+                            .foregroundStyle(Color.hqLabel)
+                        Text(message)
+                            .font(Font.hq(.subheadline))
+                            .foregroundStyle(Color.hqLabel2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: dp(HQSpace.s8)) {
-                    Spacer(minLength: 0)
-                    cancelButton
-                    confirmButton
-                }
-                VStack(spacing: dp(HQSpace.s8)) {
-                    confirmButton
-                    cancelButton
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: dp(HQSpace.s8)) {
+                        Spacer(minLength: 0)
+                        cancelButton()
+                        confirmButton()
+                    }
+                    VStack(spacing: dp(HQSpace.s8)) {
+                        confirmButton(fullWidth: true)
+                        cancelButton(fullWidth: true)
+                    }
                 }
             }
+            .padding(dp(HQSpace.s20))
+            .frame(maxWidth: HQContainerWidth.medium, alignment: .leading)
         }
-        .padding(dp(HQSpace.s20))
-        .frame(maxWidth: HQContainerWidth.medium, alignment: .leading)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(uiColor: HQPalette.sheetPage))
         .hqGlassSheetPage()
         .interactiveDismissDisabled(pending && !dismissWhilePending)
     }
 
-    private var cancelButton: some View {
+    private func cancelButton(fullWidth: Bool = false) -> some View {
         Button(cancelTitle) {
             Haptics.play(.selection)
             onDismiss()
         }
-        .buttonStyle(HQButtonStyle(.secondary, size: .regular))
+        .buttonStyle(HQButtonStyle(.secondary, size: .regular, fullWidth: fullWidth))
         .disabled(pending && !dismissWhilePending)
     }
 
-    private var confirmButton: some View {
+    private func confirmButton(fullWidth: Bool = false) -> some View {
         HQAsyncButton(
             confirmTitle,
             role: confirmRole,
             size: .regular,
+            fullWidth: fullWidth,
             isLoading: pending,
             loadingTitle: pendingTitle ?? "\(confirmTitle)…"
         ) {
@@ -109,7 +113,7 @@ extension View {
                 onConfirm: onConfirm,
                 onDismiss: { isPresented.wrappedValue = false }
             )
-            .presentationDetents([.height(220), .medium])
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
     }

@@ -30,6 +30,7 @@ class Chat(bool offline)
 static class Ui { public static object Glyph(string _) => new(); }
 class ModelMenuModel { public string Subtitle = ""; public static ModelMenuModel Build(object _) => new(); }
 static class PromptLibrary { public const string Title = "Prompts"; }
+static class AppLog { public static void Error(string _, Exception e) => throw e; }
 static class ModelsDialog
 {
     public static List<(object Root, Chat Chat, Route Owner, string? Query)> Requested = [];

@@ -60,6 +60,11 @@ nonisolated struct ClientActivityReport: Sendable, Equatable {
     var canAlert: Bool = true
     var away: Bool = false
 
+    /// [v1.0.2] Empty-session active heartbeats (`sessions: []`, `away: false`, `can_alert: true`) require
+    /// `ClientCapabilitiesResult.client_activity_connection == true`; older session-only gateways treat them as a
+    /// withdrawal that erases recent input.
+    var requiresConnectionPresence: Bool { sessions.isEmpty && !away && canAlert }
+
     var json: JSONValue {
         let bounded = Array(sessions.filter { !$0.isEmpty && $0.count <= 256 }.prefix(16))
         return .object([

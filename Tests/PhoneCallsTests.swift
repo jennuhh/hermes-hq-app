@@ -154,7 +154,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         XCTAssertEqual(numbers.first?.connection_id, "conn-1")
         let seen = try XCTUnwrap(samplehostStub.seen.first)
         XCTAssertEqual(seen.method, "GET")
-        XCTAssertEqual(seen.url.host, "api.samplehost.com")
+        XCTAssertEqual(seen.url.host, "api.samplehost.invalid")
         XCTAssertEqual(seen.path, "/v2/phone_numbers")
         XCTAssertEqual(seen.query["page[size]"], "250")
         XCTAssertEqual(seen.headers["Authorization"], "Bearer KEYTEST")
@@ -201,7 +201,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         try await api().optimizeAssistant(id: "assistant-1", recording: false)
         let post = try XCTUnwrap(samplehostStub.seen.first { $0.method == "POST" && $0.path == "/v2/ai/assistants/assistant-1" })
         let sent = post.json
-        XCTAssertEqual(sent["greeting"] as? String, "")
+        XCTAssertNil(sent["greeting"], "Optimization must not erase the stored greeting")
         XCTAssertEqual(sent["enabled_features"] as? [String], ["telephony"])
         XCTAssertEqual((sent["transcription"] as? [String: Any])?["model"] as? String, "deepgram/flux")
         XCTAssertEqual((sent["interruption_settings"] as? [String: Any])?["enable"] as? Bool, true)
@@ -239,6 +239,9 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         }
         let apps = try await api().callControlApps()
         XCTAssertEqual(apps.map(\.id), ["cc-1"])
+        let inventory = try await api().callControlApps(includingInactive: true)
+        XCTAssertEqual(inventory.map(\.id), ["cc-1", "cc-2"])
+        XCTAssertTrue(PhoneConnectionResolver.needsFix(try XCTUnwrap(inventory.last)))
         XCTAssertEqual(apps.first?.webhook_event_url, "https://voice-events.invalid/hermes-hq")
         XCTAssertEqual(samplehostStub.seen.first?.path, "/v2/call_control_applications")
     }
@@ -246,6 +249,8 @@ nonisolated final class PhoneCallsTests: XCTestCase {
     @MainActor func testProvisionVoiceConnectionCreatesProfileCallControlAppAndAssignsNumber() async throws {
         samplehostStub.reset { seen in
             switch (seen.method, seen.path) {
+            case ("GET", "/v2/phone_numbers/num-1"):
+                return (200, ["data": ["id": "num-1", "phone_number": "+12125550100", "status": "active", "connection_id": "texml-auto-1"]])
             case ("GET", "/v2/outbound_voice_profiles"):
                 return (200, ["data": []])
             case ("POST", "/v2/outbound_voice_profiles"):
@@ -281,6 +286,8 @@ nonisolated final class PhoneCallsTests: XCTestCase {
     @MainActor func testRepairVoiceConnectionReplacesTeXMLConnectionWithExistingVoiceApp() async throws {
         samplehostStub.reset { seen in
             switch (seen.method, seen.path) {
+            case ("GET", "/v2/phone_numbers/num-1"):
+                return (200, ["data": ["id": "num-1", "phone_number": "+12125550100", "status": "active", "connection_id": "texml-99"]])
             case ("GET", "/v2/call_control_applications/texml-99"):
                 return (404, [:])
             case ("GET", "/v2/call_control_applications"):
@@ -323,9 +330,8 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         let id = try await calls.place(sessionID: "s1", to: "+15550100002", purpose: "Book a table for two",
                                        name: "Corner Bistro", botName: "Otto")
         XCTAssertEqual(id, Self.callID)
-        let autoOptimize = try XCTUnwrap(samplehostStub.seen.first { $0.method == "POST" && $0.path == "/v2/ai/assistants/assistant-1" })
-        XCTAssertEqual((autoOptimize.json["telephony_settings"] as? [String: Any])?["noise_suppression"] as? String, "aicoustics",
-                       "existing suboptimal assistant is auto-tuned before dialing")
+        XCTAssertFalse(samplehostStub.seen.contains { $0.method == "POST" && $0.path == "/v2/ai/assistants/assistant-1" },
+                       "dialing with a matching recording preference must preserve a shared assistant's tuning")
         let dial = try XCTUnwrap(samplehostStub.seen.first { $0.path == "/v2/calls" })
         XCTAssertEqual(dial.method, "POST")
         let body = dial.json
@@ -341,7 +347,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         let assistant = try XCTUnwrap(body["assistant"] as? [String: Any])
         XCTAssertEqual(assistant["id"] as? String, "assistant-1")
         let greeting = assistant["greeting"] as? String ?? ""
-        XCTAssertTrue(greeting.contains("Hi there, this is Otto."), "warm immediate greeting with bot name: \(greeting)")
+        XCTAssertTrue(greeting.contains("Hi, this is Otto, an AI assistant."), "warm immediate greeting with bot name: \(greeting)")
         XCTAssertTrue(greeting.contains("book a table for two"), "context right in the pickup greeting: \(greeting)")
         XCTAssertFalse(greeting.localizedCaseInsensitiveContains("the owner"))
         XCTAssertFalse(String(decoding: dial.body ?? Data(), as: UTF8.self).contains("60 seconds"))
@@ -583,7 +589,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
             XCTAssertFalse(String(data: seen.body ?? Data(), encoding: .utf8)?.contains(Self.key) ?? false, "key in a body")
             XCTAssertEqual(seen.headers["Authorization"], "Bearer \(Self.key)")
             XCTAssertEqual(seen.url.scheme, "https")
-            XCTAssertEqual(seen.url.host, "api.samplehost.com")
+            XCTAssertEqual(seen.url.host, "api.samplehost.invalid")
         }
         let api = api()
         var dumped = ""
@@ -623,7 +629,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
     // MARK: Where requests go
 
     @MainActor func testOnlysamplehostOverHTTPSAndALoopbackFakeInDebug() async {
-        XCTAssertEqual(samplehostEndpoint.production.absoluteString, "https://api.samplehost.com/v2")
+        XCTAssertEqual(samplehostEndpoint.production.absoluteString, "https://api.samplehost.invalid/v2")
         XCTAssertEqual(samplehostEndpoint.base(environment: [:]), samplehostEndpoint.production)
         for bad in ["http://127.0.0.1:9/v2", "https://example.com/v2", "https://127.0.0.1.example.com/v2", "https://u:p@127.0.0.1/v2",
                     "https://127.0.0.1/v2?x=1", "https://localhost:9/v2"] {
@@ -633,7 +639,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         XCTAssertEqual(samplehostEndpoint.base(environment: ["HQ_SAMPLEHOST_BASE_URL": "https://127.0.0.1:19979/v2"]).absoluteString,
                        "https://127.0.0.1:19979/v2", "DEBUG builds only (compiled out of Release)")
         samplehostStub.reset { _ in (200, ["data": []]) }
-        let insecure = samplehostAPI(key: Self.key, base: URL(string: "http://api.samplehost.com/v2")!, session: samplehostStub.session)
+        let insecure = samplehostAPI(key: Self.key, base: URL(string: "http://api.samplehost.invalid/v2")!, session: samplehostStub.session)
         do { _ = try await insecure.phoneNumbers(); XCTFail("sent over HTTP") } catch { XCTAssertEqual(error as? samplehostError, .refusedURL) }
         XCTAssertTrue(samplehostStub.seen.isEmpty)
     }

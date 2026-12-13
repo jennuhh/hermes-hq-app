@@ -82,9 +82,11 @@ extension ChatViewController {
         let sent = sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
         // [shopping] Approve: the answer is out (Pay's, so the bot waits for the approval), then the service's page
-        // opens: its own app when it is installed (a universal link), the browser otherwise.
-        if answer == .pay, sent, let page = card.order.approveURL {
-            UIApplication.shared.open(page)
+        // opens: its own app when it is installed (a universal link), the browser otherwise. Re-validate against the
+        // vetted payment approval allowlist right before opening.
+        if answer == .pay, sent, let page = card.order.approveURL,
+           let vetted = ShoppingCards.approvalPage(page.absoluteString) {
+            UIApplication.shared.open(vetted)
         }
     }
 

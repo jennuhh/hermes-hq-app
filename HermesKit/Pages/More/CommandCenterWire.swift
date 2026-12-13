@@ -82,6 +82,27 @@ nonisolated struct GatewayStatusReport: Sendable, Equatable {
 
 // MARK: - Update check
 
+/// [v1.0.2] Source update channels accepted by `POST /api/hermes/update/channel`.
+nonisolated enum HermesUpdateChannel: String, CaseIterable, Sendable, Identifiable {
+    case stable
+    case canary
+    case main
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .stable: "Stable"
+        case .canary: "Canary"
+        case .main: "Main"
+        }
+    }
+
+    static func parse(_ raw: String?) -> HermesUpdateChannel? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !trimmed.isEmpty else { return nil }
+        return HermesUpdateChannel(rawValue: trimmed)
+    }
+}
+
 /// `GET /api/hermes/update/check`.
 nonisolated struct HermesUpdateCheck: Sendable, Equatable {
     /// Commits behind: 0 up to date, -1 behind by an unknown count, nil when the check could not run.
@@ -89,6 +110,8 @@ nonisolated struct HermesUpdateCheck: Sendable, Equatable {
     var updateAvailable: Bool
     /// Only an in-place (git) install can be updated from here; otherwise `message` says what to do.
     var canApply: Bool
+    /// [v1.0.2] True on git source installs that can switch channels via `POST /api/hermes/update/channel`.
+    var channelSelectable: Bool = false
     var message: String?
     var currentVersion: String?
     var command: String?
@@ -97,6 +120,7 @@ nonisolated struct HermesUpdateCheck: Sendable, Equatable {
     // held on or moving back to a release.
     var installMethod: String?
     var channel: String?
+    var branch: String? = nil
     var sourceVersion: String?
     var held: String?
     var rollbackTo: String?
@@ -106,11 +130,13 @@ nonisolated struct HermesUpdateCheck: Sendable, Equatable {
         behind = json["behind"]?.int
         updateAvailable = json["update_available"]?.bool ?? ((behind ?? 0) != 0)
         canApply = json["can_apply"]?.bool ?? false
+        channelSelectable = json["channel_selectable"]?.bool ?? false
         message = json["message"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         currentVersion = json["current_version"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
         command = json["update_command"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         installMethod = json["install_method"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         channel = json["channel"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        branch = json["branch"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         sourceVersion = json["source_version"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
         held = (json["held"]?.string ?? json["held"]?.bool.map { $0 ? "held" : "" }).flatMap { $0.isEmpty ? nil : $0 }
         rollbackTo = json["rollback_to"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }

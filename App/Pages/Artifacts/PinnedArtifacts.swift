@@ -49,7 +49,7 @@ struct PinCardView: View {
         VStack(spacing: 0) {
             // The picture lies over a flexible area and is cut to it: a filled image never sizes the card.
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.wellFill))
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color.clear)
                 .overlay {
                     if let picture {
                         if fills {
@@ -202,7 +202,7 @@ struct PinTileView: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         VStack(spacing: dp(6)) {
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.surface))
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color.clear)
                 .overlay {
                     if let picture {
                         if fills {
@@ -234,7 +234,7 @@ struct PinTileView: View {
                 .overlay { if let working { TileChangingVeil(words: working) } }   // [tiles]
                 .overlay { if ringed { TileChangedRing() } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .hqEditorialTileFrame(radius: radius)
+                .hqEditorialCard(.tile)
                 .overlay { PinHoverFill(hover: hover, shape: shape) }
                 .overlay(alignment: .topLeading) {
                     if editing, let unpin {

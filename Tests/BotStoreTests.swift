@@ -9,6 +9,26 @@ import Testing
         BotStore(client: client, account: .botsTestAccount, cacheDirectory: dir, timing: timing, autoStart: autoStart)
     }
 
+    @Test func visibleSlimRowGetsOneLookupWhileChatHoldsBulkRead() async throws {
+        let client = BotsFakeGatewayClient()
+        client.on("profiles.list") { _ in BotsTest.profilesResult([BotsTest.row("ivy"), BotsTest.row("ash")]) }
+        client.on("session.list") { _ in ["sessions": [["title": "Bot Chat", "id": "tip", "preview": "Hello"]]] }
+        var timing = BotStoreTiming.fast
+        timing.openWait = .seconds(5)
+        let store = makeStore(client, timing: timing)
+        defer { store.stop() }
+        store.noteChatOpening(true)
+        #expect(await BotsTest.waitUntil { store.phase == .slim })
+        store.prioritizeVisibleDetails(["ivy"])
+        #expect(client.calls("session.list").isEmpty)
+        store.setListVisible(true)
+        for _ in 0..<10 { store.prioritizeVisibleDetails(["ash", "ivy"]) }
+        #expect(await BotsTest.waitUntil { store.profile(named: "ash")?.canonicalSession?.preview == "Hello" })
+        #expect(client.calls("session.list").count == 1)
+        #expect(client.calls("session.list").first?.params["profile"]?.string == "ash")
+        #expect(store.phase == .slim)
+    }
+
     // MARK: Pipeline (§3)
 
     @Test func paintsSlimThenFullThenCachesForNextLaunch() async throws {

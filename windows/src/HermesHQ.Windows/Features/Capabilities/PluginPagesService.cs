@@ -24,6 +24,8 @@ public static class PluginPagesService
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Dictionary<string, IReadOnlyList<PluginDashboardPage>>> PagesByAccount = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, DateTimeOffset> LastRead = new(StringComparer.Ordinal);
+    private static int _epoch = -1;
+    private static bool _pending, _force;
     private static CancellationTokenSource? _refreshCts;
     private static HermesClient? _client;
     private static bool _registered;
@@ -43,6 +45,7 @@ public static class PluginPagesService
                 ["plugin", "page", "dashboard", "wiki"]));
         }
         Places.Register(PlaceId, typeof(PluginWebPage));
+        Places.Register(GBrainHome.PlaceId, typeof(PluginWebPage));
 
         AppState.ClientChanged += Use;
         if (AppState.Client is { } client) Use(client);
@@ -55,19 +58,24 @@ public static class PluginPagesService
             _client.BotsChanged -= OnBotsChanged;
             _client.Rpc.Reconnected -= OnReconnected;
         }
-        _refreshCts?.Cancel();
-        _refreshCts = null;
-        _client = client;
+        lock (Gate)
+        {
+            _refreshCts?.Cancel();
+            _refreshCts = null;
+            _client = client;
+            _pending = _force = false;
+            LastRead.Clear();
+        }
         if (client != null)
         {
             client.BotsChanged += OnBotsChanged;
             client.Rpc.Reconnected += OnReconnected;
-            if (client.Bots != null) Refresh(reconnect: false);
+            if (client.Bots != null) OnBotsChanged();
         }
         Changed?.Invoke();
     }
 
-    private static void OnBotsChanged() => Refresh(reconnect: false);
+    private static void OnBotsChanged() => Discover(force: false);
     private static void OnReconnected(bool _) => Refresh(reconnect: true);
 
     /// Every discovered plugin page for the active gateway, deduplicated and sorted by label with its bots in roster order.
@@ -120,26 +128,40 @@ public static class PluginPagesService
         if (changed) Changed?.Invoke();
     }
 
-    /// Refreshes plugin pages across visible bots with bounded concurrency (throttled to 10 min on reconnects).
-    public static void Refresh(bool reconnect = false)
+    /// Explicit refresh bypasses the per-profile cache. Roster notifications and
+    /// reconnects share a flight and refresh newly visible or expired identities.
+    public static void Refresh(bool reconnect = false) => Discover(force: !reconnect);
+
+    private static void Discover(bool force)
     {
         var client = AppState.Client;
         if (client == null) return;
         var account = client.AccountId;
         var profiles = CapabilitiesServices.Bots().Select(b => b.Name).ToList();
-        if (profiles.Count == 0) return;
-
         var now = DateTimeOffset.UtcNow;
+        var epoch = client.Rpc.SocketEpoch;
+        CancellationTokenSource cts;
         lock (Gate)
         {
-            if (reconnect && LastRead.TryGetValue(account, out var prev) && !DashboardPagesMerge.IsDue(prev, now))
+            if (client != _client) return;
+            if (_epoch != epoch)
+            {
+                _epoch = epoch;
+                LastRead.Clear();
+                _refreshCts?.Cancel();
+                _refreshCts = null;
+            }
+            foreach (var removed in LastRead.Keys.Except(profiles).ToList()) LastRead.Remove(removed);
+            if (_refreshCts != null)
+            {
+                _pending = true;
+                _force |= force;
                 return;
-            LastRead[account] = now;
+            }
+            if (!force) profiles.RemoveAll(p => LastRead.TryGetValue(p, out var last) && !DashboardPagesMerge.IsDue(last, now));
+            if (profiles.Count == 0) return;
+            cts = _refreshCts = new CancellationTokenSource();
         }
-
-        _refreshCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _refreshCts = cts;
         var api = new DashboardPagesApi(client.Session);
 
         _ = Task.Run(async () =>
@@ -156,20 +178,15 @@ public static class PluginPagesService
                     DashboardPagesMerge.ReadWidth,
                     cts.Token).ConfigureAwait(false);
 
-                if (cts.IsCancellationRequested || AppState.Client?.AccountId != account) return;
-                if (fetched.Count == 0)
-                {
-                    lock (Gate) LastRead.Remove(account);
-                    return;
-                }
-
                 var changed = false;
                 lock (Gate)
                 {
+                    if (cts.IsCancellationRequested || _refreshCts != cts || client.Rpc.SocketEpoch != epoch) return;
                     if (!PagesByAccount.TryGetValue(account, out var byBot))
                         PagesByAccount[account] = byBot = new Dictionary<string, IReadOnlyList<PluginDashboardPage>>(StringComparer.Ordinal);
                     foreach (var (profile, pages) in fetched)
                     {
+                        LastRead[profile] = DateTimeOffset.UtcNow;
                         if (!byBot.TryGetValue(profile, out var existing) || !existing.SequenceEqual(pages))
                         {
                             byBot[profile] = pages;
@@ -184,13 +201,34 @@ public static class PluginPagesService
             {
                 AppLog.Note("plugin-pages", $"discovery failed: {ex.GetType().Name}");
             }
-        }, cts.Token);
+            finally
+            {
+                bool pending = false, again = false;
+                lock (Gate)
+                {
+                    if (_refreshCts == cts)
+                    {
+                        _refreshCts = null;
+                        pending = _pending;
+                        again = _force;
+                        _pending = _force = false;
+                    }
+                }
+                cts.Dispose();
+                if (pending) Discover(again);
+            }
+        });
     }
 
     /// Opens `page` in `PluginWebPage`, resolving the target bot and sibling bots that also expose the page.
     public static void Open(PluginDashboardPage page, string? profile = null)
     {
         Register();
+        if (page.Name == GBrainHome.PluginName)
+        {
+            Navigator.Open(GBrainHome.PlaceId, profile);
+            return;
+        }
         var target = BuildTarget(page, profile);
         Navigator.Open(PlaceId, target);
     }

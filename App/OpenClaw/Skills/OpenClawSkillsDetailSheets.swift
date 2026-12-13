@@ -83,7 +83,7 @@ struct OpenClawSkillDetailSheet: View {
     // MARK: Head card
 
     private var sourceLine: String {
-        [current.source, current.clawhubVersion.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · ")
+        [current.sourceTitle, current.clawhubVersion.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var headCard: some View {
@@ -296,6 +296,10 @@ struct OpenClawSkillDetailSheet: View {
         OCSection("SKILL.md") {
             if let markdown = model.detailSkillCardMarkdown {
                 OCCode(markdown)
+            } else if let error = model.detailSkillCardError {
+                OCNotice(error, tone: .bad) {
+                    Button("Retry") { Task { await model.loadSkillCard(for: current) } }.ocButton()
+                }
             } else {
                 OCSkillsLoading(text: "Loading skill card…").ocCardBack()
             }

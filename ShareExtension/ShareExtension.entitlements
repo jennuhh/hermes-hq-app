@@ -8,13 +8,11 @@
 	<array>
 		<string>group.com.charlesmcdowell.dispatch</string>
 	</array>
-	<!-- The app's own default Keychain access group (its application identifier), where AccountVault keeps the signed-in
-	     accounts' sessions. Listing it here lets the extension read that item and write a renewed session back; the
-	     app's item never moves and the app's own entitlements don't change, so an update signs nobody out. Team
-	     provisioning profiles allow every TEAMID.* access group: this needs no portal capability. -->
+	<!-- Dedicated share Keychain access group (AccountVault gateway sessions only). The main app's primary group
+	     (SSH keys, Portal, connectors, phone calls) and .push/.widgets groups are deliberately excluded. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).share</string>
 	</array>
 </dict>
 </plist>

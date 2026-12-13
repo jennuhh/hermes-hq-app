@@ -143,9 +143,9 @@ nonisolated enum UpdateGroups {
         let voiceFolded: Set<Int>
         init(_ input: ChatRowBuilder.Input) {
             self.input = input
-            helpers = HelperStatusRows.Plan(input)
+            helpers = input.streamingHelpers ?? HelperStatusRows.Plan(input)
             let threadedIds = Set(input.threads.compactMap { $0.value.isEmpty ? nil : $0.key })
-            voiceFolded = VoiceChatRecord.foldedIndices(in: input.messages,
+            voiceFolded = input.streamingVoiceFold ?? VoiceChatRecord.foldedIndices(in: input.messages,
                                                         hiddenIds: input.voiceFoldedIds,
                                                         hiddenRowIds: input.voiceFoldedRowIds,
                                                         excludedIds: threadedIds)

@@ -100,13 +100,24 @@ nonisolated final class SecondsHearing: ParakeetHearing {
         #expect(shown == 0)
     }
 
-    /// A tap of the microphone (under a fifth of a second) never reaches the model.
+        // A tap of the microphone (under a fifth of a second) never reaches the model.
     @MainActor @Test func aTapIsNotHeard() async {
         let hearing = SecondsHearing()
         let listener = ParakeetLiveWords(hearing: hearing) { _ in }
         feed(listener, seconds: 0.1)
         #expect(await listener.finish() == "")
         #expect(hearing.passes.withLock { $0.isEmpty })
+    }
+
+    /// Stopping past the 14 s window settles the head and tail in two passes without running a redundant third `.last` pass.
+    @MainActor @Test func stoppingPastWindowAvoidsRedundantThirdPass() async {
+        let hearing = SecondsHearing()
+        let listener = ParakeetLiveWords(hearing: hearing) { _ in }
+        feed(listener, seconds: 15)
+        let words = await listener.finish()
+        let wordCount = words.split(separator: " ").count
+        #expect(wordCount >= 13 && wordCount <= 15)
+        #expect(hearing.passes.withLock { $0.count } <= 3, "should settle head and tail without a redundant tail pass")
     }
 
     /// Live Words hands out the larger model's listener when it is ready, and Apple's (none in a simulator) when not.

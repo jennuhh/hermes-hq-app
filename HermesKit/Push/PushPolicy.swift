@@ -4,6 +4,7 @@
 
 import CryptoKit
 import Foundation
+import Security
 
 nonisolated enum PushPolicy {
     /// The signed-in account, as a hash of the normalized gateway address and the username (never a secret), so
@@ -284,15 +285,27 @@ nonisolated enum PushPolicy {
     }
 
     /// An alert iOS showed still sealed read only "New notification": Approve there would run a command nobody saw.
-    static func mayAnswer(_ action: String, delivered: [AnyHashable: Any]) -> Bool { action != "approve" || delivered["seal"] == nil }
+    /// When seal keys exist on this device (or Keychain is still locked before first unlock so key presence cannot be
+    /// verified), also refuse Approve on any unsealed push lacking a valid `PushSeal` opened-proof MAC.
+    static func mayAnswer(_ action: String, delivered: [AnyHashable: Any],
+                          sealKeys: [Data] = PushSealKeys.all(),
+                          keysLocked: Bool = PushSealKeys.locked()) -> Bool {
+        guard action == "approve" else { return true }
+        guard delivered["seal"] == nil else { return false }
+        guard !keysLocked else { return false }
+        guard !sealKeys.isEmpty else { return true }
+        return PushSeal.verifyProof(in: delivered, keys: sealKeys)
+    }
 
     /// A request id the approval route takes.
     static func validRequest(_ id: String) -> Bool { id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil }
 }
 
 /// Approve/Deny taps from pushed alerts, kept until their account is signed in, sent once, given up after ten minutes.
-/// First tap wins; the last 64 settled ids stay. (UserDefaults `hermes.push.answers`.)
+/// First tap wins; the last 64 settled ids stay. Persisted in Keychain (`PushAnswersVault`), never UserDefaults.
 nonisolated struct PushAnswers: Codable, Equatable, Sendable {
+    static let legacyDefaultsKey = "hermes.push.answers"
+
     struct Answer: Codable, Equatable, Sendable {
         let request: String, sessionKey: String, token: String, session: String, choice: String, owner: String
         let tappedAt: Date
@@ -304,11 +317,27 @@ nonisolated struct PushAnswers: Codable, Equatable, Sendable {
     private(set) var pending: [Answer] = []
     private(set) var answered: [String] = []
 
+    var isEmpty: Bool { pending.isEmpty && answered.isEmpty }
+
     static func decode(_ data: Data?) -> Self { data.flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self() }
 
     mutating func enqueue(_ answer: Answer) -> Outcome {
         guard !answered.contains(answer.request), !pending.contains(where: { $0.request == answer.request }) else { return .duplicate }
-        pending.append(answer); return .queued
+        var sanitized = answer
+        sanitized.command = answer.command.map(NotificationText.redact)
+        pending.append(sanitized); return .queued
+    }
+
+    mutating func redactCommands() {
+        for index in pending.indices {
+            pending[index].command = pending[index].command.map(NotificationText.redact)
+        }
+    }
+
+    func redacted() -> Self {
+        var copy = self
+        copy.redactCommands()
+        return copy
     }
     mutating func decision(_ answer: Answer, owner: String?, ready: Bool, now: Date) -> Outcome {
         if now.timeIntervalSince(answer.tappedAt) >= 600 { settle(answer.request); return .expired }
@@ -327,6 +356,85 @@ nonisolated struct PushAnswers: Codable, Equatable, Sendable {
         guard status != 0 else { return .waiting }
         settle(answer.request)
         return status == 200 && (resolved ?? 0) >= 1 ? .answered : .failed
+    }
+}
+
+/// Keychain persistence for pending push approval answers (`AfterFirstUnlockThisDeviceOnly`, non-synchronizable,
+/// main-app `.app` group) with an in-memory fallback when Keychain entitlements are unavailable in unsigned test hosts.
+nonisolated struct PushAnswersVault: Sendable {
+    let service: String
+    let account: String
+
+    static let app = PushAnswersVault(service: "\(AppIdentity.current.bundleId).push.answers", account: "pending")
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var fallbackStore: [String: Data] = [:]
+
+    private var fallbackKey: String { "\(service)\0\(account)" }
+
+    private var query: [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+        KeychainGroups.apply(.app, to: &q)
+        return q
+    }
+
+    func load() -> PushAnswers? {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        var find = query
+        find[kSecReturnData as String] = true
+        find[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(find as CFDictionary, &out)
+        if status == errSecSuccess, let data = out as? Data {
+            return try? JSONDecoder().decode(PushAnswers.self, from: data)
+        }
+        if status == errSecMissingEntitlement || status == errSecNotAvailable {
+            guard let data = Self.fallbackStore[fallbackKey] else { return nil }
+            return try? JSONDecoder().decode(PushAnswers.self, from: data)
+        }
+        return nil
+    }
+
+    @discardableResult
+    func save(_ answers: PushAnswers) -> Bool {
+        let sanitized = answers.redacted()
+        if sanitized.isEmpty {
+            remove()
+            return true
+        }
+        guard let data = try? JSONEncoder().encode(sanitized) else { return false }
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        let changes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query.merging(changes) { _, new in new } as CFDictionary, nil)
+        }
+        if status == errSecSuccess {
+            Self.fallbackStore.removeValue(forKey: fallbackKey)
+            return true
+        }
+        if status == errSecMissingEntitlement || status == errSecNotAvailable {
+            Self.fallbackStore[fallbackKey] = data
+            return true
+        }
+        return false
+    }
+
+    func remove() {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        _ = SecItemDelete(query as CFDictionary)
+        Self.fallbackStore.removeValue(forKey: fallbackKey)
     }
 }
 

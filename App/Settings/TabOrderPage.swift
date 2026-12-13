@@ -4,6 +4,7 @@
 // Kanban Tab picker: whether Kanban or Artifacts has the tab they share (owner 2026-11-03: one home per page; it was
 // also a Settings › Bots & Tools row).
 
+import Combine
 import SwiftUI
 
 struct TabOrderPage: View {
@@ -11,9 +12,10 @@ struct TabOrderPage: View {
     var account: GatewayAccount?
     /// [kanban-tab-one] Opened from a search for the picker: the list scrolls to it and marks it a moment.
     var revealKanban = false
-    /// Follows gateway switches while Settings › Tabs stays open.
     @State private var currentAccount: GatewayAccount?
     @State private var shown: [TabChoice]
+    /// [sidebar-separators] The Mac's sidebar: the places in `shown`'s order with the separators between them.
+    @State private var layout: [SidebarEntry]
     #if targetEnvironment(macCatalyst)
     @State private var botsInSidebar = MacSidebar.botsInSidebar   // [bots-place]
     @State private var pinnedOnly = MacSidebar.pinnedOnly         // [pinned-only]
@@ -35,27 +37,50 @@ struct TabOrderPage: View {
         self.revealKanban = revealKanban
         _currentAccount = State(initialValue: account)
         _shown = State(initialValue: TabOrder.tabs(for: account?.id))
+        _layout = State(initialValue: SidebarLayout.entries(for: account?.id))
         _kanban = State(initialValue: Self.kanbanChoice(account))
     }
 
     private var isOpenClaw: Bool { currentAccount?.isOpenClaw == true }
+    private var visibleShown: [TabChoice] { TabOrder.displayed(shown, openClaw: isOpenClaw) }
+    private var visibleLayout: [SidebarEntry] { SidebarLayout.displayed(layout, openClaw: isOpenClaw) }
 
     var body: some View {
         let pages = Self.pageChoices()
-        let visibleShown = isOpenClaw ? shown.filter { $0 != .main(.workspace) } : shown
-        let movable = HQTab.movable.map(TabChoice.main).filter { !isOpenClaw || $0 != .main(.workspace) }
-        let more = movable.filter { !shown.contains($0) } + pages.map { TabChoice.page($0.id) }.filter { !shown.contains($0) }
-        let full = visibleShown.count >= TabOrder.limit
+        let current = visibleShown
+        let editingAccountID = currentAccount?.id
+        let movable = TabOrder.displayed(TabOrder.defaultTabs, openClaw: isOpenClaw)
+        let more = (movable + pages.map { TabChoice.page($0.id) }).filter { !current.contains($0) }
+        let full = current.count >= TabOrder.limit
         ScrollViewReader { proxy in
             List { Group {
                 Section {
-                    ForEach(visibleShown, id: \.self) { tab in
-                        row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: visibleShown))
-                    }
-                    .onMove { from, to in
-                        var next = shown
-                        next.move(fromOffsets: from, toOffset: to)
-                        save(next)
+                    if DeviceWord.isMac {
+                        // [sidebar-separators] The sidebar's own list, separators and all, moved as it is there.
+                        let visible = visibleLayout
+                        ForEach(visible, id: \.self) { entry in
+                            if let tab = entry.place {
+                                row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: visibleShown))
+                            } else {
+                                separatorRow(entry)
+                            }
+                        }
+                        .onMove { from, to in
+                            guard currentAccount?.id == editingAccountID, visibleLayout == visible else { return }
+                            var next = visible
+                            next.move(fromOffsets: from, toOffset: to)
+                            saveLayout(next)
+                        }
+                    } else {
+                        ForEach(visibleShown, id: \.self) { tab in
+                            row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: visibleShown))
+                        }
+                        .onMove { from, to in
+                            guard currentAccount?.id == editingAccountID, visibleShown == current else { return }
+                            var next = current
+                            next.move(fromOffsets: from, toOffset: to)
+                            save(next)
+                        }
                     }
                 } header: { HQSectionLabel {
                     Text(Self.barName)
@@ -68,37 +93,52 @@ struct TabOrderPage: View {
                 kanbanSection
                 jobsBadgeSection
                 #endif
-                if !more.isEmpty {
+                if !more.isEmpty || DeviceWord.isMac {
                     Section {
                         // Ids of their own: a row turned on is a new row in the bar, with its drag handle (one that kept
                         // its id moved across without one).
                         ForEach(more, id: \.addRowID) { tab in
-                            row(tab, pages: pages, isOn: false, enabled: !full)
+                            if full && !DeviceWord.isMac {
+                                replacementMenu(for: tab, in: current, pages: pages)
+                            } else {
+                                row(tab, pages: pages, isOn: false, enabled: !full)
+                            }
                         }
+                        // [sidebar-separators] Always one more to add: it joins the end of the sidebar's list.
+                        if DeviceWord.isMac { separatorRow(nil) }
                     } header: { HQSectionLabel {
                         Text(DeviceWord.isMac ? "Add to Sidebar" : "Add a Tab")
                     } } footer: { HQSectionFooter {
                         Text(addFooter(full: full))
                     } }
                 }
-                if shown != TabOrder.defaultTabs {
+                if current != movable || (DeviceWord.isMac && layout.contains(where: \.isSeparator)) {
                     Section {
-                        Button("Use Default Tabs") { save(TabOrder.defaultTabs) }
-                            .accessibilityIdentifier("tab-order.default")
+                        Button("Use Default Tabs") {
+                            if DeviceWord.isMac {
+                                saveLayout(TabOrder.defaultTabs.map(SidebarEntry.place))
+                            } else {
+                                save(TabOrder.defaultTabs)
+                            }
+                        }
+                        .accessibilityIdentifier("tab-order.default")
                     }
                 }
             }.hqMacSettingsRowInsets() }
             .settingsList()
             .environment(\.editMode, .constant(.active))
-            .onReceive(NotificationCenter.default.publisher(for: .hqGatewayDidSwitch)) { note in
+            .onReceive(NotificationCenter.default.publisher(for: .hqGatewayDidSwitch)
+                .merge(with: NotificationCenter.default.publisher(for: .hqGatewayDidFocus))) { note in
                 let next = (note.object as? GatewayAccount) ?? MainTabController.current?.services.account
                 currentAccount = next
                 shown = TabOrder.tabs(for: next?.id)
+                layout = SidebarLayout.entries(for: next?.id)
                 kanban = Self.kanbanChoice(next)
             }
             .onReceive(NotificationCenter.default.publisher(for: TabOrder.didChange)) { note in
                 if let accountId = note.object as? String, accountId != currentAccount?.id { return }
                 shown = TabOrder.tabs(for: currentAccount?.id)
+                layout = SidebarLayout.entries(for: currentAccount?.id)
             }
             .task {
                 // [kanban-tab-one] A beat for the push to land before the list scrolls, then the mark for a moment.
@@ -139,7 +179,7 @@ struct TabOrderPage: View {
     @ViewBuilder
     private var macSidebarOptionsSection: some View {
         Section {
-            if shown.contains(.main(.bots)) {
+            if visibleShown.contains(.main(.bots)) {
                 Toggle(isOn: Binding(get: { botsInSidebar }, set: { on in
                     Haptics.play(.selection)
                     botsInSidebar = on
@@ -149,8 +189,8 @@ struct TabOrderPage: View {
                         title: "Bots in Sidebar",
                         systemImage: "person.2",
                         subtitle: botsInSidebar
-                            ? "Your bots are listed in the sidebar. Turn this off to have a Bots row that opens the list beside the sidebar, as Sessions does."
-                            : "Bots is a row in the sidebar, and the list of bots opens beside it, as Sessions does."
+                            ? "Click a bot in the sidebar to open its chat. Turn this off to show the list in a separate column."
+                            : "Click Bots to open the list beside the sidebar. Turn this on to move the list into the sidebar."
                     )
                 }
                 .accessibilityIdentifier("tab-order.bots-in-sidebar")
@@ -249,7 +289,9 @@ struct TabOrderPage: View {
                 self.kanban = value
             })
             let label = Label {
-                Text(Self.kanbanName).foregroundStyle(Color.hqLabel)
+                HQFormRow(value: DeviceWord.isMac ? nil : kanban.title) {
+                    Text(Self.kanbanName).foregroundStyle(Color.hqLabel)
+                }
             } icon: {
                 iconBox(Image(uiImage: kanbanGlyph).foregroundStyle(Color.hqLabel))
             }
@@ -264,14 +306,14 @@ struct TabOrderPage: View {
                                 .hqMacSettingsControl()
                         }
                     } else {
-                        SettingsMenuRowFace(label: label, value: kanban.title)
+                        SettingsMenuRowFace(label: label)
                             .overlay {
                                 Menu {
                                     Picker("Kanban Tab", selection: choice) {
                                         ForEach(KanbanTabOverride.allCases) { Text($0.title).tag($0) }
                                     }
                                 } label: {
-                                    Color.clear.contentShape(Rectangle())
+                                    Color.clear.frame(minHeight: 44).contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Kanban Tab")
                                 .accessibilityValue(kanban.title)
@@ -298,7 +340,9 @@ struct TabOrderPage: View {
             jobsBadge = value
         })
         let label = Label {
-            Text("Jobs Badge").foregroundStyle(Color.hqLabel)
+            HQFormRow(value: DeviceWord.isMac ? nil : jobsBadge.title) {
+                Text("Jobs Badge").foregroundStyle(Color.hqLabel)
+            }
         } icon: {
             iconBox(symbol("calendar.badge.clock").foregroundStyle(Color.hqLabel))
         }
@@ -312,14 +356,14 @@ struct TabOrderPage: View {
                         .hqMacSettingsControl()
                 }
             } else {
-                SettingsMenuRowFace(label: label, value: jobsBadge.title)
+                SettingsMenuRowFace(label: label)
                     .overlay {
                         Menu {
                             Picker("Jobs Badge", selection: choice) {
                                 ForEach(JobsBadgeClear.allCases) { Text($0.title).tag($0) }
                             }
                         } label: {
-                            Color.clear.contentShape(Rectangle())
+                            Color.clear.frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel("Jobs Badge")
                         .accessibilityValue(jobsBadge.title)
@@ -335,7 +379,6 @@ struct TabOrderPage: View {
     private static var barName: String { DeviceWord.isMac ? "Sidebar" : "Tab Bar" }
     /// [mac] Mac polish #131: the control is "Kanban" on the Mac, which has places, not tabs.
     private static var kanbanName: String { DeviceWord.isMac ? "Kanban" : "Kanban Tab" }
-    private static var barWord: String { DeviceWord.isMac ? "sidebar" : "bar" }
 
     /// [mac-sidebar] The Mac's sidebar has no cap: every page can join it, from here or from the sidebar itself.
     private func addFooter(full: Bool) -> String {
@@ -344,17 +387,22 @@ struct TabOrderPage: View {
             // Mac polish #135: `DeviceWord.hold`'s hyphen doesn't break, so a line never ends "Control-".
             // [macpass-settings2] The list read as pages missing from the sidebar, though most are already there under
             // Tools: it says so, and that turning one on moves it up.
-            return "These pages already show in the sidebar under Tools, or open from Settings. Turn one on to move it up "
-                + "to the places above. You can also \(DeviceWord.hold) a row under Tools and choose Move to Places."
+            // [sidebar-separators] And a separator, as many as you like, to group the places.
+            return "Turn on a page to move it up from Tools or Settings. You can also \(DeviceWord.hold) a row under Tools "
+                + "and choose Move to Sidebar. Click + to add a separator, then drag it between places."
         }
-        return full ? "The \(Self.barWord) holds \(TabOrder.limit) tabs, then More. Turn one off to add another."
-                    : "Turn a page on to give it a tab of its own. Until then it opens from More."
+        return full ? "The bar holds \(TabOrder.barLimit) tabs before More. Choose a page, then choose which tab it replaces."
+                    : "Turn a page on to give it a tab of its own."
     }
 
     private var barFooter: String {
+        if isOpenClaw {
+            return DeviceWord.isMac ? "Drag to reorder. Chats stays in the sidebar."
+                                    : "Drag to reorder. Chats stays visible and More stays last."
+        }
         var words = DeviceWord.isMac
             ? "Bots or Sessions always stays: chats open there."
-            : "More always stays last. Bots or Sessions always stays: chats open there."
+            : "Drag to reorder. Keep Bots or Sessions for opening chats. More stays last."
         // [more-bots] The Mac has no More: its list of bots is the first of the sidebar's Tools then.
         if !shown.contains(.main(.bots)) {
             words += DeviceWord.isMac ? " With Bots hidden, the list is under Tools, and a bot’s chat opens on Sessions."
@@ -368,16 +416,102 @@ struct TabOrderPage: View {
         Haptics.play(.selection)
         TabOrder.setTabs(next, for: currentAccount?.id)
         shown = TabOrder.tabs(for: currentAccount?.id)
+        layout = SidebarLayout.entries(for: currentAccount?.id)
+    }
+
+    /// [sidebar-separators] The Mac's list, places and separators: the separators stay where they are.
+    private func saveLayout(_ next: [SidebarEntry]) {
+        Haptics.play(.selection)
+        SidebarLayout.setEntries(next, for: currentAccount?.id)
+        shown = TabOrder.tabs(for: currentAccount?.id)
+        layout = SidebarLayout.entries(for: currentAccount?.id)
+    }
+
+    private func turn(_ tab: TabChoice, on: Bool) {
+        if DeviceWord.isMac {
+            saveLayout(on ? SidebarLayout.adding(tab, to: visibleLayout) : SidebarLayout.removing(.place(tab), from: visibleLayout))
+        } else {
+            save(on ? visibleShown + [tab] : visibleShown.filter { $0 != tab })
+        }
+    }
+
+    /// [sidebar-separators] A separator in the list, or nil: the one to add. A + and a − rather than a switch: a page
+    /// is in the sidebar once, so on and off fits it, but separators can be added again and again (owner's review).
+    private func separatorRow(_ entry: SidebarEntry?) -> some View {
+        HStack {
+            Label {
+                Text(SidebarLayout.separatorTitle).foregroundStyle(Color.hqLabel)
+            } icon: {
+                iconBox(symbol(SidebarLayout.separatorSymbol).foregroundStyle(Color.hqLabel2))
+            }
+            Spacer()
+            Button {
+                if let entry { saveLayout(SidebarLayout.removing(entry, from: visibleLayout)) }
+                else { saveLayout(SidebarLayout.addingSeparator(to: visibleLayout)) }
+            } label: {
+                Image(systemName: entry == nil ? "plus.circle.fill" : "minus.circle.fill")
+                    .font(Font.hq(.title2))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, entry == nil ? Color.green : Color.red)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(entry == nil ? "Add Separator" : "Remove Separator")
+            .accessibilityIdentifier(entry.map { "tab-order.\($0.key).remove" } ?? "tab-order.add-separator")
+        }
+        .accessibilityIdentifier(entry.map { "tab-order.\($0.key)" } ?? "tab-order.separator-row")
+    }
+
+    private func name(_ tab: TabChoice, pages: [PageChoice]) -> String {
+        if isOpenClaw, tab == .main(.sessions) { return "Chats" }
+        if case .page(let id) = tab {
+            if let page = pages.first(where: { $0.id == id }) { return page.title }
+            if isOpenClaw, let title = MorePages.openClawTitle(for: id) { return title }
+        }
+        return Self.title(tab)
+    }
+
+    /// A full bar still lets the user choose a page first. The menu lists only legal swaps.
+    private func replacementMenu(for tab: TabChoice, in current: [TabChoice], pages: [PageChoice]) -> some View {
+        let title = name(tab, pages: pages)
+        let accountID = currentAccount?.id
+        let page: PageChoice? = if case .page(let id) = tab { pages.first { $0.id == id } } else { nil }
+        let label = Label {
+            HQFormRow(value: "Replace…") { Text(title).foregroundStyle(Color.hqLabel) }
+        } icon: {
+            iconBox(icon(tab, page: page).foregroundStyle(Color.hqLabel))
+        }
+        return SettingsMenuRowFace(label: label)
+            .overlay {
+                Menu {
+                    Section("Add \(title)") {
+                        ForEach(current, id: \.self) { old in
+                            if let next = TabOrder.replacing(old, with: tab, in: current) {
+                                Button("Replace \(name(old, pages: pages))") {
+                                    // The gateway or layout may have changed while the menu was open.
+                                    guard currentAccount?.id == accountID, visibleShown == current else { return }
+                                    if let page, !Self.pageChoices().contains(where: { $0.id == page.id }) { return }
+                                    save(next)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Color.clear.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Add \(title)")
+                .accessibilityHint("Choose a tab to replace.")
+                .accessibilityIdentifier("tab-order.\(tab.key)")
+            }
     }
 
     private func row(_ tab: TabChoice, pages: [PageChoice], isOn: Bool, enabled: Bool) -> some View {
         let page: PageChoice? = if case .page(let id) = tab { pages.first { $0.id == id } ?? Self.fallback(id) } else { nil }
         return Toggle(isOn: Binding(get: { isOn }, set: { on in
-            save(on ? shown + [tab] : shown.filter { $0 != tab })
+            turn(tab, on: on)
         })) {
             Label {
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(page?.title ?? Self.title(tab)).foregroundStyle(Color.hqLabel)
+                    Text(name(tab, pages: pages)).foregroundStyle(Color.hqLabel)
                     if case .page(let id) = tab, isOn, !pages.contains(where: { $0.id == id }) {
                         Text("Not on this gateway").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     }
@@ -508,32 +642,33 @@ struct TabOrderPage: View {
                                                   "connectors": ("Connectors", "powerplug"), "artifacts": ("Artifacts", "photo.on.rectangle"),
                                                   "kanban": ("Kanban", "rectangle.split.3x1"), "pinned": ("Tiles", "rectangle.3.group"),
                                                   "marketplace": ("Marketplace", "bag"), "passwords": ("Passwords", "key"),
+                                                  "shopping": ("Shopping & Payments", "bag"),
                                                   ComposioRow.id: (ComposioRow.title, ComposioRow.outline),
                                                   QuickTileStore.rowID: (IntentsText.quickActions, "star.circle"),
-                                                  "openclaw-workboard": ("Workboard", "rectangle.split.3x1"),
-                                                  "openclaw-dashboards": ("Dashboards", "rectangle.3.group"),
-                                                  "openclaw-live": ("Terminal, Browser & Desktop", "apple.terminal"),
-                                                  "openclaw-systems": ("Systems & Worktrees", "server.rack"),
-                                                  "openclaw-custodian": ("Ask OpenClaw", "wand.and.stars"),
-                                                  "openclaw-dreaming": ("Dreaming", "moon.stars"),
-                                                  "openclaw-activity": ("Activity", "waveform.path.ecg"),
-                                                  "openclaw-memory": ("Memory & Wiki", "brain.head.profile"),
-                                                  "openclaw-memory-import": ("Memory Import", "square.and.arrow.down"),
-                                                  "openclaw-meetings": ("Meetings & Logbook", "text.bubble"),
-                                                  "openclaw-skills": ("Skills & Tools", "sparkles"),
-                                                  "openclaw-skill-workshop": ("Skill Workshop", "hammer"),
-                                                  "openclaw-plugins": ("Plugins", "puzzlepiece.extension"),
-                                                  "openclaw-mcp": ("MCP Servers", "powerplug"),
-                                                  "openclaw-models": ("Model Providers", "cpu"),
-                                                  "openclaw-search": ("Web Search", "globe"),
-                                                  "openclaw-config": ("Gateway Config", "slider.horizontal.3"),
-                                                  "openclaw-secrets": ("Secrets & Env", "key"),
-                                                  "openclaw-approvals": ("Exec Approvals", "checkmark.shield"),
-                                                  "openclaw-questions": ("Questions", "questionmark.bubble"),
-                                                  "openclaw-voice": ("Voice & Speech", "waveform"),
-                                                  "openclaw-labs": ("Labs", "flask"),
-                                                  "openclaw-profile": ("Profile & Artifacts", "person.crop.square"),
-                                                  "openclaw-debug": ("Debug & Diagnostics", "ant")]   // [quick-actions]
+                                                  "openclaw-workboard": (OpenClawPageTitle.workboard, "rectangle.split.3x1"),
+                                                  "openclaw-dashboards": (OpenClawPageTitle.dashboards, "rectangle.3.group"),
+                                                  "openclaw-live": (OpenClawPageTitle.live, "apple.terminal"),
+                                                  "openclaw-systems": (OpenClawPageTitle.systems, "server.rack"),
+                                                  "openclaw-custodian": (OpenClawPageTitle.custodian, "wand.and.stars"),
+                                                  "openclaw-dreaming": (OpenClawPageTitle.dreaming, "moon.stars"),
+                                                  "openclaw-activity": (OpenClawPageTitle.activity, "waveform.path.ecg"),
+                                                  "openclaw-memory": (OpenClawPageTitle.memory, "brain.head.profile"),
+                                                  "openclaw-memory-import": (OpenClawPageTitle.memoryImport, "square.and.arrow.down"),
+                                                  "openclaw-meetings": (OpenClawPageTitle.meetings, "text.bubble"),
+                                                  "openclaw-skills": (OpenClawPageTitle.skills, "sparkles"),
+                                                  "openclaw-skill-workshop": (OpenClawPageTitle.skillWorkshop, "hammer"),
+                                                  "openclaw-plugins": (OpenClawPageTitle.plugins, "puzzlepiece.extension"),
+                                                  "openclaw-mcp": (OpenClawPageTitle.mcp, "powerplug"),
+                                                  "openclaw-models": (OpenClawPageTitle.models, "cpu"),
+                                                  "openclaw-search": (OpenClawPageTitle.search, "globe"),
+                                                  "openclaw-config": (OpenClawPageTitle.config, "slider.horizontal.3"),
+                                                  "openclaw-secrets": (OpenClawPageTitle.secrets, "key"),
+                                                  "openclaw-approvals": (OpenClawPageTitle.approvals, "checkmark.shield"),
+                                                  "openclaw-questions": (OpenClawPageTitle.questions, "questionmark.bubble"),
+                                                  "openclaw-voice": (OpenClawPageTitle.voice, "waveform"),
+                                                  "openclaw-labs": (OpenClawPageTitle.labs, "flask"),
+                                                  "openclaw-profile": (OpenClawPageTitle.profile, "person.crop.square"),
+                                                  "openclaw-debug": (OpenClawPageTitle.debug, "ant")]   // [quick-actions]
         let (title, symbol) = known[id] ?? (id.capitalized, "square.dashed")
         return PageChoice(id: id, title: title, symbol: symbol)
     }

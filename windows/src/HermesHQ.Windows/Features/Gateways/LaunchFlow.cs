@@ -42,6 +42,7 @@ public static partial class LaunchFlow
 
     private static string HintPath => Path.Combine(AppPaths.Root, "last-gateway.json");
     private static string SignedInBeforePath => Path.Combine(AppPaths.Root, "signed-in-before");
+    internal static bool SignedInBefore => File.Exists(SignedInBeforePath);
 
     /// The app is on screen (the shell): notices and the launch-chat memory apply.
     public static bool AppShown => _stage == Stage.App;
@@ -99,7 +100,7 @@ public static partial class LaunchFlow
         {
             case SignIn.RestoreState.SignedIn s:
                 AppLog.Note("launch", "restore: signed in");
-                Activate(AppState.Adopt(s.Session), viaLaunch: true);
+                Activate(AppState.Adopt(s), viaLaunch: true);
                 break;
             case SignIn.RestoreState.SignedOut o:
                 AppLog.Note("launch", "restore: signed out");
@@ -364,7 +365,7 @@ public static partial class LaunchFlow
         _offline?.Render();
         switch (AppState.SignIn.Restore())
         {
-            case SignIn.RestoreState.SignedIn s: Activate(AppState.Adopt(s.Session), viaLaunch: true); break;
+            case SignIn.RestoreState.SignedIn s: Activate(AppState.Adopt(s), viaLaunch: true); break;
             case SignIn.RestoreState.SignedOut o: ShowSignIn(o.Prefill); break;
             case SignIn.RestoreState.Unavailable u: Unavailable(u.Reason); break;
         }
@@ -433,7 +434,7 @@ public static partial class LaunchFlow
         _gate?.Hide();
         if (AppState.Client == null) Unwatch();
         prefill ??= AppState.Gateways.Saved().CurrentAccount;
-        var signedInBefore = File.Exists(SignedInBeforePath);
+        var signedInBefore = SignedInBefore;
         var others = AppState.Gateways.Rows.Where(r => r.Key != prefill?.Key && r.HasSession).Select(r => (r.Key, r.Title)).ToList();
         var view = new OnboardingView(new OnboardingView.Options
         {

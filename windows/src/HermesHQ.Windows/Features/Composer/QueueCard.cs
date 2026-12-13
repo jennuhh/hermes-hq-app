@@ -57,16 +57,44 @@ internal sealed class QueueCard
     /// Redraws from the queue (UI thread).
     public void Update()
     {
-        var items = _queue.Items;
+        var (remote, local, paused) = _queue.CardItems;
+        var items = remote.Concat(local).ToList();
         var running = _running();
         View.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (items.Count == 0) { _expanded = false; return; }
-        _header.Text = QueueWords.Header(items.Count, _queue.Parked, running);
-        AutomationProperties.SetName(_header, QueueWords.SpokenHeader(items.Count, _queue.Parked, running));
-        _resume.Visibility = QueueWords.ShowsResume(items.Count, _queue.Parked) ? Visibility.Visible : Visibility.Collapsed;
         _rows.Children.Clear();
+        _resume.Visibility = QueueWords.ShowsResume(items.Count, paused) ? Visibility.Visible : Visibility.Collapsed;
+        if (items.Count == 0) { _expanded = false; return; }
+        _header.Text = QueueWords.Header(items.Count, paused, running);
+        AutomationProperties.SetName(_header, QueueWords.SpokenHeader(items.Count, paused, running));
         if (items.Count <= ShownRows) _expanded = false;
-        foreach (var item in _expanded ? items : items.Take(ShownRows)) _rows.Children.Add(Row(item, running));
+        var visible = _expanded ? items.Count : Math.Min(ShownRows, items.Count);
+        for (var i = 0; i < visible; i++)
+        {
+            var item = items[i];
+            if (i >= remote.Count) _rows.Children.Add(Row(item, running));
+            else
+            {
+                // The local row actions resubmit text. Never offer them for a gateway-owned admission.
+                var label = item.AttachedLabel ?? item.ClientLabel ?? "Queued on Hermes";
+                var row = Ui.Text($"{label} · {QueueWords.RowWords(item).Text}", 14, secondary: false, wrap: false);
+                ToolTipService.SetToolTip(row, item.Text);
+                var grid = new Grid { ColumnSpacing = 2 };
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.Children.Add(row);
+                void ActionButton(string title, bool steer)
+                {
+                    if (!_queue.CanControlServerItem(item.Id, steer)) return;
+                    var button = new Button { Content = title, Padding = new Thickness(10, 3, 10, 3) };
+                    button.Click += (_, _) => _ = _queue.ControlServerItemAsync(item.Id, steer);
+                    Grid.SetColumn(button, grid.ColumnDefinitions.Count);
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    grid.Children.Add(button);
+                }
+                ActionButton("Send Now", steer: true);
+                ActionButton("Delete", steer: false);
+                _rows.Children.Add(grid);
+            }
+        }
         if (items.Count > ShownRows)
         {
             var toggle = new HyperlinkButton { Content = _expanded ? "Show Less" : $"Show {items.Count - ShownRows} More", Padding = new Thickness(0, 4, 0, 2) };
@@ -128,13 +156,13 @@ internal sealed class QueueCard
             send.Click += (_, _) => _ = _queue.SendNowFromCard(item.Id);
             menu.Items.Add(send);
         }
-        if (running && editing == null && !sending)
+        if (running && _queue.CanStopAndSend && editing == null && !sending)
         {
             var stop = new MenuFlyoutItem { Text = "Stop and Send", Icon = Ui.Glyph(""), KeyboardAcceleratorTextOverride = QueueWords.StopAndSendSubtitle };
             stop.Click += (_, _) => _queue.SendNow(item.Id);
             menu.Items.Add(stop);
         }
-        if (_queue.CanEdit(item.Id) && editing != item.Id)
+        if (OnEdit != null && _queue.CanEdit(item.Id) && editing != item.Id)
         {
             var edit = new MenuFlyoutItem { Text = "Edit", Icon = Ui.Glyph(""), IsEnabled = editing == null && !sending };
             edit.Click += (_, _) => OnEdit?.Invoke(item.Id);

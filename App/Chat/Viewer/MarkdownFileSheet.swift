@@ -17,7 +17,7 @@ enum MarkdownFileSheet {
     /// them: a note on the same sheet, anything else as a file in a chat opens.
     static func present(_ url: URL, from vc: UIViewController, gateway: (path: String, context: MediaContext)? = nil) {
         let name = url.lastPathComponent
-        let page = page(name, file: { url }, gateway: gateway)
+        let page = page(name, file: { url }, gateway: gateway, host: vc)
         AppLog.trace("chatui", "markdown file opened formatted")
         #if targetEnvironment(macCatalyst)
         // [mac-pages] A window of its own on the Mac, as a page or a spreadsheet: resized, full screen, beside the chat.
@@ -31,12 +31,20 @@ enum MarkdownFileSheet {
     }
 
     private static func page(_ name: String, file: @escaping () async throws -> URL,
-                             gateway: (path: String, context: MediaContext)?) -> ArtifactTextViewController {
+                             gateway: (path: String, context: MediaContext)?, host: UIViewController? = nil) -> ArtifactTextViewController {
         let viewer = ArtifactTextViewController(title: name, markdown: true, language: nil) { try await text(of: file()) }
         viewer.shareItem = { try await file() }
         viewer.openInQuickLook = { [weak viewer] in
             guard let viewer else { return }
             QuickLookPresenter.open(from: viewer, busy: nil) { try await file() }
+        }
+        if let gateway, let host {
+            let source = FilePreviewPresenter.pageSource(gateway.path, gateway.context, from: host)
+            if let comment = source.comment {
+                viewer.askBotName = source.botName
+                viewer.askFilePath = gateway.path
+                viewer.askHandler = comment
+            }
         }
         guard let gateway else { return viewer }
         let (path, context) = gateway
@@ -61,7 +69,7 @@ enum MarkdownFileSheet {
                 try await MediaLoader.shared.file(path: next, name: nextName, context: context,
                                                   progressKey: FilePreviewPresenter.progressKey(next))
             }
-            let note = page(nextName, file: download, gateway: (next, context))
+            let note = page(nextName, file: download, gateway: (next, context), host: from)
             note.loadingText = "Loading \(nextName)…"
             note.failureTitle = "Couldn’t open \(nextName) here."
             note.pendingFragment = fragment

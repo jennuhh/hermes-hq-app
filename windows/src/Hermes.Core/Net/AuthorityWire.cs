@@ -8,7 +8,7 @@ namespace Hermes.Core.Net;
 ///   - `prompt.submit` needs a request id (`submission_id`); the plain sidecar refuses that key as unknown (4000), so it
 ///     goes out only here. A caller names its own (one per send, so a retry replays the same admission rather than
 ///     adding a second turn); one is made here otherwise.
-///   - `session.redirect` / `session.interrupt` / `approval.respond` name the running turn (`execution_generation`,
+///   - `session.redirect` / `session.steer` / `session.interrupt` / `approval.respond` name the running turn (`execution_generation`,
 ///     from the session's frames and snapshots); `approval.respond` names its prompt `prompt_id`, with no
 ///     `request_id`/`all`.
 ///   - `session.activate` isn't served: `session.resume` takes the same params and answers the same snapshot.
@@ -18,7 +18,7 @@ public static class AuthorityWire
 {
     /// Verbs that name the running turn on an authority socket.
     public static readonly IReadOnlySet<string> TurnControls =
-        new HashSet<string> { "session.redirect", "session.interrupt", "approval.respond" };
+        new HashSet<string> { "session.redirect", "session.steer", "session.interrupt", "approval.respond" };
 
     /// The frame as this socket takes it: `generation` is the session's latest known turn (null when none was seen).
     /// The caller's object is never changed: an adapted frame is a copy.

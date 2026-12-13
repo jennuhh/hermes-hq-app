@@ -24,6 +24,8 @@ import UIKit
             ("FILE:///Users/me/Sales%20Report.htm", "/Users/me/Sales Report.htm"),
             ("file:///C:/Users/me/report.html", "C:/Users/me/report.html"),
             ("file:///Users/me/notes.md", "/Users/me/notes.md"),
+            ("sandbox:/mnt/data/summary%20chart.png", "/mnt/data/summary chart.png"),
+            ("SANDBOX:///tmp/chart%2520A.png", "/tmp/chart%20A.png"),
             (FileLinks.url("/Users/me/dashboards/revenue.html")!.absoluteString, "/Users/me/dashboards/revenue.html"),
             (FileLinks.url("~/pages/index.html")!.absoluteString, "~/pages/index.html"),
         ]
@@ -232,6 +234,9 @@ import UIKit
         #expect(missed.browserLinks.count == 1 && missed.browserLinks[0].1 == "chrome")
 
         let fileBlocked = FakePlatform()
+        for path in ["sandbox:/mnt/data/report.png", "sandbox://elsewhere.example.com/a.png", "sandbox:/tmp/../x.pdf"] {
+            LinkOpener.openOutside(URL(string: path)!, choice: .browser("chrome"), platform: fileBlocked.platform)
+        }
         LinkOpener.openOutside(URL(string: "file:///Users/me/report.html")!, choice: .browser("chrome"), platform: fileBlocked.platform)
         LinkOpener.openOutside(FileLinks.url("/Users/me/report.html")!, choice: .system, platform: fileBlocked.platform)
         #expect(fileBlocked.universalLinks.isEmpty && fileBlocked.browserLinks.isEmpty && fileBlocked.systemLinks.isEmpty)
@@ -260,6 +265,7 @@ import UIKit
         #expect(browserHandled.browserLinks.isEmpty)
 
         let fileBlocked = FakePlatform()
+        _ = LinkOpener.handleOpenURL(URL(string: "sandbox:/mnt/data/report.png")!, choice: .inApp, host: { host }, platform: fileBlocked.platform)
         _ = LinkOpener.handleOpenURL(URL(string: "file:///Users/me/report.html")!, choice: .inApp, host: { host }, platform: fileBlocked.platform)
         _ = LinkOpener.handleOpenURL(FileLinks.url("/Users/me/report.html")!, choice: .inApp, host: { host }, platform: fileBlocked.platform)
         #expect(fileBlocked.universalLinks.isEmpty && fileBlocked.safariLinks.isEmpty && fileBlocked.systemLinks.isEmpty)

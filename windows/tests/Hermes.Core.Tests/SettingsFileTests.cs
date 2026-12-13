@@ -531,7 +531,8 @@ public class SettingsFileTests
         Assert.Equal(["Export Settings…"], SettingsSearch.Results("backup", index).Select(e => e.Label));
         // Words match inside words, as the Mac's do: "load" is in Export's "download".
         Assert.Equal(["Export Settings…", "Import Settings…"], SettingsSearch.Results("load settings", index).Select(e => e.Label));
-        Assert.Equal(["Reset to Defaults…"], SettingsSearch.Results("factory", index).Select(e => e.Label));
+        Assert.Equal(["Theme", "Reset to Defaults…"], SettingsSearch.Results("factory", index).Select(e => e.Label));
+        Assert.Equal(["Reset to Defaults…"], SettingsSearch.Results("factory reset", index).Select(e => e.Label));
         Assert.Contains(SettingsSearch.Results("restore", index), e => e.Id == "action:import");
         Assert.Contains(SettingsSearch.Results("restore", index), e => e.Id == "action:reset");
         Assert.Contains(SettingsSearch.Results("export", index), e => e.Id == "action:export");

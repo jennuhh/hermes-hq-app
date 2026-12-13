@@ -11,10 +11,11 @@ import UIKit
 enum OpenClawGatewayText {
     /// "14 GB", "410 GB", "1.2 GB": sizes the way the web page writes them (1024-based).
     static func bytes(_ value: Double) -> String {
+        guard value.isFinite, value >= 0, let exact = SafeInt.exact(value) else { return "?" }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .memory
         formatter.allowsNonnumericFormatting = false
-        return formatter.string(fromByteCount: Int64(max(0, value)))
+        return formatter.string(fromByteCount: Int64(exact))
     }
 
     /// "14 / 32 GB": used of total, the unit written once when both share it.
@@ -52,7 +53,7 @@ enum OpenClawGatewayText {
 
     /// "2m ago", "5h ago", "12d ago".
     static func ago(ms: Int, now: Date = Date()) -> String {
-        let seconds = Int(now.timeIntervalSince1970 - Double(ms) / 1000)
+        let seconds = SafeInt.clamped(now.timeIntervalSince1970 - Double(ms) / 1000)
         if seconds < 45 { return "just now" }
         return "\(shortSpan(seconds: seconds)) ago"
     }
@@ -77,46 +78,7 @@ enum OpenClawGatewayText {
     }
 }
 
-// MARK: - Page head
-
-/// A page's head with the web page's "Learn more" link at the end of its one line.
-struct OpenClawGatewayHead<Actions: View>: View {
-    var title: String
-    var subtitle: String?
-    var learnMore: URL?
-    @ViewBuilder var actions: Actions
-
-    private var line: AttributedString? {
-        guard let subtitle else { return nil }
-        var text = AttributedString(subtitle)
-        if let learnMore {
-            var link = AttributedString(" Learn more")
-            link.link = learnMore
-            text.append(link)
-        }
-        return text
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .accessibilityAddTraits(.isHeader)
-                if let line {
-                    Text(line)
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                        .tint(OCColor.accentText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: dp(8)) { actions }
-        }
-    }
-}
+// MARK: - Sections
 
 /// A named section as OpenClaw's own pages draw it: the name with its one grey line ABOVE the card (the kit's
 /// `OCSection` puts its hint under the card), a trailing mark or control at the right, then the card.

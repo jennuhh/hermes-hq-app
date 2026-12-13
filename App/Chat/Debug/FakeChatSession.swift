@@ -57,6 +57,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoShopping") { messages += FakeChatSession.shoppingMessages }   // [shopping]
         if ChatDemo.flag("-HQDemoTravel") { messages += FakeChatSession.travelMessages }       // [travel]
         if ChatDemo.flag("-HQDemoAskCard") { messages += FakeChatSession.askMessages }         // [asks]
+        if ChatDemo.flag("-HQDemoClarifyContext") { messages += FakeChatSession.clarifyContextMessages }   // [clarify-context]
         if ChatDemo.flag("-HQDemoSlackAlert") || ChatDemo.flag("-HQDemoAlerts") { messages += FakeChatSession.alertMessages }   // [alerts]
         if ChatDemo.flag("-HQDemoDeck") { messages += FakeChatSession.deckMessages }           // [proactive-deck]
     }

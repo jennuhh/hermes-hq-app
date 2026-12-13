@@ -191,11 +191,12 @@ public sealed class ListsHub
 
     private async Task PollSessionsAsync(CancellationToken ct)
     {
+        Task projectRead = Task.CompletedTask;
         while (!ct.IsCancellationRequested && !AppShutdown.Stopping)
         {
             await Safe(() => Sessions.RefreshAsync(ct), "sessions");
             if (ct.IsCancellationRequested || AppShutdown.Stopping) return;
-            await Safe(() => Sessions.LoadProjectsAsync(ct: ct), "projects");
+            if (projectRead.IsCompleted) projectRead = Safe(() => Sessions.LoadProjectsAsync(ct: ct), "projects");
             if (ct.IsCancellationRequested || AppShutdown.Stopping) return;
             try { await Task.Delay(TimeSpan.FromSeconds(30), ct); } catch (OperationCanceledException) { return; }
         }

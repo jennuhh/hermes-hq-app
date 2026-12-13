@@ -29,6 +29,7 @@ struct ContextWindowView: View {
 
     var body: some View {
         List { Group {
+            SettingsBotSection(router: router)
             ConfigFailureSection(store: store)
             if store.config == nil {
                 LoadingSection(text: "Loading settings…")

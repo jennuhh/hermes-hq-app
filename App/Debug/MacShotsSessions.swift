@@ -22,6 +22,37 @@ extension MacShots {
             log += "no Sessions list\n"
             return
         }
+        // With the folders seed, pass -HQDebugMacShotsFolder /home/hermes/Books/field-guide
+        // and -HQDebugMacShotsChat map to check the directory, sidebar route and selected conversation.
+        if let key = UserDefaults.standard.string(forKey: "HQDebugMacShotsFolder") {
+            let windowFrame = CGRect(x: 40, y: 40, width: 1420, height: 900)
+            window.windowScene?.requestGeometryUpdate(.Mac(systemFrame: windowFrame)) { _ in }
+            list.pickPills(.projects)
+            list.pickProject(nil)
+            for _ in 0..<30 where !list.debugProjectKeys.contains(key) { await wait(0.4) }
+            await wait(1)
+            snap("directory")
+            guard list.debugProjectKeys.contains(key) else { return }
+            list.openProjectFromSidebar(key)
+            await wait(1.5)
+            guard list.projectPageKey == key else { return }
+            // UIKit lists the rightmost toolbar item first. Check the Mac route as well as the phone tour.
+            let trailing = list.navigationItem.rightBarButtonItems?.first { !$0.isHidden }
+            assert(trailing?.accessibilityIdentifier == "sessions.compose" && trailing?.isEnabled == true,
+                   "An available project must keep New Chat at the top right")
+            snap("folder")
+            if let chat = UserDefaults.standard.string(forKey: "HQDebugMacShotsChat"),
+               let row = list.paneOrder.first(where: { $0.hasSuffix("\u{1F}" + chat) }) {
+                list.open(row)
+                await wait(3)
+                snap("conversation")
+                list.pickProject(nil)
+                await wait(1.5)
+                snap("browse")
+            }
+            await wait(2)
+            return
+        }
         // Option 1A: open the first live chat in the right pane so wide & narrow Mac shots prove real 3-column Console layout.
         if let firstChat = list.paneOrder.first {
             list.open(firstChat)

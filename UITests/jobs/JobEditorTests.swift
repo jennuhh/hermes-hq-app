@@ -862,6 +862,78 @@ final class JobEditorTests: JobEditorCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
     }
 
+    /// Dismissing a failed run is local, even on a read-only gateway. A late job still needs attention.
+    @MainActor func testJE10b_DismissFailedRuns() throws {
+        // Give both failures their own timestamps so a dismissal cannot affect another test's fixture.
+        let earlier = Date().addingTimeInterval(-3600).ISO8601Format()
+        try account.control("/__fixture/job", ["set": ["id": "j-fail", "profile": "research", "last_run_at": earlier]])
+        try account.control("/__fixture/job", ["set": ["id": "j-triage", "profile": "inbox", "last_status": "error",
+                                                       "last_run_at": earlier]])
+        app = launchSignedIn(["-HQPagesReadOnly", "YES"])
+        openJobs()
+        func shows(_ text: String, in row: XCUIElement) -> Bool {
+            row.label.contains(text) || row.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+        }
+        let failed = jobRow("research|j-fail"), triage = jobRow("inbox|j-triage")
+        XCTAssertTrue(waitUntil(12) { triage.exists && shows("Last run failed", in: triage) })
+        let dismiss = app.buttons["jobs.dismiss-failures"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 5))
+        dismiss.tap()
+        let alert = app.alerts["Dismiss 2 Failures?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Dismiss"].tap()
+        XCTAssertTrue(waitUntil(5) { !dismiss.exists }, "only the overdue job still needs attention")
+        XCTAssertTrue(shows("Overdue", in: jobRow("research|j-late")))
+        XCTAssertFalse(shows("Last run failed", in: showRow("inbox|j-triage")))
+        XCTAssertFalse(shows("Last run failed", in: showRow("research|j-fail")))
+
+        openRowMenu(failed)
+        let restore = app.buttons["Restore Failure Alert"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        restore.tap()
+        XCTAssertTrue(waitUntil(5) { failed.exists && shows("Last run failed", in: failed) })
+        openRowMenu(failed)
+        let dismissOne = app.buttons["Dismiss Failure"]
+        XCTAssertTrue(dismissOne.waitForExistence(timeout: 5))
+        dismissOne.tap()
+        XCTAssertTrue(waitUntil(5) { !dismiss.exists && failed.exists && !shows("Last run failed", in: failed) })
+
+        try account.control("/__fixture/job", ["set": ["id": "j-triage", "profile": "inbox", "last_run_at": Date().ISO8601Format()]])
+        XCTAssertTrue(waitUntil(12) { triage.exists && shows("Last run failed", in: triage) }, "a later failure appears again")
+        XCTAssertFalse(requests().contains { $0.path.hasPrefix("/api/cron/jobs") && $0.method != "GET" }, "no job writes")
+    }
+
+    /// The header acts on search results only. The same job stays reachable with the original error.
+    @MainActor func testJE10c_DismissMatchingFailure() throws {
+        let earlier = Date().addingTimeInterval(-7200).ISO8601Format()
+        try account.control("/__fixture/job", ["set": ["id": "j-fail", "profile": "research", "last_run_at": earlier]])
+        try account.control("/__fixture/job", ["set": ["id": "j-triage", "profile": "inbox", "last_status": "error",
+                                                       "last_run_at": earlier]])
+        app = launchSignedIn()
+        openJobs()
+        let other = jobRow("inbox|j-triage")
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        app.navigationBars.buttons["Search"].firstMatch.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("gbrain")
+        XCTAssertTrue(waitUntil(5) { !other.exists })
+        let dismiss = app.buttons["jobs.dismiss-failures"]
+        dismiss.tap()
+        let alert = app.alerts["Dismiss Failure?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Dismiss"].tap()
+        XCTAssertTrue(waitUntil(5) { !dismiss.exists })
+        jobRow("research|j-fail").tap()
+        let restore = app.buttons["job.failure.dismiss"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 5))
+        XCTAssertEqual(restore.label, "Restore Failure Alert")
+        XCTAssertTrue(app.buttons["job.error"].exists, "the failure can still be inspected")
+        restore.tap()
+        XCTAssertTrue(waitUntil(5) { restore.label == "Dismiss Failure" })
+        XCTAssertFalse(requests().contains { $0.path.hasPrefix("/api/cron/jobs") && $0.method != "GET" })
+    }
+
     /// R5/R9: a script-only job has the note, no prompt, no model; its edit sends neither.
     @MainActor func testJE11_ScriptOnlyJob() throws {
         app = launchSignedIn()

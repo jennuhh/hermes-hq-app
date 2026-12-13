@@ -651,17 +651,20 @@ public sealed class BrowserActivityChannel
 
     private void Unsubscribe(Guid id)
     {
-        CancellationTokenSource? linger;
+        CancellationTokenSource linger;
+        CancellationToken token;
         lock (_gate)
         {
             if (!_listeners.Remove(id) || _listeners.Count > 0) return;
             CancelCts(ref _lingerCts);
             linger = _lingerCts = new CancellationTokenSource();
+            // A new subscriber or shutdown can dispose the source before the delay task runs.
+            token = linger.Token;
         }
         var wait = Linger;
         _ = Task.Run(async () =>
         {
-            try { await Task.Delay(wait, linger.Token).ConfigureAwait(false); }
+            try { await Task.Delay(wait, token).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
             var shouldClose = false;
             lock (_gate)

@@ -406,9 +406,109 @@ struct OpenClawWave2Tests {
         #expect(afterConflict.1 == 4)
         #expect(afterConflict.2?.contains("revision-conflict") == true)
         #expect(afterConflict.3 == nil)
+        await MainActor.run {
+            #expect(model.recoveredDraft == "Local edit")
+            model.restoreDraft()
+            #expect(model.content == "Local edit")
+            #expect(model.revision == 4)
+            #expect(model.isDirty)
+        }
     }
 
     // MARK: - Usage & Quotas
+
+    @MainActor @Test("Usage asks for local day boundaries explicitly and keeps UTC calendar dates")
+    func usageDayBoundaries() async throws {
+        let client = FakeOpenClawNativeClient()
+        let report = OpenClawUsageExtraModel(client: client, pinScope: UUID().uuidString)
+        client.on("sessions.usage") { _, _ in ["startDate": "2026-11-01", "endDate": "2026-11-02"] }
+        await report.loadAll()
+        let local = try #require(client.recordedCalls.first { $0.method == "sessions.usage" }?.params)
+        #expect(local["mode"]?.string == "specific")
+        #expect(local["timeZone"]?.string == TimeZone.current.identifier)
+        #expect(report.isoDay(report.customStart) == "2026-11-01")
+        report.selectedRange = "custom"
+        report.utc = true
+        report.customStart = try #require(report.parseDay("2026-11-01"))
+        report.customEnd = try #require(report.parseDay("2026-11-02"))
+        await report.loadAll()
+        let utc = try #require(client.recordedCalls.last { $0.method == "sessions.usage" }?.params)
+        #expect(utc["mode"]?.string == "utc")
+        #expect(utc["timeZone"] == nil)
+        #expect(utc["startDate"]?.string == "2026-11-01")
+        #expect(utc["endDate"]?.string == "2026-11-02")
+    }
+
+    @MainActor @Test("Usage matches every active day and includes cached tokens, context and original creator choices")
+    func usageActiveDatesAndCreatorOptions() async throws {
+        let client = FakeOpenClawNativeClient()
+        let report = OpenClawUsageExtraModel(client: client, pinScope: UUID().uuidString)
+        report.selectedCreator = "first"
+        client.on("sessions.usage") { _, _ in
+            ["creatorOptions": [["key": "first", "actor": ["id": "otto"]], ["key": "second", "actor": ["label": "Wren"]]],
+             "aggregates": ["byCreator": [["key": "first", "actor": ["id": "otto"]]],
+                            "costDaily": [["date": "2026-10-02", "totalCost": 1.25]],
+                            "daily": [["date": "2026-10-02", "input": 30, "output": 10, "cacheRead": 20, "cacheWrite": 15]]],
+             "sessions": [["key": "agent:otto:main",
+                           "contextWeight": ["systemPrompt": ["chars": 400], "skills": ["promptChars": 120],
+                                             "tools": ["schemaChars": 80], "injectedWorkspaceFiles": [
+                                                ["injectedChars": 40], ["injectedChars": 10, "injectionStatus": "native_unverified"]]],
+                           "usage": ["input": 30, "output": 10, "cacheRead": 20, "cacheWrite": 15,
+                                     "activityDates": ["2026-10-01", "2026-10-02"],
+                                     "dailyBreakdown": [["date": "2026-10-02"]],
+                                     "dailyMessageCounts": [["date": "2026-10-03"]]]]]]
+        }
+        await report.loadAll()
+        #expect(report.availableCreators.map(\.label) == ["otto", "Wren"])
+        #expect(report.byCreator.map(\.label) == ["otto"])
+        #expect(report.totalCost == 1.25)
+        #expect(report.totalTokens == 75)
+        #expect(report.hasDailyBreakdown)
+        #expect(report.sessions.first?.contextTokens == 160)
+        for day in ["2026-10-01", "2026-10-02", "2026-10-03"] {
+            report.filterDay = day
+            #expect(report.filteredSessions.first?.tokens == 75)
+        }
+        report.filterDay = "2026-10-04"
+        #expect(report.filteredSessions.isEmpty)
+    }
+
+    @MainActor @Test("Incomplete usage is marked pending and refresh replaces it without inventing zeroes")
+    func usageIncompleteCache() async throws {
+        let client = FakeOpenClawNativeClient()
+        let report = OpenClawUsageExtraModel(client: client, pinScope: UUID().uuidString)
+        client.on("sessions.usage") { _, _ in
+            ["cacheStatus": ["status": "stale", "pendingFiles": 1],
+             "sessions": [["key": "agent:otto:main", "computing": true, "usage": .null]]]
+        }
+        await report.loadAll()
+        #expect(report.awaitingUsage)
+        #expect(report.cacheStatusNote != nil)
+        let export = try JSONValue.parse(report.jsonExport.build())
+        #expect(export["sessions"]?[0]?["computing"]?.bool == true)
+        #expect(export["sessions"]?[0]?["totalTokens"] == nil)
+        client.on("sessions.usage") { _, _ in
+            ["cacheStatus": ["status": "partial"], "totals": ["totalTokens": 4000],
+             "sessions": [["key": "agent:otto:main", "usage": ["durationMs": 60000, "totalTokens": 320]]]]
+        }
+        await report.loadAll()
+        #expect(!report.awaitingUsage)
+        #expect(report.cacheStatusNote != nil)
+        #expect(report.throughput == 320)
+        client.on("sessions.usage") { _, _ in ["cacheStatus": ["status": "fresh"], "totals": ["totalTokens": 4000]] }
+        await report.loadAll()
+        #expect(report.cacheStatusNote == nil)
+    }
+
+    @Test("Usage top rows switch ordering and bar units when showing cost")
+    func usageRankingUnits() {
+        let rows = [OpenClawUsageBreakdownRow(id: "first", label: "Otto", tokens: 800, cost: 0.12),
+                    OpenClawUsageBreakdownRow(id: "second", label: "Wren", tokens: 100, cost: 0.48)]
+        let byCost = OpenClawUsageBreakdownRow.ranked(rows, showsCost: true)
+        #expect(byCost.map(\.label) == ["Wren", "Otto"])
+        #expect(byCost.first?.amount(showsCost: true) == 0.48)
+        #expect(OpenClawUsageBreakdownRow.ranked(byCost, showsCost: false) == rows)
+    }
 
     @Test("usageAnalyticsPayload includes cacheRead/cacheWrite/totalTokens and usage.status converts to UsageBlocks")
     func usageCacheTokensAndQuotas() {

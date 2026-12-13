@@ -75,9 +75,12 @@ actor AsyncLimiter {
     nonisolated static var imageCeiling: Int64 { min(32 << 20, AttachmentLimit.bytes) }
     /// File preview / share downloads.
     nonisolated static let fileCeiling: Int64 = 512 << 20
+    /// Auto-prefetch ceiling for inline video cards (matches `MediaStore.keepFileLimit`; larger videos download on click).
+    nonisolated static let videoPrefetchCeiling: Int64 = MediaStore.keepFileLimit
 
     private var stores: [String: MediaStore] = [:]
     private var limiters: [String: AsyncLimiter] = [:]
+    private var videoLimiters: [String: AsyncLimiter] = [:]
     /// Image downloads in flight, by media key, with who waits for them: when the last waiter goes (its tile was
     /// reused or left the screen), the download is cancelled and its partial file deleted (spec §8.2). One already
     /// moving bytes is kept for `orphanGrace` first, so a tile that comes back (a scroll, the viewer closing, the Mac
@@ -97,11 +100,63 @@ actor AsyncLimiter {
             self.started = started
         }
     }
-    private struct FileFlight {
-        let id = UUID()
+    @MainActor private final class FileFlight {
         let accountId: String
         let task: Task<URL, Error>
+        let speculative: Bool
+        var waiters: [UUID: CheckedContinuation<URL, Error>] = [:]
+
+        init(accountId: String, speculative: Bool, task: Task<URL, Error>) {
+            self.accountId = accountId
+            self.speculative = speculative
+            self.task = task
+        }
     }
+
+    /// One completion observer per transfer. Each caller can resume independently,
+    /// even if another caller still needs a transport that has stopped responding.
+    private func waitForFile(_ key: String, flight: FileFlight) async throws -> URL {
+        let waiter = UUID()
+        do {
+            let url: URL = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    flight.waiters[waiter] = continuation
+                    if Task.isCancelled {
+                        cancelWaiter(key, flight: flight, waiter: waiter)
+                    } else if flight.waiters.count == 1 {
+                        Task { @MainActor in
+                            let result = await flight.task.result
+                            finishFile(key, flight: flight, result: result)
+                        }
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in self.cancelWaiter(key, flight: flight, waiter: waiter) }
+            }
+            try Task.checkCancellation()
+            return url
+        } catch {
+            // A cancellation racing a failed refresh must never select the kept copy.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
+    private func cancelWaiter(_ key: String, flight: FileFlight, waiter: UUID) {
+        guard let continuation = flight.waiters.removeValue(forKey: waiter) else { return }
+        continuation.resume(throwing: CancellationError())
+        guard flight.waiters.isEmpty else { return }
+        flight.task.cancel()
+        if fileFlights[key] === flight { fileFlights[key] = nil }
+    }
+
+    private func finishFile(_ key: String, flight: FileFlight, result: Result<URL, Error>) {
+        if fileFlights[key] === flight { fileFlights[key] = nil }
+        let waiters = flight.waiters.values
+        flight.waiters.removeAll()
+        for continuation in waiters { continuation.resume(with: result) }
+    }
+
     /// Set once a flight has its download slot (still waiting in line, it goes at once when nobody wants it).
     nonisolated final class FlightStarted: Sendable {
         private let flag = Mutex(false)
@@ -112,6 +167,32 @@ actor AsyncLimiter {
     static var orphanGrace: Duration = .seconds(10)
     private var inflight: [String: Flight] = [:]
     private var fileFlights: [String: FileFlight] = [:]
+    private struct DecodeKey: Hashable {
+        let account: String
+        let key: String
+        let bucket: Int
+    }
+    private final class DecodeFlight {
+        let task: Task<(CGImage, Int, Int), Error>
+        var waiters = Set<UUID>()
+        init(url: URL, bucket: Int, priority: TaskPriority) {
+            task = Task.detached(priority: priority) {
+                try Task.checkCancellation()
+                guard let (w, h) = PhotoNormalizer.pixelSize(of: url) else { throw MediaLoadError.notImage }
+                guard RemoteImagePolicy.withinPixelLimit(w, h) else { throw MediaLoadError.tooLarge }
+                try Task.checkCancellation()
+                guard let image = PhotoNormalizer.thumbnail(url, maxPixel: bucket) else { throw MediaLoadError.notImage }
+                return (image, w, h)
+            }
+        }
+    }
+    private var decoding: [DecodeKey: DecodeFlight] = [:]
+
+    private func leaveDecode(_ key: DecodeKey, flight: DecodeFlight, waiter: UUID) {
+        guard flight.waiters.remove(waiter) != nil, flight.waiters.isEmpty else { return }
+        flight.task.cancel()
+        if decoding[key] === flight { decoding[key] = nil }
+    }
     private nonisolated let purgeGenerations = Mutex<[String: Int]>([:])
     /// Gateway keys whose original was seeded from a phone copy this run (your sent photos).
     private var seeded: Set<String> = []
@@ -122,10 +203,13 @@ actor AsyncLimiter {
 
     func markSeeded(_ key: String) { seeded.insert(key) }
 
+    func isCurrent(_ store: MediaStore, for accountId: String) -> Bool { stores[accountId] === store }
+
     func store(for accountId: String) -> MediaStore {
         if let known = stores[accountId] { return known }
         let made = MediaStore(accountId: accountId)
         stores[accountId] = made
+        DispatchQueue.global(qos: .utility).async { made.removeStalePartials() }
         return made
     }
 
@@ -133,6 +217,13 @@ actor AsyncLimiter {
         if let known = limiters[accountId] { return known }
         let made = AsyncLimiter(limit: 3)
         limiters[accountId] = made
+        return made
+    }
+
+    private func videoLimiter(for accountId: String) -> AsyncLimiter {
+        if let known = videoLimiters[accountId] { return known }
+        let made = AsyncLimiter(limit: 2)
+        videoLimiters[accountId] = made
         return made
     }
 
@@ -146,14 +237,20 @@ actor AsyncLimiter {
         }
         for (key, flight) in fileFlights where flight.accountId == accountId {
             flight.task.cancel()
-            fileFlights[key] = nil
+            finishFile(key, flight: flight, result: .failure(CancellationError()))
+        }
+        for (key, flight) in decoding where key.account == accountId {
+            flight.task.cancel()
+            decoding[key] = nil
         }
         let prefix = "g|\(accountId)|"
         seeded = seeded.filter { !$0.hasPrefix(prefix) }
-        store(for: accountId).purge()
+        store(for: accountId).retire()
         stores[accountId] = nil
         InlineMediaStore.shared.purge()
         MediaMemoryCache.shared.removeAll()
+        VideoThumbnails.shared.clearMemory()
+        ArtifactOriginals.shared.purge(accountId: accountId)
     }
 
     /// Joins (or starts, with `make`) the flight for `key`; the caller's cancellation leaves it, and the last one to
@@ -202,6 +299,10 @@ actor AsyncLimiter {
 
     var debugInflight: Int { inflight.count }
     var debugFileFlights: Int { fileFlights.count }
+    func debugFileWaiters(path: String, context: MediaContext) -> Int {
+        let key = MediaStore.gatewayKey(accountId: context.accountId, profile: context.profile, path: path)
+        return fileFlights[key]?.waiters.count ?? 0
+    }
     func debugIsSeeded(_ key: String) -> Bool { seeded.contains(key) }
 
     // MARK: Keys
@@ -246,19 +347,27 @@ actor AsyncLimiter {
                visible: Bool = true, cache: Bool = true) async throws -> Loaded {
         guard let key = key(a, context) else { throw MediaLoadError.tooLarge }
         let bucket = MediaMemoryCache.bucket(maxPixel)
+        let generation = purgeGeneration(for: context.accountId)
+        if cache, let hit = MediaMemoryCache.shared.loaded(key, bucket: bucket) { return hit }
         let url = try await original(a, context: context, visible: visible)
         try Task.checkCancellation()
-        let decoded = await Task.detached(priority: priority) { () -> (CGImage, Int, Int)? in
-            guard let (w, h) = PhotoNormalizer.pixelSize(of: url), RemoteImagePolicy.withinPixelLimit(w, h),
-                  let image = PhotoNormalizer.thumbnail(url, maxPixel: bucket) else { return nil }
-            return (image, w, h)
-        }.value
-        guard let (cg, w, h) = decoded else {
-            if let (w, h) = PhotoNormalizer.pixelSize(of: url), !RemoteImagePolicy.withinPixelLimit(w, h) { throw MediaLoadError.tooLarge }
-            throw MediaLoadError.notImage
+        guard purgeGeneration(for: context.accountId) == generation else { throw CancellationError() }
+        if cache, let hit = MediaMemoryCache.shared.loaded(key, bucket: bucket) { return hit }
+        let id = DecodeKey(account: context.accountId, key: key, bucket: bucket)
+        let flight = decoding[id] ?? DecodeFlight(url: url, bucket: bucket, priority: priority)
+        decoding[id] = flight
+        let waiter = UUID()
+        flight.waiters.insert(waiter)
+        defer { leaveDecode(id, flight: flight, waiter: waiter) }
+        let (cg, w, h) = try await withTaskCancellationHandler {
+            try await flight.task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.leaveDecode(id, flight: flight, waiter: waiter) }
         }
+        try Task.checkCancellation()
+        guard purgeGeneration(for: context.accountId) == generation else { throw CancellationError() }
         let image = UIImage(cgImage: cg)
-        if cache { MediaMemoryCache.shared.set(image, key: key, bucket: bucket) }
+        if cache { MediaMemoryCache.shared.set(image, key: key, bucket: bucket, dimensions: (w, h)) }
         return Loaded(image: image, pixelWidth: w, pixelHeight: h)
     }
 
@@ -289,7 +398,10 @@ actor AsyncLimiter {
         case .remote(let url):
             let store = store(for: context.accountId)
             let key = MediaStore.remoteKey(url)
-            if let hit = store.cachedOriginal(key) { return hit }
+            let hit = await store.lookupOriginal(key)
+            try Task.checkCancellation()
+            guard stores[context.accountId] === store else { throw CancellationError() }
+            if let hit { return hit }
             let accountId = context.accountId
             let purgeGen = purgeGeneration(for: accountId)
             return try await join(key, accountId: accountId) { started in
@@ -344,7 +456,10 @@ actor AsyncLimiter {
         #endif
         let store = store(for: context.accountId)
         let key = MediaStore.gatewayKey(accountId: context.accountId, profile: context.profile, path: path)
-        if let hit = store.cachedOriginal(key) { return hit }
+        let hit = await store.lookupOriginal(key)
+        try Task.checkCancellation()
+        guard stores[context.accountId] === store else { throw CancellationError() }
+        if let hit { return hit }
         if inflight[key] == nil, !(AttachmentCenter.existing(context.accountId)?.client is GatewayFileTransfers) {
             throw MediaLoadError.unavailable
         }
@@ -416,7 +531,10 @@ actor AsyncLimiter {
         #endif
         let store = store(for: context.accountId)
         let key = MediaStore.gatewayKey(accountId: context.accountId, profile: context.profile, path: path)
-        if fresh, let kept = store.cachedFile(key, name: name) {
+        let keptFile = await store.lookupFile(key, name: name)
+        try Task.checkCancellation()
+        guard stores[context.accountId] === store else { throw CancellationError() }
+        if fresh, let kept = keptFile {
             do {
                 return try await download(path: path, name: name, context: context, progressKey: progressKey, key: key, store: store)
             } catch is CancellationError {
@@ -428,24 +546,39 @@ actor AsyncLimiter {
                 return kept
             }
         }
-        if let hit = store.cachedFile(key, name: name) { return hit }
+        if let keptFile { return keptFile }
         return try await download(path: path, name: name, context: context, progressKey: progressKey, key: key, store: store)
     }
 
     private func download(path: String, name: String, context: MediaContext, progressKey: String, key: String,
-                          store: MediaStore) async throws -> URL {
-        if let flight = fileFlights[key] { return try await flight.task.value }
+                          store: MediaStore, speculative: Bool = false) async throws -> URL {
+        let existing = fileFlights[key]
+        if let existing, speculative || !existing.speculative {
+            return try await waitForFile(key, flight: existing)
+        }
         guard let client = AttachmentCenter.existing(context.accountId)?.client as? GatewayFileTransfers else { throw MediaLoadError.unavailable }
+        // A task's transport ceiling cannot change in place. Publish the replacement
+        // before suspending, then drain the old writer before starting the new one.
+        let previous = existing?.task
+        previous?.cancel()
         let query = Self.downloadQuery(path: path, profile: context.profile, sessionId: context.storedSessionId)
-        let partial = store.partialURL(key)
         let accountId = context.accountId
         let purgeGen = purgeGeneration(for: accountId)
-        let task = Task<URL, Error> { [self] in
-            defer { TransferProgressCenter.finish(progressKey) }
+        let limiter = speculative ? videoLimiter(for: accountId) : nil
+        let task = Task.detached(priority: speculative ? .utility : .userInitiated) { [self] () async throws -> URL in
+            if let previous, let finished = try? await previous.value { return finished }
+            try Task.checkCancellation()
+            try await limiter?.acquire()
+            defer {
+                if let limiter { Task { await limiter.release() } }
+                TransferProgressCenter.finish(progressKey)
+            }
+            let partial = store.partialURL(key)
             do {
                 try Task.checkCancellation()
-                _ = try await client.download("/api/fs/download", query: query, to: partial, ceiling: Self.fileCeiling,
-                                              priority: URLSessionTask.highPriority,
+                _ = try await client.download("/api/fs/download", query: query, to: partial,
+                                              ceiling: speculative ? Self.videoPrefetchCeiling : Self.fileCeiling,
+                                              priority: speculative ? URLSessionTask.lowPriority : URLSessionTask.highPriority,
                                               progress: { got, expected in TransferProgressCenter.report(progressKey, sent: got, total: expected) })
             } catch {
                 try? FileManager.default.removeItem(at: partial)
@@ -458,19 +591,47 @@ actor AsyncLimiter {
                 try? FileManager.default.removeItem(at: partial)
                 throw CancellationError()
             }
-            guard let adopted = store.adoptDownloadedFile(partial, as: key, name: name) else { throw MediaLoadError.unreachable }
+            let adopted = store.adoptDownloadedFile(partial, as: key, name: name)
+            guard !Task.isCancelled, self.purgeGeneration(for: accountId) == purgeGen else { throw CancellationError() }
+            guard let adopted else { throw MediaLoadError.unreachable }
             return adopted
         }
-        let flight = FileFlight(accountId: accountId, task: task)
+        let flight = FileFlight(accountId: accountId, speculative: speculative, task: task)
         fileFlights[key] = flight
-        defer { if fileFlights[key]?.id == flight.id { fileFlights[key] = nil } }
-        return try await task.value
+        return try await waitForFile(key, flight: flight)
     }
 
-    func cancelFile(path: String, context: MediaContext) {
+    /// The cached file on disk for `path`, if already downloaded (synchronous; no network).
+    func cachedFile(path: String, name: String, context: MediaContext) -> URL? {
+        let name = MediaStore.fileName(name, path: path)
+        #if DEBUG
+        if context.accountId == MediaContext.demoAccount, !path.hasPrefix("http") {
+            let local = URL(fileURLWithPath: path)
+            return FileManager.default.fileExists(atPath: local.path) ? local : nil
+        }
+        #endif
+        let store = store(for: context.accountId)
         let key = MediaStore.gatewayKey(accountId: context.accountId, profile: context.profile, path: path)
-        fileFlights[key]?.task.cancel()
-        fileFlights[key] = nil
+        return store.cachedFile(key, name: name)
+    }
+
+    /// Background prefetch for an inline video card (capped at `videoPrefetchCeiling` so giant recordings wait for a tap).
+    func prefetchVideo(path: String, name: String, context: MediaContext, progressKey: String? = nil) async throws -> URL {
+        let name = MediaStore.fileName(name, path: path)
+        #if DEBUG
+        if context.accountId == MediaContext.demoAccount, !path.hasPrefix("http") {
+            return URL(fileURLWithPath: path)
+        }
+        #endif
+        let store = store(for: context.accountId)
+        let key = MediaStore.gatewayKey(accountId: context.accountId, profile: context.profile, path: path)
+        let hit = await store.lookupFile(key, name: name)
+        try Task.checkCancellation()
+        guard stores[context.accountId] === store else { throw CancellationError() }
+        if let hit { return hit }
+        return try await download(path: path, name: name, context: context,
+                                  progressKey: progressKey ?? FilePreviewPresenter.progressKey(path),
+                                  key: key, store: store, speculative: true)
     }
 
     /// The wait before the one retry of a download that failed because the network wasn't up.

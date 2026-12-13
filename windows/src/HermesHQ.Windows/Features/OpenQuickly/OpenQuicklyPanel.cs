@@ -3,6 +3,7 @@ using Hermes.Core.Settings;
 using Hermes.Core.Shell;
 using HermesHQ.Features.BotPages;
 using HermesHQ.Features.Bots;
+using HermesHQ.Features.Sessions;
 using HermesHQ.Pages;
 using HermesHQ.Services;
 using HermesHQ.Shell;
@@ -52,7 +53,8 @@ public static class OpenQuicklyPanel
         var sessions = hub.Sessions.LiveSummaries().Where(s => !MoreSearch.HiddenSession(s.Title)).Select(s => new MoreSearch.Item(
             s.Profile + "|" + s.Id, MoreSearch.SessionTitle(s.Title), Detail(hub, s.Profile, s.LastActive), [s.Preview ?? ""]));
         var facts = new MoreSearch.ActionFacts(Writable: true, Kanban: Ported("kanban"), CommandCenter: Ported("command-center"));
-        return MoreSearch.Results(query, pages, botItems, sessions, MoreSearch.SettingsShown(SettingsSearch.Index), MoreSearch.Actions(facts));
+        return MoreSearch.Results(query, pages, botItems, sessions, MoreSearch.SettingsShown(SettingsSearch.Index), MoreSearch.Actions(facts),
+            projects: hub.Sessions.SearchableProjects());
     }
 
     /// The latest chats, before anything is typed.
@@ -255,7 +257,8 @@ public static class OpenQuicklyPanel
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.Children.Add(new FontIcon { Glyph = Glyph(kind, item), FontSize = 18, Foreground = Brush("TextFillColorSecondaryBrush") });
+            grid.Children.Add(kind == MoreSearch.Kind.Projects ? ProjectMark.Make(item.Id, item.Title, 24, 11)
+                : new FontIcon { Glyph = Glyph(kind, item), FontSize = 18, Foreground = Brush("TextFillColorSecondaryBrush") });
             var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             lines.Children.Add(new TextBlock { Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis });
             if (item.Detail.Length > 0)
@@ -326,6 +329,9 @@ public static class OpenQuicklyPanel
                     break;
                 case Hermes.Core.Shell.OpenQuickly.OpenBot b when _hub.Bots.Bot(b.Id) is { } bot:
                     Navigator.Go(new BotChatDestination(bot.Model));
+                    break;
+                case Hermes.Core.Shell.OpenQuickly.OpenProject project when _hub == ListsHub.Current:
+                    Navigator.Open("sessions", project);
                     break;
                 case Hermes.Core.Shell.OpenQuickly.OpenPlace p:
                     Navigator.Open(p.Id, p.Argument);

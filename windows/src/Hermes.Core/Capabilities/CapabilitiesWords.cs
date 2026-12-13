@@ -46,6 +46,17 @@ public static class CapabilitiesWords
 
     public static bool IsTransport(Exception error) => error is GatewayException { Code: "offline" or "timeout" };
 
+    /// True when `plugins.manage install` threw RPC 5026 because Hermes's security scanner returned a `CAUTION`
+    /// advisory (never a hard-blocked `DANGEROUS` verdict).
+    public static bool IsCautionScanBlock(Exception error)
+    {
+        if (error is not GatewayException { Code: "rpc", RpcCode: 5026 } g) return false;
+        var text = g.Message;
+        if (text.Contains("dangerous", StringComparison.OrdinalIgnoreCase)) return false;
+        return text.Contains("caution verdict", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("verdict: caution", StringComparison.OrdinalIgnoreCase);
+    }
+
     // ---------------------------------------------------------------- Skills
 
     /// "Research · Used 30 times", or just the category.

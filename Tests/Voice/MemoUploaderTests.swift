@@ -272,6 +272,32 @@ struct MemoUploaderTests {
         #expect(client.entries("POST /api/audio/transcribe").count == 1)
     }
 
+    @Test func transcriptionRetryReusesOnlyTheSameDurableAttachment() async throws {
+        let (client, memo) = try setUp()
+        let uploader = MemoUploader(client: client)
+        client.onRest { method, path, body in
+            if path == "/api/audio/transcribe" { throw HTTPError(status: 500, body: nil) }
+            return try VoiceFakeClient.defaultRest(method, path, body)
+        }
+        let first = try await uploader.stage(memo, profile: "ivy", storedId: stored) { params in
+            try await client.call("file.attach", .object(params), timeout: .seconds(1))
+        }
+        #expect(first.transcriptFailure != nil)
+        #expect(uploader.keptStage(memoPath: memo.path, storedId: stored, profile: "other") == nil)
+        #expect(uploader.keptStage(memoPath: memo.path, storedId: nil, profile: "ivy") == nil)
+        let other = MemoUploader(client: VoiceFakeClient())
+        #expect(other.keptStage(memoPath: memo.path, storedId: stored, profile: "ivy") == nil)
+        client.onRest(VoiceFakeClient.defaultRest)
+        let retry = try await uploader.stage(memo, profile: "ivy", storedId: stored) { params in
+            try await client.call("file.attach", .object(params), timeout: .seconds(1))
+        }
+        #expect(retry.reference.contains("Pick up milk"))
+        #expect(retry.gatewayPath == first.gatewayPath)
+        #expect(client.entries("POST /api/audio/transcribe").count == 2)
+        #expect(client.entries("POST /api/files/upload-stream").count == 1)
+        #expect(client.entries("rpc file.attach").count == 1)
+    }
+
     @Test func aRetryIntoAnotherChatUploadsAgain() async throws {
         let (client, memo) = try setUp()
         client.onCall { method, params, attempt in
@@ -283,9 +309,11 @@ struct MemoUploaderTests {
         #expect(await waitUntil(timeout: .seconds(5)) { first.memoDraft != nil })
         _ = MemoAccountStores.shared.drafts?.take(first.memoScope)
         let other = await session(client, stored: "20260929_120000_ffffff09")
+        let configReads = client.entries("GET /api/config").count
         other.sendMemo(memo, text: "")
         #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 2 })
         #expect(client.entries("POST /api/files/upload-stream").count == 2)
+        #expect(client.entries("GET /api/config").count == configReads)
         // The transcript is kept by memo file: still one paid call.
         #expect(client.entries("POST /api/audio/transcribe").count == 1)
     }
@@ -324,6 +352,36 @@ struct MemoUploaderTests {
         let delete = try #require(client.entries("DELETE /api/files").first?.body.flatMap { try? JSONValue.parse($0) })
         #expect(delete["path"]?.string == (staged as NSString).deletingLastPathComponent)
         #expect(FileManager.default.fileExists(atPath: memo.path), "the recording stays on the phone")
+    }
+
+    @Test func autoMemoPreservesTheHelperReportAndShowsOnePlayableBubble() async throws {
+        let (client, memo) = try setUp()
+        let s = await session(client)
+        s.graftInflight(["running": true, "inflight": ["user": "[ASYNC DELEGATION COMPLETE — deleg_demo]",
+            "display_kind": "async_delegation_complete", "assistant": "", "streaming": true]])
+        #expect(s.turn.reportingHelper)
+        let memos: ChatVoiceMemos = s
+        memos.sendMemo(memo, text: "", attachments: [], mode: .auto)
+        let item = try #require(s.inlineFollowUps.first)
+        #expect(item.memo == memo && s.queueCardMessages.isEmpty)
+        let chat = ChatViewController(session: s)
+        chat.loadViewIfNeeded()
+        var model = ChatRowModel()
+        model.rebuildAll(chat.input(), syncMessages: 100, oldestShown: nil)
+        let pending = model.allRows.filter { $0.id == item.bubbleID + "|b0" }
+        #expect(pending.count == 1)
+        guard case .bubble(let bubble) = pending.first?.kind else { Issue.record("Missing waiting memo"); return }
+        #expect(bubble.pending && bubble.memo?.path == memo.path)
+        #expect(client.entries("rpc session.redirect").isEmpty && client.entries("rpc prompt.submit").isEmpty)
+        s.settleFlags()
+        s.drainQueueHead()
+        #expect(!s.turn.reportingHelper && s.inlineFollowUps.isEmpty)
+        #expect(s.messages.last?.id == item.bubbleID)
+        #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 1 })
+        let submit = try #require(client.entries("rpc prompt.submit").first?.params)
+        #expect(submit["queued"] == true && submit["text"]?.string?.contains("Voice memo transcript:") == true)
+        #expect(client.entries("rpc session.redirect").isEmpty)
+        #expect(client.entries("rpc file.attach").count == 1)
     }
 
     /// Send While Replying set to Queue (or Send › Queue): the memo waits behind the reply (V13).
@@ -399,6 +457,24 @@ struct MemoUploaderTests {
         #expect(s.queuedMessages.first?.text == "after")
         #expect(!s.messages.contains { VoiceMemo.parse($0.plainText)?.path == memo.path }, "its bubble went; the queue card holds it")
         #expect(FileManager.default.fileExists(atPath: memo.path))
+    }
+
+    @Test func aMemoSteerWithALostAnswerKeepsTheStagedBubbleWithoutResending() async throws {
+        let (client, memo) = try setUp()
+        client.onCall { method, params, attempt in
+            if method == "session.redirect" { throw RPCError.connectionLost(method) }
+            return try VoiceFakeClient.defaultCall(method, params, attempt)
+        }
+        let s = await session(client)
+        s.send("first")
+        s.sendMemo(memo, text: "a detail")
+        await s.typedSteerChain?.value
+        let bubble = try #require(s.messages.last(where: { $0.role == .user }))
+        #expect(bubble.error == LiveChatSession.unconfirmedMark && !bubble.isPending)
+        #expect(VoiceMemo.parse(bubble.plainText) != nil)
+        #expect(s.memoSends.isEmpty && s.memoDraft == nil && s.queuedMessages.isEmpty)
+        #expect(client.entries("rpc session.redirect").count == 1)
+        #expect(client.entries("rpc prompt.submit").count == 1)
     }
 }
 
@@ -524,7 +600,7 @@ struct MemoSendLifecycleTests {
         #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 2 })
         #expect(client.entries("POST /api/files/upload-stream").count == 1, "the retry reused the staging")
         #expect(await waitUntil { s.memoSends.isEmpty })
-        #expect(MemoUploader.keptStage(memoPath: memo.path, storedId: resolved) == nil, "the ack forgot it")
+        #expect(MemoUploader(client: client).keptStage(memoPath: memo.path, storedId: resolved, profile: "ivy") == nil, "the ack forgot it")
     }
 
     /// Another account signs in while a memo is in flight: its refusal writes nothing into that account's stores (the

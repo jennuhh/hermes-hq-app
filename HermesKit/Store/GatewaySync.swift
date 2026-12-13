@@ -72,10 +72,14 @@ extension GatewaySynced {
     private let knownURL: URL?
     private var knownDirty = false
     private var knownSaveWork: DispatchWorkItem?
-    private static let knownDiskQueue = DispatchQueue(label: "hermeshq.gateway-sync-known", qos: .utility)
+    nonisolated private static let knownDiskQueue = DispatchQueue(label: "hermeshq.gateway-sync-known", qos: .utility)
     private var stateCache: [String: State] = [:]
     private var lastRaw: [String: JSONValue?] = [:]
     private var adopting: Set<String> = []
+    // Large list documents emit many local edits. Defer their projections until a sync boundary, then
+    // keep that snapshot through the network round trip unless a subsequent edit or merge invalidates it.
+    private var dirty = Set<String>()
+    private var prepared: [String: JSONValue] = [:]
     private var debounce: Task<Void, Never>?
     private var flushing = false
     private var failures = 0
@@ -94,7 +98,7 @@ extension GatewaySynced {
     private(set) var writes = 0
 
     init(client: any GatewayClient, accountId: String, deviceName: String, defaults: UserDefaults = .standard,
-         knownDirectory: URL? = GatewaySync.defaultDirectory,
+         knownDirectory: URL? = GatewaySync.defaultDirectory, preloaded: [String: JSONValue]? = nil,
          defaultRow: @escaping () -> RosterProfile?, readOnly: @escaping () -> Bool = { false }) {
         self.client = client
         self.accountId = accountId
@@ -105,12 +109,23 @@ extension GatewaySynced {
         knownURL = knownDirectory.map { dir in
             Self.knownURL(accountId: accountId, directory: dir)
         }
-        Self.knownDiskQueue.sync {}
-        if let knownURL, let data = try? Data(contentsOf: knownURL), let saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
+        if let saved = preloaded ?? knownURL.flatMap(Self.readKnownFile) {
             known = saved
             knownDirty = false
             knownSaveWork?.cancel()
             knownSaveWork = nil
+        }
+    }
+
+    nonisolated static func readKnown(accountID: String) -> [String: JSONValue] {
+        guard let directory = defaultDirectory else { return [:] }
+        return readKnownFile(knownURL(accountId: accountID, directory: directory)) ?? [:]
+    }
+
+    nonisolated private static func readKnownFile(_ url: URL) -> [String: JSONValue]? {
+        knownDiskQueue.sync {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode([String: JSONValue].self, from: data)
         }
     }
 
@@ -187,6 +202,7 @@ extension GatewaySynced {
     }
 
     func shutdown() {
+        resolveEdits()
         closed = true
         debounce?.cancel()
         debounce = nil
@@ -222,30 +238,59 @@ extension GatewaySynced {
         if defaultRow() != nil { pulled() }
     }
 
-    static var defaultDirectory: URL? {
+    nonisolated static var defaultDirectory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appending(path: "sync", directoryHint: .isDirectory)
+    }
+
+    /// List projections can wait for the write debounce. Check before accepting a pull, flushing or shutting
+    /// down so even a one-frame edit survives a remote update or backgrounding. Preserve existing backoff.
+    func changedSoon(_ name: String) {
+        guard !closed, !adopting.contains(name), documents[name] != nil else { return }
+        if cantWrite || failures != 0 { changed(name); return }
+        prepared[name] = nil
+        // A continuous stream of edits must not keep moving a different document's deadline.
+        if dirty.insert(name).inserted, debounce == nil { arm(after: debounceNanoseconds) }
+    }
+
+    private func resolveEdits() {
+        guard !dirty.isEmpty else { return }
+        let edits = dirty
+        dirty.removeAll()
+        for name in edits {
+            guard let document = documents[name] else { continue }
+            let value = document.syncValue()
+            if markChanged(name, value) { prepared[name] = value }
+        }
     }
 
     /// The document says it may have changed. Nothing is written unless its value differs from the last one known.
     func changed(_ name: String) {
         guard !closed, !adopting.contains(name), let document = documents[name] else { return }
-        let value = document.syncValue()
-        guard value != known[name], value != heldBack[name] else { return }
-        var state = state(name)
-        state.pending = true
-        save(state, name)
-        failures = 0
-        cantWrite = false
-        arm(after: debounceNanoseconds)
+        dirty.remove(name)
+        prepared[name] = nil
+        if markChanged(name, document.syncValue()) { arm(after: debounceNanoseconds) }
     }
 
-    var hasPending: Bool { documents.keys.contains { state($0).pending } }
+    private func markChanged(_ name: String, _ value: JSONValue) -> Bool {
+        guard value != known[name], value != heldBack[name] else { return false }
+        var state = state(name)
+        if !state.pending {
+            state.pending = true
+            save(state, name)
+        }
+        failures = 0
+        cantWrite = false
+        return true
+    }
+
+    var hasPending: Bool { !dirty.isEmpty || documents.keys.contains { state($0).pending } }
 
     // MARK: Pull
 
     /// A fresh roster is in: adopt what another device wrote, then send what waits here.
     func pulled() {
         guard !closed, let row = defaultRow() else { return }
+        resolveEdits()
         for (name, document) in documents {
             let raw = row.uiMeta[Self.keyPrefix + name]
             if let seen = lastRaw[name], seen == raw { continue }
@@ -270,6 +315,7 @@ extension GatewaySynced {
 
     private func adopt(_ document: GatewaySynced, _ envelope: Envelope, merge: GatewaySyncMerge) {
         let name = document.syncName
+        prepared[name] = nil
         adopting.insert(name)
         let base = state(name).base == 0 ? nil : known[name]
         document.adoptSynced(envelope.data, merge: merge, base: base)
@@ -299,6 +345,7 @@ extension GatewaySynced {
     }
 
     private func flush() async {
+        resolveEdits()
         guard !closed, !flushing, hasPending, !cantWrite, !readOnly() else { return }
         flushing = true
         var offline = false
@@ -373,7 +420,7 @@ extension GatewaySynced {
                 state.base = remote.at
                 save(state, name)
             }
-            let value = document.syncValue()
+            let value = prepared[name] ?? document.syncValue()
             if let remote, remote.data == value {                // already there
                 state.pending = false
                 state.base = remote.at
@@ -415,7 +462,8 @@ extension GatewaySynced {
             var state = state(name)
             state.base = write.at
             // A change made while the write was out is still waiting.
-            state.pending = documents[name].map { $0.syncValue() != write.value } ?? false
+            state.pending = documents[name].map { (prepared[name] ?? $0.syncValue()) != write.value } ?? false
+            prepared[name] = nil
             save(state, name)
             known[name] = write.value
             heldBack[name] = nil

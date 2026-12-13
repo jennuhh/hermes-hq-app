@@ -63,21 +63,27 @@ struct HQAsyncButton: View {
                 await action()
             }
         } label: {
-            HStack(spacing: dp(HQSpace.s6)) {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                } else if let symbol {
-                    Image(systemName: symbol).accessibilityHidden(true)
-                }
-                if let loadingTitle {
-                    HQStableLabel(active: busy ? loadingTitle : title, candidates: [title, loadingTitle])
-                } else {
+            // Size from both states, without running a hidden spinner or leaving an empty icon slot.
+            ZStack {
+                HStack(spacing: dp(HQSpace.s6)) {
+                    if let symbol { Image(systemName: symbol) }
                     Text(title)
                 }
+                .opacity(busy ? 0 : 1)
+                HStack(spacing: dp(HQSpace.s6)) {
+                    Color.clear.frame(width: dp(HQSpace.s16), height: dp(HQSpace.s16))
+                        .overlay { if busy { ProgressView().controlSize(.mini) } }
+                    Text(loadingTitle ?? title)
+                }
+                .opacity(busy ? 1 : 0)
             }
+            .accessibilityHidden(true)
         }
         .buttonStyle(HQButtonStyle(role, size: size, fullWidth: fullWidth))
-        .opacity(busy ? HQAlpha.secondary : 1)
+        .disabled(busy)
+        .onChange(of: busy) { _, active in
+            if active { HQAnnounce.say(loadingTitle ?? title, coalesce: true) }
+        }
         .accessibilityLabel(busy ? (loadingTitle ?? title) : title)
         .accessibilityAddTraits(busy ? .updatesFrequently : [])
     }

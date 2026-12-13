@@ -230,7 +230,7 @@ extension SettingsEndToEndTests {
     // MARK: - B6 Bot Info's Chats rows: where each one goes, and what Mark as Read acts on
 
     /// [botinfo-chats] Owner 2026-11-03 (menu/nav review): the rows close the sheet, so they no longer look like pages
-    /// pushed inside it; All Chats says it lands on Sessions; the read row names the chat it acts on (the Bot Chat).
+    /// pushed inside it; All Chats announces the chat list; the read row names the chat it acts on (the Bot Chat).
     /// HQN_BOTINFO_SIZE=<content size category> takes the pictures at that text size and stops there.
     @MainActor func testB6_InfoChatsRowsSayWhereTheyGo() throws {
         try a.control("/__settings/chats", ["profile": "ivy", "titles": ["Packing list", "Visa forms", "Restaurant picks"]])
@@ -255,7 +255,7 @@ extension SettingsEndToEndTests {
         app.swipeUp()   // the section's end, clear of the home indicator
         shot(app, "bot-info-chats-end-\(look)")
         XCTAssertTrue(app.botInfoReveal(all), "a full three recents: All Chats with Ivy")
-        XCTAssertTrue(all.label.contains("Opens in Sessions"), "All Chats says where it lands: \(all.label)")
+        XCTAssertTrue(all.label.contains("Opens the chat list"), "All Chats says where it lands: \(all.label)")
         XCTAssertEqual(read.label, "Mark Bot Chat as Unread", "the row names the chat it marks")
         guard size == nil else { return }   // the large-text run is for the pictures
 
@@ -266,14 +266,15 @@ extension SettingsEndToEndTests {
         read.tap()
         XCTAssertTrue(waitUntil(timeout: 4) { read.label == "Mark Bot Chat as Unread" }, "and back")
 
-        // All Chats: the sheet closes and Sessions shows Ivy's chats, its chip picked.
+        // Closing the sheet opens Ivy's chats directly over Bots.
         XCTAssertTrue(app.botInfoReveal(all))
         all.tap()
         XCTAssertTrue(waitUntil(timeout: 8) { !app.staticTexts["bot-info.name"].exists }, "Info closes")
-        XCTAssertTrue(app.collectionViews["sessions.list"].waitForExistence(timeout: 8), "Sessions shows")
-        let chip = app.buttons["sessions.chip.ivy"]
-        let scope = app.buttons["pages.scope"]
-        XCTAssertTrue(waitUntil(timeout: 8) { (chip.exists && chip.isSelected) || (scope.exists && scope.label == "Ivy" && scope.isSelected) }, "Ivy is scoped in Sessions")
-        shot(app, "bot-info-all-chats-sessions-\(look)")
+        let scope = app.buttons["bot-chats-drawer.scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 8))
+        XCTAssertEqual(scope.label, "Ivy")
+        shot(app, "bot-info-all-chats-\(look)")
+        app.buttons["bot-chats-drawer.close"].tap()
+        XCTAssertTrue(app.cells["bot-row-ivy"].waitForExistence(timeout: 5))
     }
 }

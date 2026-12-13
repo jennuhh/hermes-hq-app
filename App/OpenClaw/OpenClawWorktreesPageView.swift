@@ -14,8 +14,6 @@ struct OCWorktreesPage: View {
     var body: some View {
         let wide = sizeClass == .regular
         OCPage {
-            OCSystemsPageLead(title: "Worktrees", subtitle: "Isolated agent task checkouts and recovery snapshots.",
-                              learnMore: Self.docs, titled: !model.standalone)
             if model.standalone {
                 // The web's two tabs: Sessions is HQ's own Sessions list. Under Systems' own tabs they would make two
                 // strips, so they show only on the page of its own.
@@ -24,15 +22,18 @@ struct OCWorktreesPage: View {
                 }), identifier: "openclaw.worktrees.tabs") { $0.rawValue }
             }
             OCSystemsFamilyHeader(model: model)
-            if !model.isAdmin {
+            OCPageHead(subtitle: "Isolated agent task checkouts and recovery snapshots.", learnMore: Self.docs) { EmptyView() }
+            if !model.firstLoad && !model.isAdmin {
                 OCNotice("Browsing only. Worktree changes require operator.admin access.", tone: .accent)
             }
             if let summary = model.gcSummary {
                 OCNotice(summary).accessibilityIdentifier("openclaw.worktrees.cleanup")
             }
-            managedHead(wide)
-            OCWorktreesCard(model: model, wide: wide)
-            OCWorktreesProjects(model: model, wide: wide)
+            if !model.firstLoad {
+                managedHead(wide)
+                OCWorktreesCard(model: model, wide: wide)
+                OCWorktreesProjects(model: model, wide: wide)
+            }
         }
         .refreshable { await model.loadAll() }
         .sheet(isPresented: $model.showingAddProject) { OCWorktreesAddProjectSheet(model: model) }
@@ -92,7 +93,7 @@ private struct OCWorktreesCard: View {
             if model.showingCreateWorktree && model.isAdmin {
                 OCWorktreesCreateRows(model: model, wide: wide)
             }
-            if records.isEmpty {
+            if records.isEmpty && model.errorMessage == nil {
                 OCHint("No managed worktrees.").ocSystemsRowRoom()
             }
             ForEach(records) { record in
@@ -325,7 +326,7 @@ private struct OCWorktreesProjects: View {
                     .accessibilityIdentifier("openclaw.worktrees.addProject")
             }
             OCRows {
-                if model.projects.isEmpty {
+                if model.projects.isEmpty && model.errorMessage == nil {
                     OCHint("No registered repositories.").ocSystemsRowRoom()
                 }
                 ForEach(model.projects) { project in
@@ -479,15 +480,23 @@ private struct OCWorktreesAddProjectSheet: View {
     }
 
     @ViewBuilder private var search: some View {
+        let query = model.remoteSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         OCLabel("Search remote repositories")
         HStack(spacing: dp(8)) {
             OCSearchField("Repository name", text: $model.remoteSearchQuery)
+                .submitLabel(.search)
                 .onSubmit { Task { await model.searchRemoteProjects() } }
             Button("Search") { Task { await model.searchRemoteProjects() } }
                 .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-                .disabled(model.busy)
+                .disabled(model.busy || query.isEmpty)
         }
-        if !model.remoteSearchResults.isEmpty {
+        if model.remoteSearching {
+            HQDelayedProgressView(label: "Searching repositories…")
+        } else if model.remoteSearchCompleted == query && model.remoteSearchResults.isEmpty {
+            OCEmpty("No matching repositories", systemImage: "magnifyingglass") {
+                Button("Clear search") { model.remoteSearchQuery = "" }.ocButton()
+            }
+        } else if model.remoteSearchCompleted == query {
             OCRows {
                 ForEach(model.remoteSearchResults) { repo in
                     OCRow(repo.name, subtitle: repo.description, trailing: {

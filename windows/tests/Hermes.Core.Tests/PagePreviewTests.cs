@@ -287,8 +287,11 @@ public class PagePreviewTests
         Assert.Contains("e.Handled = true;", guard);
         Assert.DoesNotContain("AreDevToolsEnabled = true", all);
         Assert.DoesNotContain("SetVirtualHostNameToFolderMapping", all);
-        // The page is still the file it was handed, by its own file URI.
-        Assert.Contains("core.Navigate(new Uri(_preview).AbsoluteUri)", HtmlView());
+        // The page is served on its isolated virtual origin with strict CSP, never raw `file:///`.
+        Assert.Contains("core.Navigate(WebViewSecurityPolicy.ArtifactPageUri)", HtmlView());
+        Assert.Contains("WebViewSecurityPolicy.ArtifactCsp", guard);
+        Assert.Contains("FrameNavigationStarting", guard);
+        Assert.Contains("WebResourceRequested", guard);
     }
 
     [Fact]

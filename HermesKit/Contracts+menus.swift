@@ -44,6 +44,9 @@ nonisolated enum SessionCallRuntime: Sendable {
 
 /// What the slash dispatcher asks of the chat screen (spec 1x §8): set by the screen when it shows the chat.
 struct ChatSlashHooks {
+    /// Existing Branch action and session search/picker, on session-authority gateways.
+    var branch: ((_ title: String?) async -> Void)?
+    var openSessions: (() -> Bool)?
     /// A `prefill` directive's text for the composer (replaces the draft, focuses the field).
     var prefill: ((String) -> Void)?
     /// `/model [query]`: the Models sheet, its search field filled.
@@ -57,6 +60,8 @@ struct ChatSlashHooks {
     /// `/new` (`/reset`, `/clear`): a new chat with this chat's bot opens in this one's place, the words after the
     /// command in its field (docs/spec/3x-composer.md §8.2). False: nothing could open it.
     var newChat: ((_ draft: String) -> Bool)?
+    /// Present a staged transcript file. True transfers cleanup ownership to the share sheet.
+    var shareExport: ((URL) -> Bool)?
 }
 
 /// Runs a sent "/command" through the slash dispatcher instead of prompt.submit (spec 1x §8).

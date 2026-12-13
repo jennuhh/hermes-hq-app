@@ -202,6 +202,26 @@ struct TablePageTests {
         return page
     }
 
+    @Test func aLargeTableRecyclesCellsWhilePreservingSortSearchAndCopy() throws {
+        let body = (1...240).map { "| Row \($0) | \($0) |" }.joined(separator: "\n")
+        let page = shown(TableSheetController(table: try table("| Name | Position |\n|---|---|\n" + body)))
+        let scroll = try #require(page.view.subviews.compactMap { $0 as? UIScrollView }.first)
+        #expect(page.order.count == 240)
+        if !HQAccessibility.current.voiceOver {
+            #expect(page.mountedCellCount < 160)
+            scroll.contentOffset.y = max(0, scroll.contentSize.height - scroll.bounds.height)
+            page.scrollViewDidScroll(scroll)
+            #expect(page.mountedCellCount > 2 && page.mountedCellCount < 160)
+        }
+        page.cycleSort(1)
+        page.cycleSort(1)
+        #expect(page.shownRows[1][0] == "Row 240")
+        let search = try #require(page.navigationItem.searchController)
+        search.searchBar.text = "Row 173"
+        page.updateSearchResults(for: search)
+        #expect(page.shownRows.map(\.[0]) == ["Name", "Row 173"])
+    }
+
     @Test func titledByItsCaptionWithTheBracketsUnder() throws {
         let page = TableSheetController(table: try table("Rep by rep (minimum 40 orders):\n\n| Rep | Rate |\n|---|---|\n| A | 1% |\n| B | 2% |"))
         #expect(page.titles.title == "Rep by rep")

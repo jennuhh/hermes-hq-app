@@ -1,118 +1,39 @@
-// [preview-tab] WebView2 preview tab window for the bot's `desktop_preview` tool (C# twin of
-// App/Browser/PreviewTab.swift): Back / Forward / Reload / Site address / Copy Link / Open Outside / Close toolbar
-// plus `ReadPageAsync` returning PreviewTabRules.Answer JSON.
-
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Hermes.Core;
 using Hermes.Core.Browser;
-using HermesHQ.Features.Capabilities;
+using Hermes.Core.Net;
+using Hermes.Core.Transcripts;
 using HermesHQ.Features.Settings;
 using HermesHQ.Services;
-using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
-using Windows.System;
-using Kit = HermesHQ.Features.Capabilities.Kit;
 
 namespace HermesHQ.Features.Browser;
 
-public sealed class PreviewTabWindow : Window
+/// The popped-out panel still belongs to a chat. It is closed when that chat leaves the screen.
+internal sealed class PreviewTabWindow : Window
 {
-    private static PreviewTabWindow? _showing;
-    public static PreviewTabWindow? Showing => _showing;
-    public static void CloseOpen() => _showing?.Close();
+    public static PreviewTabWindow? Showing { get; private set; }
+    public static void CloseOpen() => Showing?.Close();
 
-    private readonly WebView2 _webView = new();
-    private readonly Button _backButton;
-    private readonly Button _forwardButton;
-    private readonly Button _reloadButton;
-    private readonly TextBlock _siteText;
-    private readonly Button _copyButton;
-    private readonly Button _openOutsideButton;
-    private readonly Button _closeButton;
-    private Uri _currentUrl;
-    private bool _closed;
-
-    public Uri CurrentUrl => _currentUrl;
-
-    /// C6: only http and https URLs may be launched externally (matches App/Browser/PreviewTab.swift).
-    public static bool AllowsExternalLaunch(Uri? url) =>
-        url is { IsAbsoluteUri: true }
-        && (url.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
-            || url.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase));
-
-    private PreviewTabWindow(Uri initialUrl)
+    public PreviewTabWindow(FrameworkElement content, Action redock)
     {
-        _currentUrl = initialUrl;
-        _showing = this;
-        Title = PreviewTabRules.Site(initialUrl);
-
-        var root = new Grid
+        Showing = this;
+        Title = "Browser";
+        Content = content;
+        void Theme()
         {
-            Background = ThemeService.BrushFor("HQPageBrush"),
-        };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-        var bar = new Grid { Padding = new Thickness(10, 8, 10, 8), ColumnSpacing = 4 };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // back
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // forward
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // reload
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // site
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // copy
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // open outside
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // close
-
-        _backButton = NavButton("\uE72B", "Back", "preview.back", () => { if (_webView.CanGoBack) _webView.GoBack(); });
-        _forwardButton = NavButton("\uE72A", "Forward", "preview.forward", () => { if (_webView.CanGoForward) _webView.GoForward(); });
-        _reloadButton = NavButton("\uE72C", "Reload", "preview.reload", () => { if (_webView.CoreWebView2 != null) _webView.Reload(); else _ = EnsureAndNavigateAsync(_currentUrl); });
-
-        _siteText = new TextBlock
-        {
-            Text = PreviewTabRules.Site(initialUrl),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        var sitePill = new Border
-        {
-            Child = _siteText,
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 6, 12, 6),
-            Background = Kit.Brush("ControlFillColorDefaultBrush"),
-            Margin = new Thickness(6, 0, 6, 0),
-        };
-
-        _copyButton = NavButton("\uE8C8", "Copy Link", "preview.copy", () => Kit.Copy(_currentUrl.AbsoluteUri));
-        _openOutsideButton = NavButton("\uE8A7", "Open in Browser", "preview.openOutside", () =>
-        {
-            if (AllowsExternalLaunch(_currentUrl)) _ = Launcher.LaunchUriAsync(_currentUrl);
-        });
-        _openOutsideButton.IsEnabled = AllowsExternalLaunch(_currentUrl);
-        _closeButton = NavButton("\uE711", "Close", "preview.close", Close);
-
-        Grid.SetColumn(_backButton, 0); bar.Children.Add(_backButton);
-        Grid.SetColumn(_forwardButton, 1); bar.Children.Add(_forwardButton);
-        Grid.SetColumn(_reloadButton, 2); bar.Children.Add(_reloadButton);
-        Grid.SetColumn(sitePill, 3); bar.Children.Add(sitePill);
-        Grid.SetColumn(_copyButton, 4); bar.Children.Add(_copyButton);
-        Grid.SetColumn(_openOutsideButton, 5); bar.Children.Add(_openOutsideButton);
-        Grid.SetColumn(_closeButton, 6); bar.Children.Add(_closeButton);
-
-        root.Children.Add(bar);
-        Grid.SetRow(_webView, 1);
-        root.Children.Add(_webView);
-        Content = root;
-
+            if (App.Window?.Content is FrameworkElement main) content.RequestedTheme = main.RequestedTheme;
+        }
+        Theme();
+        ThemeService.Changed += Theme;
         try
         {
-            var scale = App.Window?.Content?.XamlRoot?.RasterizationScale ?? 1.0;
+            var scale = App.Window?.Content?.XamlRoot?.RasterizationScale ?? 1;
             AppWindow.Resize(new SizeInt32((int)(1020 * scale), (int)(740 * scale)));
             if (AppWindow.Presenter is OverlappedPresenter p)
             {
@@ -120,122 +41,162 @@ public sealed class PreviewTabWindow : Window
                 p.PreferredMinimumHeight = (int)(360 * scale);
             }
         }
-        catch (Exception e) { AppLog.Note("browser", $"preview window sizing failed ({e.GetType().Name})"); }
-
-        _webView.NavigationCompleted += (_, _) => UpdateNavigationState();
-        _ = EnsureAndNavigateAsync(initialUrl);
-
-        FollowTheme();
-        ThemeService.Changed += FollowTheme;
+        catch (Exception e) { AppLog.Note("preview", $"sizing failed ({e.GetType().Name})"); }
         Closed += (_, _) =>
         {
-            _closed = true;
-            ThemeService.Changed -= FollowTheme;
-            try { _webView.Close(); } catch (Exception) { }
-            if (_showing == this) _showing = null;
+            ThemeService.Changed -= Theme;
+            if (Showing == this) Showing = null;
+            Content = null;
+            redock();
+        };
+    }
+}
+
+/// One WebView per live tab. Only the selected page is exposed to desktop_preview and drive_preview.
+/// Stale completions are ignored when a tab navigates again, loses focus or is disposed.
+internal sealed class PreviewTabView(PreviewWorkspace.Tab tab, Action changed,
+    Action addressChanged, Action<Uri> newTab) : IDisposable
+{
+    internal WebView2 Web { get; } = new();
+    private Task? _initializing;
+    private bool _closed, _loading;
+    private int _version;
+    private Uri? _localOrigin;
+    private bool Alive => !_closed && !AppShutdown.Stopping;
+    public bool Ready => Alive && !_loading && Web.CoreWebView2 != null;
+    public string Error { get; private set; } = "";
+
+    private async Task InitializeAsync()
+    {
+        var env = await WebViewEnv.GetAsync();
+        if (!Alive) return;
+        // An agent opening the same URL in a new tab must not inherit a private tab's sign-in.
+        var options = WebViewEnv.CreateSurfaceOptions(env, WebViewEnv.PreviewProfile + "-" + tab.Id.ToString("N"), inPrivate: true);
+        await Web.EnsureCoreWebView2Async(env, options);
+        if (!Alive || Web.CoreWebView2 is not { } core) return;
+
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDefaultScriptDialogsEnabled = false;
+        core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsGeneralAutofillEnabled = false;
+        core.PermissionRequested += (_, a) => a.State = CoreWebView2PermissionState.Deny;
+        core.DownloadStarting += (_, a) => a.Cancel = true;
+        core.NavigationStarting += (_, args) =>
+        {
+            if (!Alive || (!WebViewSecurityPolicy.IsAllowedPreviewNavigation(args.Uri)
+                && !PreviewWorkspace.MatchesLocalOrigin(_localOrigin, args.Uri)))
+            {
+                args.Cancel = true;
+                return;
+            }
+            _loading = true;
+        };
+        core.FrameNavigationStarting += (_, args) =>
+        {
+            if (!WebViewSecurityPolicy.IsAllowedPreviewSubframe(args.Uri)
+                && !PreviewWorkspace.MatchesLocalOrigin(_localOrigin, args.Uri)) args.Cancel = true;
+        };
+        core.NewWindowRequested += (_, args) =>
+        {
+            args.Handled = true;
+            if (!Alive || !args.IsUserInitiated) return;
+            if (WebViewSecurityPolicy.IsAllowedPreviewNavigation(args.Uri)
+                || PreviewWorkspace.MatchesLocalOrigin(_localOrigin, args.Uri))
+            {
+                var url = new Uri(args.Uri);
+                Web.DispatcherQueue.TryEnqueue(() => { if (Alive) newTab(url); });
+            }
+        };
+        core.SourceChanged += (_, _) =>
+        {
+            if (!Alive || PreviewTarget.Parse(core.Source, allowLoopback: true) is not PreviewTarget.Page p) return;
+            if (!LinkTargets.IsLoopback(p.Url.Host)) _localOrigin = null;
+            if (tab.Url?.AbsoluteUri == p.Url.AbsoluteUri) return;
+            tab.Url = p.Url;
+            addressChanged();
+            changed();
+        };
+        core.DocumentTitleChanged += (_, _) =>
+        {
+            if (!Alive) return;
+            tab.Title = core.DocumentTitle;
+            changed();
+        };
+        core.HistoryChanged += (_, _) => { if (Alive) changed(); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            if (!Alive || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
+            _loading = false;
+            Error = e.IsSuccess ? "" : "Couldn’t open the page. Check the address or restart its server, then reload.";
+            changed();
         };
     }
 
-    public static PreviewTabWindow Open(Uri url)
+    public async Task NavigateAsync(Uri url)
     {
-        if (_showing is { } open)
+        if (!Alive || PreviewTarget.Parse(url.AbsoluteUri, allowLoopback: true) is not PreviewTarget.Page) return;
+        var version = ++_version;
+        try
         {
-            open.Navigate(url);
-            open.Activate();
-            return open;
+            _loading = true;
+            Error = "";
+            if (_initializing == null || _initializing.IsFaulted) _initializing = InitializeAsync();
+            await _initializing;
+            if (!Alive || version != _version || Web.CoreWebView2 is not { } core) return;
+            _localOrigin = LinkTargets.IsLoopback(url.Host) ? url : null;
+            core.Navigate(url.AbsoluteUri);
         }
-        var window = new PreviewTabWindow(url);
-        window.Activate();
-        return window;
+        catch (Exception e)
+        {
+            if (!Alive || version != _version) return;
+            _loading = false;
+            Error = "Couldn’t start the browser. Check Microsoft Edge WebView2 and try again.";
+            AppLog.Note("preview", $"navigation failed ({e.GetType().Name})");
+            changed();
+        }
     }
 
-    public void Navigate(Uri url)
+    public async Task<string?> AnswerAsync(bool read, JsonObject parameters)
+    {
+        if (!Ready || !tab.Shared || tab.Url == null || Error.Length > 0) return null;
+        var url = tab.Url.AbsoluteUri;
+        if (!read)
+        {
+            var action = parameters.Str("action") ?? "";
+            if (action is "back" or "forward" or "reload")
+            {
+                if (action == "reload") Web.Reload();
+                else if (action == "back" && Web.CanGoBack) Web.GoBack();
+                else if (action == "forward" && Web.CanGoForward) Web.GoForward();
+                else return """{"success":false,"error":"No history in that direction."}""";
+                return """{"success":true}""";
+            }
+            var script = PreviewActions.Script(parameters, url);
+            if (script == null) return """{"success":false,"error":"This preview action is unavailable."}""";
+            var result = await Web.ExecuteScriptAsync(script);
+            return result.Length <= 128000 && result != "null" ? result : null;
+        }
+
+        var raw = await Web.ExecuteScriptAsync(
+            "({url: location.href, title: document.title, text: document.body?.innerText || ''})");
+        if (!Ready || !tab.Shared || tab.Url?.AbsoluteUri != url || raw == "null") return null;
+        using var doc = JsonDocument.Parse(raw);
+        var root = doc.RootElement;
+        return PreviewTabRules.Answer(new PreviewPage(root.GetProperty("url").GetString() ?? "",
+            root.GetProperty("title").GetString() ?? "", root.GetProperty("text").GetString() ?? ""),
+            (int?)parameters.Int("start"), (int?)parameters.Int("count"));
+    }
+
+    public void Dispose()
     {
         if (_closed) return;
-        _currentUrl = url;
-        _siteText.Text = PreviewTabRules.Site(url);
-        Title = _siteText.Text;
-        _ = EnsureAndNavigateAsync(url);
-        UpdateNavigationState();
-    }
-
-    private async Task EnsureAndNavigateAsync(Uri url)
-    {
-        if (_closed || AppShutdown.Stopping) return;
-        try
-        {
-            if (_webView.CoreWebView2 == null)
-            {
-                var env = await WebViewEnv.GetAsync();
-                if (_closed || AppShutdown.Stopping) return;
-                await _webView.EnsureCoreWebView2Async(env);
-            }
-            if (_closed || AppShutdown.Stopping) return;
-            _webView.Source = url;
-        }
-        catch (Exception e) { AppLog.Note("browser", $"preview navigate failed: {e.GetType().Name}"); }
-    }
-
-    public async Task<string?> ReadPageAsync(int? start = null, int? count = null)
-    {
-        if (_closed || AppShutdown.Stopping) return null;
-        try
-        {
-            if (_webView.CoreWebView2 == null)
-            {
-                var env = await WebViewEnv.GetAsync();
-                if (_closed || AppShutdown.Stopping) return null;
-                await _webView.EnsureCoreWebView2Async(env);
-            }
-            if (_closed || _webView.CoreWebView2 == null) return null;
-            var raw = await _webView.ExecuteScriptAsync(
-                "JSON.stringify({ url: location.href, title: document.title || '', text: (document.body && document.body.innerText) || '' })");
-            if (string.IsNullOrEmpty(raw) || raw == "null") return null;
-            var json = JsonSerializer.Deserialize<string>(raw);
-            if (string.IsNullOrEmpty(json)) return null;
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var url = root.TryGetProperty("url", out var u) ? u.GetString() ?? _currentUrl.AbsoluteUri : _currentUrl.AbsoluteUri;
-            var title = root.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
-            var text = root.TryGetProperty("text", out var txt) ? txt.GetString() ?? "" : "";
-            return PreviewTabRules.Answer(new PreviewPage(url, title, text), start, count);
-        }
-        catch (Exception) { return null; }
-    }
-
-    private void UpdateNavigationState()
-    {
-        if (_webView.Source is { } src)
-        {
-            _currentUrl = src;
-            _siteText.Text = PreviewTabRules.Site(src);
-            Title = _siteText.Text;
-        }
-        _backButton.IsEnabled = _webView.CanGoBack;
-        _forwardButton.IsEnabled = _webView.CanGoForward;
-        _openOutsideButton.IsEnabled = AllowsExternalLaunch(_currentUrl);
-    }
-
-    private void FollowTheme()
-    {
-        if (App.Window?.Content is FrameworkElement main && Content is FrameworkElement root)
-            root.RequestedTheme = main.RequestedTheme;
-    }
-
-    private static Button NavButton(string glyph, string name, string automationId, Action click)
-    {
-        var button = new Button
-        {
-            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
-            MinWidth = 36,
-            MinHeight = 36,
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-        };
-        AutomationProperties.SetName(button, name);
-        AutomationProperties.SetAutomationId(button, automationId);
-        ToolTipService.SetToolTip(button, name);
-        button.Click += (_, _) => click();
-        return button;
+        _closed = true;
+        try { Web.Close(); }
+        catch (Exception e) { AppLog.Note("preview", $"close failed ({e.GetType().Name})"); }
     }
 }

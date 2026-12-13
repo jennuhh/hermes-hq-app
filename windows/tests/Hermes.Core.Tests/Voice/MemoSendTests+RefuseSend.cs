@@ -22,6 +22,20 @@ namespace Hermes.Core.Tests.Voice;
 public sealed partial class MemoSendTests
 {
     [Fact]
+    public async Task RefusedPhoneResultDoesNotBecomeATypedDraft()
+    {
+        await using var rig = new Rig(_stores);
+        rig.Socket.OnCall((method, p, attempt) => method == "prompt.submit"
+            ? throw new Refuse(4003, "Refused")
+            : Loopback.Default(method, p, attempt));
+        await rig.Ready();
+        Assert.Equal(SendOutcome.Refused, await rig.Chat.SendPhoneResultAsync("Call summary for the original chat"));
+        Assert.Empty(rig.Drafts);
+        Assert.DoesNotContain(rig.Chat.Messages, m => m.Role == Role.User);
+        Assert.Single(rig.Socket.Calls("prompt.submit"));
+    }
+
+    [Fact]
     public async Task BusyOnceThenAccepted()
     {
         await using var rig = new Rig(_stores);

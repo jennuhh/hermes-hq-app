@@ -148,7 +148,10 @@ struct PasswordsPageView: View {
             await keys.load()
             onePassword = await OnePasswordAllowModel.status()
         }
-        .onAppear { composio = ComposioKeychain().status() }
+        .onAppear {
+            onePassword = OnePasswordAllowModel.known
+            composio = ComposioKeychain().status()
+        }
         .alert("Unlock \(unlocking?.name ?? "")", isPresented: Binding(get: { unlocking != nil }, set: { if !$0 { unlocking = nil; masterPassword = "" } })) {
             SecureField("Master Password", text: $masterPassword)
             Button("Cancel", role: .cancel) { masterPassword = "" }

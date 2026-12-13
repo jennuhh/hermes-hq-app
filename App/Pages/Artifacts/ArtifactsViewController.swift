@@ -144,8 +144,12 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var unavailableOpen = false
     private var opening: (id: String, task: Task<Void, Never>)?
     private var openingRow: String?
-    /// The placeholder rows after `skeletonWait` (the one delayed show, `HQDelayedShow`).
-    private lazy var skeleton = HQDelayedShow(after: Self.skeletonWait, onShow: { [weak self] in self?.reload(animated: false) })
+    private lazy var slowClock: SlowLoadClock = {
+        let clock = SlowLoadClock()
+        clock.onSlow = { [weak self] in self?.reload(animated: false) }
+        return clock
+    }()
+    private lazy var skeleton = HQDelayedShow(after: RosterStateCopy.indicatorAfter, onShow: { [weak self] in self?.reload(animated: false) })
 
     init(store: ArtifactsStore, scope: PagesScope, services: PagesServices, pinnedOnly: Bool = false, fixedProfile: String? = nil,
          makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
@@ -224,10 +228,11 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             navigationItem.largeTitleDisplayMode = .never
             scopeItem.compact = !barFilterHost   // UX study #88: "All Bots ⌄" beside search pushed the title off centre
         }
-        view.backgroundColor = HQPalette.panePage
+        // Tiles is a page of cards. Keep the surrounding Artifacts list on its plain background.
+        let page = pinnedOnly ? HQPalette.paneGroupedPage : HQPalette.panePage
+        view.backgroundColor = page
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = HQPalette.panePage
+        collectionView.backgroundColor = page
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .onDrag
@@ -247,7 +252,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         }
         collectionView.dragInteractionEnabled = true
         view.addSubview(collectionView)
-        if tabRoot || toolRoot { ListBarAppearance.pinTitle(in: self, softEdgeAround: collectionView) }   // owner 2026-11-01: every tab's top
+        if tabRoot || toolRoot { ListBarAppearance.pinTitle(in: self, grouped: pinnedOnly, softEdgeAround: collectionView) }
         if toolRoot { ListBarAppearance.dropLookTitle(navigationItem) }   // `pinTitle` set the tab's label
         let backdrop = PageBackdrop.install(in: self, clearing: [collectionView])   // [backdrop] Theme › App Background
         // [soft-cards] The days' headings lose their band on a card, and get it back off one.
@@ -522,7 +527,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             AppLog.trace("pages", "tile resize began")
         case .changed:
             guard let current = resizing else { return }
-            let width = collectionView.bounds.width - ScrollBarLane.listTrailing - 2 * Self.gridInset
+            let width = usableCollectionWidth - ScrollBarLane.listTrailing - 2 * Self.gridInset
             let spacing = Self.tileGridSpacing
             let metrics = Self.gridMetrics(width: width, spacing: spacing, scale: Self.tileScale)
             let rowHeight = metrics.cell + (ArtifactPins.showsNames ? PinTileView.nameHeight : 0)
@@ -592,7 +597,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                         layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
                         elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
                     s.boundarySupplementaryItems = [header]
-                    s.supplementaryContentInsetsReference = .none   // the header spans the width, as the day headers do
+                    s.supplementaryContentInsetsReference = .safeArea   // spans the safe-area width without section insets, clear of Duo's side column
                     // [soft-cards] "Images" and its pictures on a card, with Show All Images as its foot.
                     // The pictures bring 4 pt under them, a row's words about 14: as much under them as over "Images" (17 pt).
                     let foot = self.dataSource?.sectionIdentifier(for: index + 1) == .showAllImages
@@ -809,7 +814,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)]
-            section.supplementaryContentInsetsReference = .none
+            section.supplementaryContentInsetsReference = .safeArea
             return section
         }
         let cardWidth: CGFloat = wide ? 300 : min(260, width * 0.68)
@@ -826,7 +831,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
             elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
         section.boundarySupplementaryItems = [header]
-        section.supplementaryContentInsetsReference = .none
+        section.supplementaryContentInsetsReference = .safeArea
         return section
     }
 
@@ -862,7 +867,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
             elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)]
-        section.supplementaryContentInsetsReference = .none
+        section.supplementaryContentInsetsReference = .safeArea
         return section
     }
 
@@ -909,9 +914,15 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         return max(scale, min(((1.6 * max(1, scale)) * 20).rounded(.down) / 20, (cell / design * 20).rounded(.down) / 20))
     }
 
+    /// [duo] The collection's width inside horizontal safe areas (clear of the Duo's 84 pt vertical status/bar column).
+    private var usableCollectionWidth: CGFloat {
+        let fallback = max(1, view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right)
+        return collectionView.bounds.width > 0 ? collectionView.bounds.width : fallback
+    }
+
     /// [mac-tiles] The zoom of the Grid's tiles now, for the live pages in them (`LiveTileBox`).
     var gridTileZoom: CGFloat {
-        let width = (collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width) - ScrollBarLane.listTrailing
+        let width = usableCollectionWidth - ScrollBarLane.listTrailing
         let metrics = Self.gridMetrics(width: width - 2 * Self.gridInset, spacing: Self.tileGridSpacing, scale: Self.tileScale)
         return Self.tileZoom(cell: metrics.cell, scale: Self.tileScale)
     }
@@ -919,7 +930,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// [dashboard] The shape of a pin's picture where it shows (its page is drawn in that shape): its Grid tile, a card's
     /// picture, a list row's square.
     func pinPictureShape(_ pin: ArtifactPin) -> PageSnapshots.Shape {
-        let width = (collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width) - ScrollBarLane.listTrailing
+        let width = usableCollectionWidth - ScrollBarLane.listTrailing
         switch ArtifactPins.view {
         case .grid:
             let spacing = Self.tileGridSpacing
@@ -1167,8 +1178,19 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             cell.accessibilityIdentifier = "artifacts.all-pins"
             cell.configurationUpdateHandler = actionRowBackground
         }
-        let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow(tile: true) }.hqMargins().margins(.all, 0)
+        let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { [weak self] cell, _, stage in
+            cell.contentConfiguration = UIHostingConfiguration {
+                if stage == 0 {
+                    ProgressView().padding().accessibilityLabel("Loading")
+                } else {
+                    PageSlowNote(retry: { [weak self] in
+                        guard let self else { return }
+                        self.slowClock.restart()
+                        self.reload(animated: false)
+                        self.store.refresh(explicit: true)
+                    }, identifier: "artifacts.slow")
+                }
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
@@ -1238,7 +1260,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
             var background = UIBackgroundConfiguration.clear()
             // [soft-cards] On a soft card the date is the card's first line: no band of the page colour across it.
-            background.backgroundColor = BackdropCards.on(self) ? .clear : HQPalette.page
+            background.backgroundColor = BackdropCards.on(self) ? .clear : (self.pinnedOnly ? HQPalette.groupedPage : HQPalette.page)
             // The Tiles page as cards is tiles alone, each its own card: only its count line needs a backing.
             if BackdropCards.on(self), self.tilesStandAlone,
                case .pinned? = self.dataSource.sectionIdentifier(for: path.section) {
@@ -2221,7 +2243,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             NotificationCenter.default.post(name: DetailPlaceholderViewController.listStateChanged, object: self)
         }
         updateBarItems(extra: tilesBarItems())
-        if collectionView.refreshControl?.isRefreshing == true { collectionView.refreshControl?.endRefreshing() }
+        pull.finishCurrent()
     }
 
     func reload(animated: Bool) {
@@ -2320,11 +2342,12 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             snapshot.appendItems([.count(count)], toSection: .count)
         }
         let view = ArtifactIndex.view(loaded: store.loaded, visible: shownCount + missing.count, refreshing: store.refreshing, error: store.loadError)
+        skeleton.update(waiting: view == .loading)
+        slowClock.update(loading: view == .loading)
         if view != .list {
             snapshot.appendSections([.state])
             if view == .loading {
-                if skeleton.isShown { snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .state) }
-                else { skeleton.arm() }
+                if skeleton.isShown { snapshot.appendItems([.skeleton(slowClock.slow ? 1 : 0)], toSection: .state) }
             } else {
                 snapshot.appendItems([.state], toSection: .state)
             }
@@ -2357,7 +2380,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             NotificationCenter.default.post(name: DetailPlaceholderViewController.listStateChanged, object: self)
         }
         updateBarItems()
-        if collectionView.refreshControl?.isRefreshing == true, !store.refreshing { collectionView.refreshControl?.endRefreshing() }
+        if !store.refreshing { pull.finishCurrent() }
     }
 
     /// Pre-warms locally cached page tiles in the opposite light/dark mode once the current view settles.
@@ -2403,10 +2426,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var listShowsState = false
     private var tilesRounded = true
 
-    /// [mac] Mac polish #115: how long a first read runs before its placeholder rows show. At 0.4 s a quick read that
-    /// found nothing flashed eight grey rows, then "No Artifacts"; most reads answer well inside 1.5 s. The iPhone and
-    /// iPad keep 0.4 s.
-    private static var skeletonWait: TimeInterval { DeviceWord.isMac ? 1.5 : 0.4 }
+    private let pull = ListPullCycle()
 
     private func stateConfiguration() -> UIContentConfiguration {
         if pinnedOnly {
@@ -2510,8 +2530,30 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// [mac-tiles] The zoom the Grid's tiles were last drawn at: a resize that moves it draws them again.
     private var drawnTileZoom: CGFloat = 0
 
+    /// [duo] Keeps the collection inside the side safe area (clear of the Duo's 84 pt vertical status/bar column);
+    /// zero on every other iPhone, iPad and Mac.
+    private func layoutCollectionView() {
+        guard let collectionView else { return }
+        let safe = view.safeAreaInsets
+        let host = collectionView.superview ?? view!
+        let target = view.convert(view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)), to: host)
+        guard target.width > 0, target.height > 0 else { return }
+        let widthChanged = abs(collectionView.frame.width - target.width) > 0.5
+        if collectionView.frame != target {
+            collectionView.frame = target
+            if widthChanged { collectionView.collectionViewLayout.invalidateLayout() }
+        }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        layoutCollectionView()
+        if pinnedOnly { pagesHeader.layout() }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutCollectionView()
         if pinnedOnly { pagesHeader.layout() }
         if barFilterHost, dataSource != nil { placeBarFilter() }
         // [mac-tiles] The window (or the list beside a chat) changed width: the tiles' pages follow their new cell. The
@@ -2583,6 +2625,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     }
 
     private func pulled() {
+        _ = pull.begin(collectionView, timeout: 15)
         previews.clearFailures()
         pinPictures.redraw(visiblePins())   // [pins] pages the bot rewrote are drawn again
         if pinnedOnly {
@@ -2593,7 +2636,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             return
         }
         store.refresh(explicit: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.collectionView.refreshControl?.endRefreshing() }
+        if !store.refreshing { pull.finishCurrent() }
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -3010,9 +3053,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         tilesCaughtUp = Date()
         let cutoff = Date().addingTimeInterval(-Self.tileStale)
         let pictures = pinPictures.redraw(visiblePins(), drawnBefore: cutoff)
-        _ = liveTiles?.catchUp(olderThan: Self.tileStale)
+        _ = liveTiles?.catchUp(olderThan: Self.tileStale, appearing: reloadAlways)
         watchTiles(true)
-        if reloadAlways { liveTiles?.watch(true) }
         if reloadAlways || pictures { reload(animated: false) }
     }
 
@@ -3315,6 +3357,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                     }
                 }
                 if markdown { ArtifactLinkedNotes.wire(viewer, record: record, client: client, account: account) }   // [morepages]
+                self.wireAsk(viewer, for: record)
                 self.showBeside(viewer, for: record)
                 return
             }
@@ -3332,10 +3375,27 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 }
                 viewer.htmlPreview = preview
                 viewer.shareItem = { url }
+                self.wireAsk(viewer, for: record)
                 self.showBeside(viewer, for: record)
                 return
             }
             QuickLookPresenter.present(url: url, from: self)
+        }
+    }
+
+    /// [artifact-ask] Wires the inline Ask bar on an opened text/markdown/HTML artifact to its originating chat.
+    private func wireAsk(_ viewer: ArtifactTextViewController, for record: ArtifactRecord) {
+        guard let services, !services.readOnlyGateway, !record.sessionId.isEmpty else { return }
+        let profile = record.profile ?? "default"
+        let botName = PagesNames.botName(profile, bots: services.bots)
+        viewer.askBotName = botName
+        viewer.askFilePath = record.value
+        viewer.askHandler = { [weak services] text, display in
+            guard let services else { return }
+            let session = SessionSummary(id: record.sessionId, profile: profile, title: record.sessionTitle, preview: nil,
+                                         lastActive: nil, source: nil, unread: false, isRunning: false)
+            let chat = services.chat(for: session)
+            if let live = chat as? LiveChatSession { live.send(text, display: display) } else { chat.send(text) }
         }
     }
 

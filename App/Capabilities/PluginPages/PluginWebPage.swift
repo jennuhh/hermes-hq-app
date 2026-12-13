@@ -40,6 +40,8 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     let profile: String
     let botName: String
     private let client: any GatewayClient
+    private let readOnlyAtOpen: Bool
+    private var readOnly: Bool { readOnlyAtOpen || services?.readOnlyGateway == true }
     private weak var services: AppModel?
     let state = PluginWebPageState()
     private var web: WKWebView?
@@ -56,11 +58,13 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     /// only this bot has it.
     var otherBots: [(profile: String, name: String)] = []
 
-    init(page: PluginDashboardPage, profile: String, botName: String, client: any GatewayClient, services: AppModel?) {
+    init(page: PluginDashboardPage, profile: String, botName: String, client: any GatewayClient, services: AppModel?,
+         readOnly: Bool = false) {
         self.page = page
         self.profile = profile
         self.botName = botName
         self.client = client
+        self.readOnlyAtOpen = readOnly
         self.services = services
         super.init(nibName: nil, bundle: nil)
         title = page.label
@@ -73,7 +77,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     static func make(page: PluginDashboardPage, model: CapabilitiesModel) -> PluginWebPageController? {
         guard let client = model.store?.client else { return nil }
         return PluginWebPageController(page: page, profile: model.profile, botName: model.botName, client: client,
-                                       services: model.services as? AppModel)
+                                       services: model.services as? AppModel, readOnly: model.readOnly)
     }
 
     isolated deinit {
@@ -114,30 +118,9 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         reload.accessibilityLabel = "Reload"
         reload.accessibilityIdentifier = "plugin-web-page.reload"
         navigationItem.rightBarButtonItem = reload
-        // [plugin-pages-more] Whose page this is (each bot's plugin reads its own data), and a switch when several have it.
-        #if targetEnvironment(macCatalyst)
-        // [Mac AAA 2026-11-16] On the Mac the bot is a pop-up beside the bold title, as Files' and Changes' "Title  Bot ⌃":
-        // the bar's centred grey subtitle floated alone in the middle of the bar, and the person glyph at the right
-        // didn't say whose page it was.
         if otherBots.count > 1 {
-            let pop = MacToolBar.popUp(identifier: "plugin-web-page.bot")
-            MacToolBar.setTitle(botName, on: pop)
-            pop.menu = botMenu()
-            pop.accessibilityLabel = "Bot: \(botName)"
-            navigationItem.leftBarButtonItem = MacToolBar.lead(title: page.label, popUp: pop)
-            navigationItem.leftItemsSupplementBackButton = true
-            navigationItem.titleView = UIView()   // the middle stays empty; `title` still names the page (VoiceOver)
+            Self.addBotMenu(botMenu(), to: navigationItem, title: page.label, bot: botName, identifier: "plugin-web-page.bot")
         }
-        #else
-        if otherBots.count > 1 {
-            navigationItem.subtitle = botName
-            let bots = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), menu: botMenu())
-            bots.accessibilityLabel = "Bot"
-            bots.accessibilityValue = botName
-            bots.accessibilityIdentifier = "plugin-web-page.bot"
-            navigationItem.rightBarButtonItems = [reload, bots]
-        }
-        #endif
 
         let host = UIHostingController(rootView: HQScaledRoot(PluginWebPageStatus(state: state, page: page, botName: botName,
                                                                                    retry: { [weak self] in self?.reload() },
@@ -179,7 +162,8 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         bar.view.isHidden = true
         troubleBar = bar
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (self: PluginWebPageController, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self,
+                                 UITraitAccessibilityContrast.self]) { (self: PluginWebPageController, _) in
             self.restyle()
         }
         load()
@@ -195,9 +179,12 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         let started = ContinuousClock.now
         loadTask = Task { [weak self] in
             do {
-                let bundle = try await client.pageRest("GET", PluginDashboardPage.assetPath(name: page.name, file: page.entry, profile: profile), query: [], body: nil, timeout: 30)
+                async let script = client.pageRest("GET", PluginDashboardPage.assetPath(name: page.name, file: page.entry, profile: profile), query: [], body: nil, timeout: 30)
+                async let hostAssets: Void = Self.prepareHostAssets()
                 var css: Data?
                 if let file = page.css { css = try? await client.pageRest("GET", PluginDashboardPage.assetPath(name: page.name, file: file, profile: profile), query: [], body: nil, timeout: 20) }
+                let bundle = try await script
+                await hostAssets
                 guard let self, !Task.isCancelled else { return }
                 AppLog.trace("plugin-pages", "\(page.name) bundle \(bundle.count) B\(css.map { ", css \($0.count) B" } ?? "") in \(AppLog.ms(since: started)) ms")
                 self.bundle = bundle
@@ -230,6 +217,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         let proxy = PluginPageWeakHandler(self)
         content.addScriptMessageHandler(proxy, contentWorld: .page, name: "hq")
         content.add(proxy, name: "hqNote")
+        WebSandboxPolicy.harden(content, csp: WebSandboxPolicy.pluginPageCSP, addCSPScript: false)
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -311,6 +299,26 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         UIEdgeInsets(top: 0, left: max(0, safeArea.left), bottom: max(0, safeArea.bottom), right: max(0, safeArea.right))
     }
 
+    /// Keep the bot next to the tool title on Mac and in the trailing menu on iPhone.
+    static func addBotMenu(_ menu: UIMenu, to item: UINavigationItem, title: String, bot: String, identifier: String) {
+        #if targetEnvironment(macCatalyst)
+        let pop = MacToolBar.popUp(identifier: identifier)
+        MacToolBar.setTitle(bot, on: pop)
+        pop.menu = menu
+        pop.accessibilityLabel = "Bot: \(bot)"
+        item.leftBarButtonItem = MacToolBar.lead(title: title, popUp: pop)
+        item.leftItemsSupplementBackButton = true
+        item.titleView = UIView()
+        #else
+        item.subtitle = bot
+        let button = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), menu: menu)
+        button.accessibilityLabel = "Bot"
+        button.accessibilityValue = bot
+        button.accessibilityIdentifier = identifier
+        item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
+        #endif
+    }
+
     /// [plugin-pages-more] The bots that have this page; picking one shows its page in this one's place.
     private func botMenu() -> UIMenu {
         UIMenu(title: "Show For", children: otherBots.map { bot in
@@ -355,7 +363,8 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     // MARK: The shell
 
     func shellHTML() -> Data {
-        let info: [String: String] = ["name": page.name, "label": page.label, "profile": profile == "default" ? "" : profile]
+        let info: [String: Any] = ["name": page.name, "label": page.label, "profile": profile == "default" ? "" : profile,
+                                   "readOnly": readOnly]
         let infoJSON = (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let entry = PluginDashboardPage.assetPath(name: page.name, file: page.entry, profile: profile)
         let hostCSS = Self.resource("plugin-host", "css").flatMap { String(data: $0, encoding: .utf8) } ?? ""
@@ -364,6 +373,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         <!doctype html>
         <html lang="en"><head>
         <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="\(WebSandboxPolicy.pluginPageCSP)">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <title>\(Self.escape(page.label))</title>
         <style id="hq-vars">\(PluginPageTheme.css(traitCollection))</style>
@@ -385,20 +395,46 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    static func resource(_ name: String, _ ext: String) -> Data? {
-        Bundle.main.url(forResource: name, withExtension: ext).flatMap { try? Data(contentsOf: $0) }
-    }
+    // Only these three immutable app resources can enter this shared cache.
+    private nonisolated static let assets: [String: Data] = {
+        var assets: [String: Data] = [:]
+        for (name, ext) in [("plugin-host", "css"), ("plugin-host", "js"), ("tailwind", "js")] {
+            if let url = Bundle.main.url(forResource: name, withExtension: ext) {
+                assets[name + "." + ext] = try? Data(contentsOf: url, options: .mappedIfSafe)
+            }
+        }
+        return assets
+    }()
+
+    @concurrent private static func prepareHostAssets() async { _ = assets }
+
+    static func resource(_ name: String, _ ext: String) -> Data? { assets[name + "." + ext] }
 
     // MARK: Requests from the page
+
+    private static func isTrustedBridgeFrame(_ frameInfo: WKFrameInfo) -> Bool {
+        frameInfo.isMainFrame
+            && frameInfo.securityOrigin.protocol.lowercased() == Self.scheme
+            && frameInfo.securityOrigin.host.lowercased() == "page"
+    }
 
     /// fetchJSON/authedFetch: the plugin's own routes only, sent with the account's auth.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard Self.isTrustedBridgeFrame(message.frameInfo) else {
+            AppLog.note("plugin-pages", "\(page.name) refused bridge fetch from untrusted frame/origin")
+            replyHandler(["status": 403, "body": "{\"detail\":\"Unauthorized origin\"}"], nil)
+            return
+        }
         guard let body = message.body as? [String: Any], body["kind"] as? String == "fetch", let raw = body["path"] as? String else {
             replyHandler(["status": 400, "body": "{\"detail\":\"Bad request\"}"], nil)
             return
         }
         let method = (body["method"] as? String ?? "GET").uppercased()
+        guard PluginPageBridge.permits(method: method, plugin: page.name, readOnly: readOnly) else {
+            replyHandler(["status": 403, "body": "{\"detail\":\"This gateway is read-only.\"}"], nil)
+            return
+        }
         guard PluginPageBridge.methods.contains(method),
               let path = PluginPageBridge.allowedPath(raw, plugin: page.name, profile: profile) else {
             AppLog.note("plugin-pages", "\(page.name) asked for a route outside its own: refused")
@@ -431,6 +467,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
 
     /// The host's notes: ready, never registered, a script error, a crash.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard Self.isTrustedBridgeFrame(message.frameInfo) else { return }
         guard let body = message.body as? [String: Any], body["kind"] as? String == "state", let what = body["state"] as? String else { return }
         let detail = (body["message"] as? String).map { String($0.prefix(300)) }
         switch what {
@@ -476,9 +513,13 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if url.scheme == Self.scheme { decisionHandler(.allow); return }
-        if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? ""), action.navigationType == .linkActivated || action.targetFrame == nil {
-            UIApplication.shared.open(url)
+        if url.scheme?.lowercased() == Self.scheme, url.host?.lowercased() == "page" {
+            decisionHandler(.allow)
+            return
+        }
+        if action.navigationType == .linkActivated,
+           ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+            LinkOpener.open(url, from: self)
         }
         decisionHandler(.cancel)
     }
@@ -492,9 +533,10 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url,
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
            ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-            UIApplication.shared.open(url)
+            LinkOpener.open(url, from: self)
         }
         return nil
     }
@@ -531,12 +573,12 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     // MARK: Restart
 
     private var canAskRestart: Bool {
-        guard let services else { return false }
+        guard let services, !readOnly else { return false }
         return !CloudGatewayFlow.isCloud(services.account?.baseURL) && (try? MainBotRequest.mainBot(services.bots)) != nil
     }
 
     private func askToRestart() {
-        guard let services, !state.asking else { return }
+        guard let services, !readOnly, !state.asking else { return }
         do { try services.canAskMainBot() } catch {
             state.askNote = (error as? LocalizedError)?.errorDescription ?? MainBotRequest.couldNotSend
             return
@@ -594,6 +636,7 @@ private final class PluginPageWeakHandler: NSObject, WKScriptMessageHandlerWithR
 final class PluginPageSchemeHandler: NSObject, WKURLSchemeHandler {
     private weak var owner: PluginWebPageController?
     private var live: Set<ObjectIdentifier> = []
+    private var requests: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(owner: PluginWebPageController) { self.owner = owner }
 
@@ -620,7 +663,8 @@ final class PluginPageSchemeHandler: NSObject, WKURLSchemeHandler {
             else { remote = nil }
             guard let remote else { fail(task, 404); return }
             let client = owner.clientForAssets
-            Task { [weak self] in
+            requests[id] = Task { [weak self] in
+                defer { self?.requests[id] = nil }
                 do {
                     let data = try await client.pageRest("GET", remote, query: [], body: nil, timeout: 30)
                     self?.serve(task, data, type: Self.type(of: path))
@@ -634,6 +678,7 @@ final class PluginPageSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        requests.removeValue(forKey: ObjectIdentifier(task))?.cancel()
         live.remove(ObjectIdentifier(task))
     }
 
@@ -641,8 +686,18 @@ final class PluginPageSchemeHandler: NSObject, WKURLSchemeHandler {
         guard live.contains(ObjectIdentifier(task)), let url = task.request.url else { return }
         guard let data else { fail(task, 404); return }
         live.remove(ObjectIdentifier(task))
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": type, "Content-Length": "\(data.count)", "Cache-Control": "no-store"])!
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": type,
+                "Content-Length": "\(data.count)",
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": WebSandboxPolicy.pluginPageCSP,
+                "X-Content-Type-Options": "nosniff",
+            ]
+        )!
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
@@ -700,7 +755,7 @@ extension PluginWebPageController {
     var clientForAssets: any GatewayClient { client }
 
     /// Shows or clears the foot's Try Again (only over a page that's up: a notice of its own has one already).
-    fileprivate func noteTrouble(_ words: String?) {
+    func noteTrouble(_ words: String?) {
         guard state.trouble != words else { return }
         state.trouble = words
         troubleBar?.view.isHidden = words == nil

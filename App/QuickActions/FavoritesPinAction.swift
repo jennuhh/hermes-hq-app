@@ -68,9 +68,15 @@ import UIKit
     }
 
     static func sessionNode(_ session: SessionSummary, from host: UIViewController?) -> BotMenuNode {
-        let on = contains { $0.known == .chatSession && $0.sessionId == session.id }
+        let gateway = MorePages.context?.account.id
+        let matches: (QuickTile) -> Bool = { tile in
+            tile.known == .chatSession && tile.sessionId == session.id
+                && SessionStripRules.sameBot(tile.bot ?? "default", session.profile)
+                && (tile.gatewayId == nil || gateway == nil || tile.gatewayId == gateway)
+        }
+        let on = contains(where: matches)
         return .action(on ? "Remove from Favorites" : "Add to Favorites", on ? "star.slash" : "star") { [weak host] in
-            toggle(matching: { $0.known == .chatSession && $0.sessionId == session.id }, make: {
+            toggle(matching: matches, make: {
                 let title = SessionRowView.title(session)
                 var tile = QuickTile(kind: .chatSession, name: title)
                 tile.sessionId = session.id

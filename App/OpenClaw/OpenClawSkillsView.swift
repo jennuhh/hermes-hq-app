@@ -13,7 +13,7 @@ import UIKit
 enum OpenClawSkillsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, agentId: String? = nil) -> UIViewController {
         let model = OpenClawSkillsModel(client: client, account: account, agentId: agentId)
-        let page = MorePageController(title: "Skills", identifier: "openclaw.skills.page", OpenClawSkillsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.skills, identifier: "openclaw.skills.page", OpenClawSkillsView(model: model))
         page.retained = [model]
         model.openHub = { [weak page, weak model] tab in
             guard let model else { return }
@@ -165,6 +165,19 @@ final class OpenClawSkillsModel {
         var tags: [String]
         var deniedBySession: Bool
         var parameters: [ToolParam]
+        var defaultProfiles: [String]
+
+        var hasDetails: Bool {
+            !parameters.isEmpty || (fullDescription != nil && fullDescription != description)
+        }
+
+        var summary: String {
+            var parts: [String] = []
+            if !parameters.isEmpty { parts.append(parameters.count == 1 ? "1 parameter" : "\(parameters.count) parameters") }
+            if !defaultProfiles.isEmpty { parts.append(defaultProfiles.joined(separator: ", ")) }
+            if !tags.isEmpty { parts.append(tags.joined(separator: ", ")) }
+            return parts.joined(separator: " · ")
+        }
     }
 
     @ObservationIgnored let client: any GatewayClient
@@ -173,12 +186,43 @@ final class OpenClawSkillsModel {
     /// A tap on another hub tab (Plugins, Skill workshop): the page's host swaps this page for that one.
     @ObservationIgnored var openHub: ((OCSkillsHubTab) -> Void)?
 
-    var selectedAgentId: String
+    var selectedAgentId: String {
+        didSet {
+            guard oldValue != selectedAgentId else { return }
+            skills = []
+            securityVerdictsBySlug = [:]
+            proposals = []
+            effectiveSessionChoices = []
+            selectedEffectiveSessionKey = ""
+            librarySessionKey = ""
+            libraryDefaultNotice = nil
+            pinnedLibraryIds = []
+            toolGroups = []
+            toolProfiles = []
+            effectiveToolNotices = []
+            toolsError = nil
+            toolsLoading = false
+            sessionListError = nil
+            toolsRequest += 1
+            libraryRequest += 1
+            inventoryRequest += 1
+            loading = false
+        }
+    }
+    @ObservationIgnored private var inventoryRequest = 0
+    @ObservationIgnored private var libraryRequest = 0
+    @ObservationIgnored private var toolsRequest = 0
+    private var defaultAgentID: String?
+    var toolsLoading = false
+    var toolsError: String?
+    var sessionListError: String?
     var availableAgentIds: [String] = []
 
     var tab: Tab = .installed
     var installedFilter: InstalledFilter = .all
     var installedSearch = ""
+    var librarySearch = ""
+    var toolSearch = ""
 
     var skills: [SkillItem] = []
     var securityVerdictsBySlug: [String: SecurityVerdict] = [:]
@@ -190,7 +234,14 @@ final class OpenClawSkillsModel {
     var libraryScope = "all" // all | mine | team
     var libraryEntries: [LibraryRow] = []
     var libraryDefaultNotice: String?
-    var librarySessionKey = ""
+    var librarySessionKey = "" {
+        didSet {
+            if oldValue != librarySessionKey {
+                pinnedLibraryIds = []
+                libraryDefaultNotice = nil
+            }
+        }
+    }
     var pinnedLibraryIds: Set<String> = []
 
     // Tools (`tools.catalog` & `tools.effective`)
@@ -201,6 +252,10 @@ final class OpenClawSkillsModel {
     var effectiveToolNotices: [String] = []
 
     var searchQuery = ""
+    var hubQuery: String { searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private(set) var displayedHubQuery: String?
+    private(set) var hubError: String?
+    @ObservationIgnored private var hubRequest = 0
     var loading = false
     var searchingHub = false
     var busyKey: String?
@@ -210,6 +265,7 @@ final class OpenClawSkillsModel {
     // Sheets
     var detailSkill: SkillItem?
     var detailSkillCardMarkdown: String?
+    var detailSkillCardError: String?
     var detailClawHub: ClawHubDetail?
     var editingLibraryDetail: LibraryDetail?
     var showCreateLibrarySheet = false
@@ -244,7 +300,7 @@ final class OpenClawSkillsModel {
             case .disabled: if s.enabled { return false }
             }
             if !q.isEmpty {
-                let hay = "\(s.name) \(s.skillKey) \(s.description) \(s.source)".lowercased()
+                let hay = "\(s.name) \(s.skillKey) \(s.description) \(s.source) \(s.sourceTitle)".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true
@@ -262,20 +318,21 @@ final class OpenClawSkillsModel {
         }
     }
 
-    private var searchNeedle: String { installedSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-
     /// The library entries the page's search field leaves.
     var visibleLibraryEntries: [LibraryRow] {
-        let q = searchNeedle
+        let q = librarySearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return libraryEntries }
         return libraryEntries.filter { "\($0.slug) \($0.description) \($0.ownerLabel)".lowercased().contains(q) }
     }
 
     /// The tool groups the page's search field leaves (a group stays while one of its tools matches).
     var visibleToolGroups: [ToolGroup] {
-        let q = searchNeedle
+        let q = toolSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return toolGroups }
         return toolGroups.compactMap { group in
+            if [group.id, group.label, group.source, group.pluginId ?? ""].contains(where: { $0.localizedCaseInsensitiveContains(q) }) {
+                return group
+            }
             var kept = group
             kept.tools = group.tools.filter { "\($0.label) \($0.id) \($0.description) \($0.tags.joined(separator: " "))".lowercased().contains(q) }
             return kept.tools.isEmpty ? nil : kept
@@ -292,27 +349,34 @@ final class OpenClawSkillsModel {
     // MARK: Load All
 
     func loadAll() async {
+        inventoryRequest += 1
+        let request = inventoryRequest
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer { if request == inventoryRequest { loading = false } }
 
-        if availableAgentIds.isEmpty,
-           let agents = try? await client.openClawNativeRequest("agents.list", params: .object([:]), timeout: .seconds(10)) {
+        if let agents = try? await client.openClawNativeRequest("agents.list", params: .object([:]), timeout: .seconds(10)) {
+            guard request == inventoryRequest else { return }
+            defaultAgentID = RosterText.trimmed(agents["defaultId"])
             availableAgentIds = (agents["agents"]?.array ?? []).compactMap { RosterText.trimmed($0["id"]) }
         }
 
+        guard request == inventoryRequest, !Task.isCancelled else { return }
         var params: [String: JSONValue] = [:]
         if !selectedAgentId.isEmpty { params["agentId"] = .string(selectedAgentId) }
 
         do {
             let status = try await client.openClawNativeRequest("skills.status", params: .object(params), timeout: .seconds(20))
+            guard request == inventoryRequest, !Task.isCancelled else { return }
             parseSkills(status)
         } catch {
+            guard request == inventoryRequest, !Task.isCancelled else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
 
         // Security verdicts (`skills.securityVerdicts`)
         if let verdicts = try? await client.openClawNativeRequest("skills.securityVerdicts", params: .object(params), timeout: .seconds(15)) {
+            guard request == inventoryRequest, !Task.isCancelled else { return }
             var map: [String: SecurityVerdict] = [:]
             for item in verdicts["items"]?.array ?? [] {
                 guard let slug = RosterText.trimmed(item["slug"]) ?? RosterText.trimmed(item["requestedSlug"]) else { continue }
@@ -330,6 +394,7 @@ final class OpenClawSkillsModel {
         // Read-only Curator telemetry (NO retired pin/unpin/restore!)
         if let cur = try? await client.openClawNativeRequest("skills.curator.status", params: .object([:]), timeout: .seconds(10)),
            let counts = cur["counts"]?.object {
+            guard request == inventoryRequest else { return }
             let active = counts["active"]?.int ?? 0
             let stale = counts["stale"]?.int ?? 0
             let archived = counts["archived"]?.int ?? 0
@@ -340,15 +405,22 @@ final class OpenClawSkillsModel {
                     + (overlaps > 0 ? " · \(overlaps) \(overlaps == 1 ? "overlap" : "overlaps")" : "")
         }
 
+        guard request == inventoryRequest, !Task.isCancelled else { return }
         await loadLibrary()
-        await loadTools()
+        guard request == inventoryRequest, !Task.isCancelled else { return }
+        await loadTools(refreshSessions: true)
     }
 
     func loadLibrary() async {
+        libraryRequest += 1
+        let request = libraryRequest
+        let scope = libraryScope
+        let session = librarySessionKey
         var params: [String: JSONValue] = ["scope": .string(libraryScope)]
         if !librarySessionKey.isEmpty { params["sessionKey"] = .string(librarySessionKey) }
         do {
             let lib = try await client.openClawNativeRequest("skills.library.list", params: .object(params), timeout: .seconds(15))
+            guard request == libraryRequest, scope == libraryScope, session == librarySessionKey, !Task.isCancelled else { return }
             libraryDefaultNotice = RosterText.trimmed(lib["defaultSelectionNotice"])
             pinnedLibraryIds = Set((lib["session"]?["selections"]?.array ?? []).compactMap { $0["skillId"]?.string })
             libraryEntries = (lib["entries"]?.array ?? []).compactMap { e in
@@ -367,9 +439,13 @@ final class OpenClawSkillsModel {
                     canEdit: e["canEdit"]?.bool ?? false
                 )
             }
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            errorMessage = OpenClawErrors.message(for: err)
-        } catch {}
+        } catch {
+            guard request == libraryRequest, scope == libraryScope, session == librarySessionKey, !Task.isCancelled else { return }
+            pinnedLibraryIds = []
+            libraryEntries = []
+            libraryDefaultNotice = nil
+            if !OpenClawErrors.isUnknownMethod(error) { errorMessage = OpenClawErrors.message(for: error) }
+        }
     }
 
     func loadProposals() async {
@@ -395,38 +471,73 @@ final class OpenClawSkillsModel {
         } catch {}
     }
 
-    func loadTools() async {
-        if effectiveSessionChoices.isEmpty,
-           let sl = try? await client.openClawNativeRequest("sessions.list", params: .object(["rowMode": .string("compact"), "limit": .number(30)]), timeout: .seconds(10)) {
-            effectiveSessionChoices = (sl["sessions"]?.array ?? []).compactMap { s in
-                guard let k = RosterText.trimmed(s["key"]) ?? RosterText.trimmed(s["sessionKey"]) else { return nil }
-                return (key: k, label: RosterText.trimmed(s["label"]) ?? RosterText.trimmed(s["derivedTitle"]) ?? k)
-            }
-        }
-
-        effectiveToolNotices = []
-        if !selectedEffectiveSessionKey.isEmpty {
-            var p: [String: JSONValue] = ["sessionKey": .string(selectedEffectiveSessionKey)]
-            if !selectedAgentId.isEmpty { p["agentId"] = .string(selectedAgentId) }
-            do {
-                let eff = try await client.openClawNativeRequest("tools.effective", params: .object(p), timeout: .seconds(20))
-                effectiveToolNotices = (eff["notices"]?.array ?? []).compactMap { $0.string ?? RosterText.trimmed($0["message"]) }
-                parseTools(eff)
-                return
-            } catch {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
-        }
-
-        var params: [String: JSONValue] = ["includePlugins": .bool(true)]
-        if !selectedAgentId.isEmpty { params["agentId"] = .string(selectedAgentId) }
+    private func loadSessionChoices(agent: String, request: Int) async {
         do {
-            let tools = try await client.openClawNativeRequest("tools.catalog", params: .object(params), timeout: .seconds(20))
-            toolProfiles = (tools["profiles"]?.array ?? []).compactMap { RosterText.trimmed($0["label"]) ?? RosterText.trimmed($0["id"]) }
+            let reply = try await client.openClawNativeRequest("sessions.list", params: [
+                "rowMode": "compact", "limit": 30, "includeDerivedTitles": true, "agentId": .string(agent),
+            ], timeout: .seconds(10))
+            guard toolsRequest == request, !Task.isCancelled else { return }
+            guard let rows = reply["sessions"]?.array else { throw MenusError("Couldn’t read the session list.") }
+            var seen = Set<String>()
+            var choices: [(key: String, label: String)] = rows.compactMap { row in
+                guard let key = RosterText.trimmed(row["key"]) ?? RosterText.trimmed(row["sessionKey"]),
+                      OpenClawTranslation.agentId(fromSessionKey: key, fallback: agent) == agent,
+                      (RosterText.trimmed(row["agentId"]) ?? agent) == agent, seen.insert(key).inserted else { return nil }
+                let label = RosterText.trimmed(row["customName"]) ?? RosterText.trimmed(row["label"])
+                    ?? RosterText.trimmed(row["displayName"]) ?? RosterText.trimmed(row["derivedTitle"]) ?? key
+                return (key, label)
+            }
+            // A selected session can fall outside the gateway’s most recent page.
+            for choice in effectiveSessionChoices where choice.key == selectedEffectiveSessionKey || choice.key == librarySessionKey {
+                if seen.insert(choice.key).inserted { choices.append(choice) }
+            }
+            effectiveSessionChoices = choices
+            sessionListError = nil
+        } catch {
+            guard toolsRequest == request, !Task.isCancelled else { return }
+            sessionListError = "Sessions couldn’t load. " + OpenClawErrors.message(for: error)
+        }
+    }
+
+    func loadTools(refreshSessions: Bool = false) async {
+        toolsRequest += 1
+        let request = toolsRequest
+        let agent = selectedAgentId.isEmpty
+            ? defaultAgentID ?? OpenClawTranslation.agentId(fromSessionKey: client.openClawDefaultSessionKey)
+            : selectedAgentId
+        let session = selectedEffectiveSessionKey
+        toolsLoading = true
+        toolsError = nil
+        effectiveToolNotices = []
+        toolProfiles = []
+        toolGroups = []
+        defer { if request == toolsRequest { toolsLoading = false } }
+        if refreshSessions || effectiveSessionChoices.isEmpty {
+            await loadSessionChoices(agent: agent, request: request)
+        }
+        guard request == toolsRequest, session == selectedEffectiveSessionKey, !Task.isCancelled else { return }
+        let catalog = session.isEmpty
+        var params: [String: JSONValue] = catalog ? ["includePlugins": true] : ["sessionKey": .string(session)]
+        if !selectedAgentId.isEmpty { params["agentId"] = .string(agent) }
+        do {
+            let tools = try await client.openClawNativeRequest(catalog ? "tools.catalog" : "tools.effective",
+                                                              params: .object(params), timeout: .seconds(20))
+            guard request == toolsRequest, session == selectedEffectiveSessionKey, !Task.isCancelled else { return }
+            guard tools["groups"]?.array != nil, (RosterText.trimmed(tools["agentId"]) ?? agent) == agent else {
+                throw MenusError("The gateway didn’t return tools for this agent.")
+            }
+            if catalog {
+                toolProfiles = (tools["profiles"]?.array ?? []).compactMap { RosterText.trimmed($0["label"]) ?? RosterText.trimmed($0["id"]) }
+            } else {
+                toolProfiles = [RosterText.trimmed(tools["profile"])].compactMap { $0 }
+                effectiveToolNotices = (tools["notices"]?.array ?? []).compactMap { RosterText.trimmed($0) ?? RosterText.trimmed($0["message"]) }
+            }
             parseTools(tools)
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            errorMessage = OpenClawErrors.message(for: err)
-        } catch {}
+        } catch {
+            guard request == toolsRequest, session == selectedEffectiveSessionKey, !Task.isCancelled else { return }
+            let reason = catalog ? "The tool catalog couldn’t load. " : "Session tools couldn’t load. "
+            toolsError = reason + OpenClawErrors.message(for: error)
+        }
     }
 
     // MARK: Skill Mutations & Detail
@@ -434,16 +545,27 @@ final class OpenClawSkillsModel {
     func openSkillDetail(_ skill: SkillItem) {
         detailSkill = skill
         detailSkillCardMarkdown = nil
+        detailSkillCardError = nil
         if skill.hasSkillCard {
             Task { await loadSkillCard(for: skill) }
         }
     }
 
     func loadSkillCard(for skill: SkillItem) async {
+        detailSkillCardError = nil
         var params: [String: JSONValue] = ["skillKey": .string(skill.skillKey)]
         if !selectedAgentId.isEmpty { params["agentId"] = .string(selectedAgentId) }
-        if let res = try? await client.openClawNativeRequest("skills.skillCard", params: .object(params), timeout: .seconds(15)) {
-            detailSkillCardMarkdown = res["content"]?.string
+        do {
+            let res = try await client.openClawNativeRequest("skills.skillCard", params: .object(params), timeout: .seconds(15))
+            guard detailSkill?.skillKey == skill.skillKey else { return }
+            if let content = res["content"]?.string, !content.isEmpty {
+                detailSkillCardMarkdown = content
+            } else {
+                detailSkillCardError = "The gateway returned an empty skill card."
+            }
+        } catch {
+            guard detailSkill?.skillKey == skill.skillKey else { return }
+            detailSkillCardError = OpenClawErrors.message(for: error)
         }
     }
 
@@ -532,17 +654,24 @@ final class OpenClawSkillsModel {
     // MARK: ClawHub Discovery & Detail
 
     func searchHub() async {
+        hubRequest += 1
+        let request = hubRequest
+        let q = hubQuery
         searchingHub = true
-        errorMessage = nil
-        defer { searchingHub = false }
+        hubError = nil
+        defer { if request == hubRequest { searchingHub = false } }
         var params: [String: JSONValue] = ["limit": .number(30)]
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty { params["query"] = .string(q) }
         do {
             let res = try await client.openClawNativeRequest("skills.search", params: .object(params), timeout: .seconds(20))
+            guard request == hubRequest, q == hubQuery, !Task.isCancelled else { return }
+            displayedHubQuery = q
             hubResults = OpenClawSkillsSupport.parseHubResults(res["results"]?.array ?? [])
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            guard request == hubRequest, q == hubQuery, !Task.isCancelled else { return }
+            displayedHubQuery = q
+            hubResults = []
+            hubError = OpenClawErrors.message(for: error)
         }
     }
 
@@ -839,6 +968,9 @@ final class OpenClawSkillsModel {
     }
 
     private func parseTools(_ payload: JSONValue) {
+        let profiles = (payload["profiles"]?.array ?? []).reduce(into: [String: String]()) { labels, profile in
+            if let id = RosterText.trimmed(profile["id"]) { labels[id] = RosterText.trimmed(profile["label"]) ?? id }
+        }
         toolGroups = (payload["groups"]?.array ?? []).compactMap { g in
             guard let id = g["id"]?.string else { return nil }
             let tools: [ToolItem] = (g["tools"]?.array ?? []).compactMap { t in
@@ -856,12 +988,15 @@ final class OpenClawSkillsModel {
                     id: tid,
                     label: t["label"]?.string ?? tid,
                     description: t["description"]?.string ?? "",
-                    fullDescription: RosterText.trimmed(t["fullDescription"]),
+                    fullDescription: RosterText.trimmed(t["fullDescription"]) ?? RosterText.trimmed(t["rawDescription"]),
                     risk: RosterText.trimmed(t["risk"]),
                     optional: t["optional"]?.bool ?? false,
                     tags: (t["tags"]?.array ?? []).compactMap(\.string),
                     deniedBySession: t["deniedBySession"]?.bool ?? false,
-                    parameters: params
+                    parameters: params,
+                    defaultProfiles: (t["defaultProfiles"]?.array ?? []).compactMap { value in
+                        RosterText.trimmed(value).map { profiles[$0] ?? $0 }
+                    }
                 )
             }
             return ToolGroup(
@@ -880,9 +1015,17 @@ final class OpenClawSkillsModel {
 
 /// The three pages the web groups under one hub. A tap swaps the page shown for that tab's page.
 enum OCSkillsHubTab: String, CaseIterable, Hashable {
-    case plugins = "Plugins"
-    case skills = "Skills"
-    case workshop = "Skill workshop"
+    case plugins = "openclaw-plugins"
+    case skills = "openclaw-skills"
+    case workshop = "openclaw-skill-workshop"
+
+    var title: String {
+        switch self {
+        case .plugins: OpenClawPageTitle.plugins
+        case .skills: OpenClawPageTitle.skills
+        case .workshop: OpenClawPageTitle.skillWorkshop
+        }
+    }
 }
 
 @MainActor
@@ -894,14 +1037,24 @@ enum OCSkillsHub {
     static func open(_ tab: OCSkillsHubTab, from page: UIViewController?, client: any GatewayClient, account: GatewayAccount,
                      agentId: String? = nil) {
         guard let page, let nav = page.navigationController else { return }
+        // A pinned hub destination must remain the root of its own tab. Returning to it
+        // restores the original filters, scroll position, and tab title.
+        let root = nav.viewControllers.first
+        let pinnedTab = OCSkillsHubTab.allCases.first { nav.tabBarItem.tag == TabChoice.page($0.rawValue).tag }
+        if pinnedTab == tab {
+            nav.popToRootViewController(animated: false)
+            return
+        }
         let next: UIViewController = switch tab {
-        case .plugins: OpenClawPluginsScreen.make(client: client, account: account)
+        case .plugins: OpenClawPluginsScreen.make(client: client, account: account, hubAgentId: agentId)
         case .skills: OpenClawSkillsScreen.make(client: client, account: account, agentId: agentId)
-        case .workshop: OpenClawSkillWorkshopScreen.make(client: client, account: account, bots: M2Wiring.model?.bots ?? [])
+        case .workshop: OpenClawSkillWorkshopScreen.make(client: client, account: account, bots: M2Wiring.model?.bots ?? [], agentId: agentId)
         }
         next.navigationItem.largeTitleDisplayMode = .never
         var stack = nav.viewControllers
-        if let index = stack.firstIndex(where: { $0 === page }) {
+        if pinnedTab != nil && page === root {
+            nav.pushViewController(next, animated: false)
+        } else if let index = stack.firstIndex(where: { $0 === page }) {
             stack.removeSubrange(index...)
             stack.append(next)
             nav.setViewControllers(stack, animated: false)
@@ -918,7 +1071,7 @@ struct OCSkillsHubTabs: View {
     var body: some View {
         OCTabs(OCSkillsHubTab.allCases,
                selection: Binding(get: { current }, set: { tab in if tab != current { open(tab) } }),
-               identifier: "openclaw.hub.tabs") { $0.rawValue }
+               identifier: "openclaw.hub.tabs") { $0.title }
     }
 }
 
@@ -1027,56 +1180,6 @@ struct OCSkillsEditor: View {
     }
 }
 
-/// The head of a hub page (Plugins, Skills, Skill workshop, MCP): the title, then the grey line with "Learn more"
-/// set into it as a link in the accent, and the page's buttons at the right. The same in both looks and at every
-/// width. (The look kit's `OCPageHead` has no link of its own yet; this one keeps its sizes.)
-struct OCHubHead<Actions: View>: View {
-    var title: String
-    var subtitle: String
-    var learnMore: () -> Void
-    @ViewBuilder var actions: Actions
-
-    private var line: AttributedString {
-        var words = AttributedString(subtitle + " ")
-        var link = AttributedString("Learn more")
-        // The address is never opened: the tap runs `learnMore`.
-        link.link = URL(string: "https://example.com/learn-more")
-        link.swiftUI.foregroundColor = OCColor.accentText
-        words.append(link)
-        return words
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .accessibilityAddTraits(.isHeader)
-                Text(line)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-                    .tint(OCColor.accentText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .environment(\.openURL, OpenURLAction { _ in
-                        learnMore()
-                        return .handled
-                    })
-                    .accessibilityAction(named: "Learn more", learnMore)
-                    .accessibilityIdentifier("openclaw.hub.learn-more")
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: dp(8)) { actions }
-        }
-    }
-}
-
-extension OCHubHead where Actions == EmptyView {
-    init(title: String, subtitle: String, learnMore: @escaping () -> Void) {
-        self.init(title: title, subtitle: subtitle, learnMore: learnMore, actions: { EmptyView() })
-    }
-}
-
 /// A filter chip of the hub pages (Skills: All, Ready…; Plugins: All, Featured…): one chosen style per look, so the
 /// chip row reads the same from one hub tab to the next. Chosen: a lighter box with the accent's edge in the look,
 /// a soft accent capsule with it off. Not chosen: an outline in the look, a grey capsule with it off.
@@ -1145,8 +1248,9 @@ struct OpenClawSkillsView: View {
 
     var body: some View {
         OCPage {
-            OCHubHead(title: "Skills", subtitle: "Manage your agent skills",
-                      learnMore: { model.openExternalURL(OCSkillsHub.skillsDocs) }) {
+            OCPageHead(subtitle: "Manage your agent’s skills and tools.",
+                       learnMore: URL(string: OCSkillsHub.skillsDocs),
+                       openHelp: { model.openExternalURL(OCSkillsHub.skillsDocs) }) {
                 if wide { wideHeadActions }
             }
             OCSkillsHubTabs(current: .skills) { model.openHub?($0) }
@@ -1154,18 +1258,22 @@ struct OpenClawSkillsView: View {
             OCSkillsNotices(model: model)
             sectionBody
         }
-        .refreshable { await model.loadAll() }
+        .refreshable {
+            if model.tab == .discover { await model.searchHub() }
+            else { await model.loadAll() }
+        }
         .onOpenClawEvents(client: model.client, matching: ["skills.changed"]) { _ in
             await model.loadAll()
         }
-        .onChange(of: model.tab) { _, newValue in
-            if newValue == .discover && model.hubResults.isEmpty {
-                Task { await model.searchHub() }
+        .onChange(of: model.selectedAgentId) { _, _ in Task { await model.loadAll() } }
+        #if DEBUG
+        .task {
+            if let section = OpenClawPageDebugHook.wantedTab(among: OpenClawSkillsModel.Tab.allCases,
+                                                             bar: "openclaw.skills.sections", title: { $0.rawValue }) {
+                model.tab = section
             }
         }
-        .onChange(of: model.selectedAgentId) { _, _ in
-            Task { await model.loadAll() }
-        }
+        #endif
         .toolbar {
             if !wide, model.availableAgentIds.count > 1 || canUpdateAll || model.canWrite {
                 ToolbarItem(placement: .primaryAction) { moreMenu.ocBarGlyph() }
@@ -1197,6 +1305,7 @@ struct OpenClawSkillsView: View {
                 Text(id).tag(id)
             }
         }
+        .disabled(model.busyKey != nil)
     }
 
     @ViewBuilder private var wideHeadActions: some View {
@@ -1259,17 +1368,20 @@ struct OpenClawSkillsView: View {
     }
 
     @ViewBuilder private var searchRow: some View {
-        if model.tab == .discover {
+        switch model.tab {
+        case .discover:
             HStack(spacing: dp(8)) {
                 OCSearchField("Search ClawHub skills…", text: $model.searchQuery)
                     .submitLabel(.search)
                     .onSubmit { Task { await model.searchHub() } }
-                Button("Search") { Task { await model.searchHub() } }
-                    .ocButton()
-                    .disabled(model.searchingHub)
+                Button("Search") { Task { await model.searchHub() } }.ocButton()
             }
-        } else {
+        case .installed:
             OCSearchField("Search skills", text: $model.installedSearch)
+        case .library:
+            OCSearchField("Search library", text: $model.librarySearch)
+        case .tools:
+            OCSearchField("Search tools and groups", text: $model.toolSearch)
         }
     }
 
@@ -1292,18 +1404,26 @@ struct OpenClawSkillsView: View {
         case .library:
             OCHint("\(model.libraryEntries.count) in the Skill Library")
         case .tools:
-            let tools = model.toolGroups.reduce(0) { $0 + $1.tools.count }
-            OCHint("\(tools) tools in \(model.toolGroups.count) groups")
+            if model.toolsError == nil && !model.toolsLoading && !model.loading {
+                let tools = model.toolGroups.reduce(0) { $0 + $1.tools.count }
+                OCHint("\(tools) tools in \(model.toolGroups.count) groups")
+            }
         }
     }
 
     @ViewBuilder private var controls: some View {
         if wide {
             searchRow
-            HStack(spacing: dp(12)) {
-                sectionPills
-                Spacer(minLength: 0)
-                sectionSummary
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(12)) {
+                    sectionPills
+                    Spacer(minLength: 0)
+                    sectionSummary
+                }
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    ScrollView(.horizontal, showsIndicators: false) { sectionPills.padding(.horizontal, dp(1)) }
+                    ScrollView(.horizontal, showsIndicators: false) { sectionSummary.padding(.horizontal, dp(1)) }
+                }
             }
         } else {
             // Larger text sizes: the pills scroll rather than run off the phone's edge.
@@ -1339,8 +1459,21 @@ private struct OCSkillsInstalledSection: View {
         VStack(alignment: .leading, spacing: dp(12)) {
             if model.loading && model.skills.isEmpty {
                 OCSkillsLoading(text: "Loading skills…")
+            } else if model.skills.isEmpty {
+                if model.errorMessage != nil {
+                    Button("Try Again") { Task { await model.loadAll() } }.ocButton()
+                } else {
+                    OCEmpty("No installed skills", message: "Browse ClawHub to find skills for this agent.", systemImage: "square.grid.2x2") {
+                        Button("Browse ClawHub") { model.tab = .discover }.ocButton(.primary)
+                    }
+                }
             } else if shown.isEmpty {
-                OCEmpty("No skills match this filter.", message: "Clear the search or choose another filter.")
+                OCEmpty("No matching skills", systemImage: "magnifyingglass") {
+                    Button("Clear Filters") {
+                        model.installedSearch = ""
+                        model.installedFilter = .all
+                    }.ocButton()
+                }
             } else {
                 OCGrid(minimum: 220) {
                     ForEach(shown) { skill in
@@ -1369,6 +1502,16 @@ extension OpenClawSkillsModel.SkillItem {
     }
 
     var stateWord: String { !enabled ? "Disabled" : (eligible ? "Ready" : "Needs setup") }
+
+    var sourceTitle: String {
+        switch source {
+        case "openclaw-bundled": "Bundled with OpenClaw"
+        case "openclaw-managed": "Managed by OpenClaw"
+        case "openclaw-workspace": "Agent workspace"
+        case "openclaw-extra": "Additional skills"
+        default: source
+        }
+    }
 }
 
 private struct OCSkillsInstalledCard: View {
@@ -1386,13 +1529,13 @@ private struct OCSkillsInstalledCard: View {
                             .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
-                        Text(skill.source)
+                        Text(skill.sourceTitle)
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    OCDot(skill.isReady ? .ok : .neutral)
+                    OCDot(skill.isReady ? .ok : (skill.enabled ? .warn : .neutral))
                 }
                 if !skill.description.isEmpty {
                     Text(skill.description)
@@ -1456,11 +1599,20 @@ private struct OCSkillsHubSection: View {
 
     var body: some View {
         OCSection("ClawHub Registry") {
-            if model.searchingHub {
+            if model.searchingHub || model.displayedHubQuery != model.hubQuery {
                 OCSkillsLoading(text: "Searching ClawHub…")
+            } else if let error = model.hubError {
+                OCEmpty("Couldn’t search ClawHub", message: error, systemImage: "exclamationmark.circle") {
+                    Button("Try Again") { Task { await model.searchHub() } }.ocButton()
+                }
             } else if model.hubResults.isEmpty {
-                OCEmpty("Nothing to show yet", message: "Search ClawHub to discover and install skills onto your OpenClaw gateway.",
-                        systemImage: "magnifyingglass")
+                if model.hubQuery.isEmpty {
+                    OCEmpty("No featured skills", message: "Search ClawHub by name or keyword.", systemImage: "magnifyingglass")
+                } else {
+                    OCEmpty("No matching skills", systemImage: "magnifyingglass") {
+                        Button("Clear Search") { model.searchQuery = "" }.ocButton()
+                    }
+                }
             } else {
                 OCGrid(minimum: 260) {
                     ForEach(model.hubResults) { item in
@@ -1468,6 +1620,11 @@ private struct OCSkillsHubSection: View {
                     }
                 }
             }
+        }
+        .task(id: model.hubQuery) {
+            if !model.hubQuery.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+            guard !Task.isCancelled, model.displayedHubQuery != model.hubQuery else { return }
+            await model.searchHub()
         }
     }
 }
@@ -1580,6 +1737,11 @@ private struct OCSkillsLibrarySection: View {
             OCSeg("Scope", options: [(title: "All", value: "all"), (title: "Mine", value: "mine"), (title: "Team", value: "team")],
                   selection: $model.libraryScope)
                 .onChange(of: model.libraryScope) { _, _ in Task { await model.loadLibrary() } }
+            if let error = model.sessionListError {
+                OCNotice(error, tone: .warn) {
+                    Button("Retry") { Task { await model.loadTools(refreshSessions: true) } }.ocButton()
+                }
+            }
             if !model.effectiveSessionChoices.isEmpty {
                 Menu {
                     Picker("Pin for session", selection: $model.librarySessionKey) {
@@ -1601,11 +1763,15 @@ private struct OCSkillsLibrarySection: View {
                     .disabled(model.busyKey != nil)
             }
             let shown = model.visibleLibraryEntries
-            if model.libraryEntries.isEmpty {
+            if model.libraryEntries.isEmpty && model.loading {
+                OCSkillsLoading(text: "Loading library…")
+            } else if model.libraryEntries.isEmpty {
                 OCEmpty("Nothing in the library", message: "No personal or team skills saved in the Skill Library yet.",
                         systemImage: "books.vertical")
             } else if shown.isEmpty {
-                OCEmpty("Nothing matches that search", message: "Clear the search or try another word.")
+                OCEmpty("No matching library skills", systemImage: "magnifyingglass") {
+                    Button("Clear Search") { model.librarySearch = "" }.ocButton()
+                }
             } else {
                 ForEach(shown) { entry in
                     OCSkillsLibraryCard(model: model, entry: entry, chosen: wide && model.editingLibraryDetail?.skillId == entry.id)
@@ -1755,10 +1921,19 @@ private struct OCSkillsToolsSection: View {
         let groups = model.visibleToolGroups
         VStack(alignment: .leading, spacing: dp(14)) {
             top
-            if model.toolGroups.isEmpty {
-                OCEmpty("No tools", message: "No tool catalog reported by this OpenClaw gateway.", systemImage: "wrench.and.screwdriver")
+            if let error = model.toolsError {
+                OCNotice(error, tone: .bad) {
+                    Button("Retry") { Task { await model.loadTools() } }.ocButton()
+                }
+            } else if model.toolsLoading || (model.toolGroups.isEmpty && model.loading) {
+                OCSkillsLoading(text: "Loading tools…")
+            } else if model.toolGroups.isEmpty {
+                OCEmpty("No tools", message: model.selectedEffectiveSessionKey.isEmpty
+                        ? "This agent’s catalog is empty." : "No tools are available in this session.", systemImage: "wrench.and.screwdriver")
             } else if groups.isEmpty {
-                OCEmpty("Nothing matches that search", message: "Clear the search or try another word.")
+                OCEmpty("No matching tools", systemImage: "magnifyingglass") {
+                    Button("Clear Search") { model.toolSearch = "" }.ocButton()
+                }
             } else {
                 ForEach(groups) { group in
                     OCSection(group.label, count: group.tools.count) {
@@ -1782,6 +1957,11 @@ private struct OCSkillsToolsSection: View {
 
     @ViewBuilder private var top: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
+            if let error = model.sessionListError {
+                OCNotice(error, tone: .warn) {
+                    Button("Retry") { Task { await model.loadTools(refreshSessions: true) } }.ocButton()
+                }
+            }
             if !model.effectiveSessionChoices.isEmpty {
                 Menu {
                     Picker("Effective session", selection: $model.selectedEffectiveSessionKey) {
@@ -1791,13 +1971,14 @@ private struct OCSkillsToolsSection: View {
                         }
                     }
                 } label: {
-                    OCMenuLabel(text: "Effective session: \(sessionTitle)")
+                    OCMenuLabel(text: sessionTitle)
                 }
                 .onChange(of: model.selectedEffectiveSessionKey) { _, _ in Task { await model.loadTools() } }
                 .accessibilityIdentifier("openclaw.skills.tools.session")
             }
             if !model.toolProfiles.isEmpty {
-                OCHint("Profiles: \(model.toolProfiles.joined(separator: ", "))")
+                let title = model.selectedEffectiveSessionKey.isEmpty ? "Catalog profiles" : "Session profile"
+                OCHint("\(title) · \(model.toolProfiles.joined(separator: ", "))")
             }
             ForEach(model.effectiveToolNotices, id: \.self) { note in
                 OCNotice(note, tone: .warn)
@@ -1819,43 +2000,52 @@ private struct OCSkillsToolCard: View {
         }
     }
 
-    private var footLine: String {
-        var parts = ["\(tool.parameters.count) \(tool.parameters.count == 1 ? "param" : "params")"]
-        if !tool.tags.isEmpty { parts.append("Tags: \(tool.tags.joined(separator: ", "))") }
-        return parts.joined(separator: " · ")
+    var body: some View {
+        Group {
+            if tool.hasDetails {
+                Button(action: toggle) { card }
+                    .ocPress()
+                    .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            } else {
+                card.accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityIdentifier("openclaw.skills.tool.\(tool.id)")
     }
 
-    var body: some View {
-        Button(action: toggle) {
-            VStack(alignment: .leading, spacing: dp(6)) {
-                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                    Text(tool.label)
-                        .font(Font.hq(.subheadline, weight: .semibold))
-                        .foregroundStyle(Color.hqLabel)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if tool.deniedBySession { OCSkillsMark(text: "DENIED", tone: .bad) }
-                    if let risk = tool.risk { OCSkillsMark(text: risk.uppercased(), tone: riskTone) }
-                    if tool.optional { OCSkillsMark(text: "opt") }
+    private var card: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                Text(tool.label)
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if tool.deniedBySession { OCSkillsMark(text: "DENIED", tone: .bad) }
+                if let risk = tool.risk { OCSkillsMark(text: risk.uppercased(), tone: riskTone) }
+                if tool.optional { OCSkillsMark(text: "opt") }
+                if tool.hasDetails {
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                 }
-                if !tool.description.isEmpty {
-                    Text(tool.description)
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(isOpen ? nil : 2)
-                        .multilineTextAlignment(.leading)
-                }
-                Text(footLine).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3).lineLimit(isOpen ? nil : 1)
-                if isOpen { more }
             }
-            .padding(dp(12))
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .ocCardBack(.control)
-            .contentShape(Rectangle())
+            if !tool.description.isEmpty {
+                Text(tool.description)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(isOpen || !tool.hasDetails ? nil : 2)
+                    .multilineTextAlignment(.leading)
+            }
+            if !tool.summary.isEmpty {
+                Text(tool.summary).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                    .multilineTextAlignment(.leading)
+            }
+            if isOpen && tool.hasDetails { more }
         }
-        .ocPress()
-        .accessibilityValue(isOpen ? "Open" : "Closed")
-        .accessibilityIdentifier("openclaw.skills.tool.\(tool.id)")
+        .padding(dp(12))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .ocCardBack(.control)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var more: some View {

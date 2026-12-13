@@ -27,6 +27,11 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
     private let loadingLabel = UILabel()
     /// An HTML file: Preview is the page live (its scripts run), Source the text.
     var htmlPreview: URL?
+    /// [artifact-ask] Inline bottom Ask bar handler: sends a question or edit request about this artifact to its bot.
+    var askHandler: ((_ text: String, _ display: String) -> Void)?
+    var askBotName: String?
+    var askFilePath: String?
+    private var askBar: ArtifactAskBar?
     private var previewWeb: WKWebView?
     private var linkGuard: PageLinkGuard?
     private var hasModes: Bool { markdown || htmlPreview != nil }
@@ -104,15 +109,55 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         textView.accessibilityIdentifier = "artifact.text.body"
         textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
+        let safe = view.safeAreaLayoutGuide
+        if askHandler != nil {
+            let bar = ArtifactAskBar(botName: askBotName)
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.onSend = { [weak self] question in self?.sendAsk(question) }
+            view.addSubview(bar)
+            askBar = bar
+            let barFill = bar.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -dp(24))
+            barFill.priority = UILayoutPriority(999)
+            #if targetEnvironment(macCatalyst)
+            let barBottomConstraints = [bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -dp(8))]
+            #else
+            // Stay clear of the floating Liquid Glass toolbar (Preview | Source) when the keyboard is down,
+            // and follow the keyboard when up.
+            let followKeyboard = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8))
+            followKeyboard.priority = UILayoutPriority(999)
+            let toolbarClearance = modesUnder ? dp(24) : dp(12)
+            let barBottomConstraints = [
+                bar.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -toolbarClearance),
+                followKeyboard,
+            ]
+            #endif
+            NSLayoutConstraint.activate([
+                bar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                barFill,
+                bar.widthAnchor.constraint(lessThanOrEqualToConstant: dp(760)),
+                bar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(12)),
+                bar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(12)),
+            ] + barBottomConstraints)
+        }
+        let textBottom = askBar.map { textView.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(6)) }
+            ?? textView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        #if targetEnvironment(macCatalyst)
+        let textLeading = textView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        let textTrailing = textView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        #else
+        // [duo] Keep clear of the Duo's vertical status/bar column (zero on every other iPhone/iPad).
+        let textLeading = textView.leadingAnchor.constraint(equalTo: safe.leadingAnchor)
+        let textTrailing = textView.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
+        #endif
         NSLayoutConstraint.activate([
             textView.topAnchor.constraint(equalTo: view.topAnchor),
-            textView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            textBottom,
+            textLeading,
+            textTrailing,
         ])
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
-        NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
                                      spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
         // [morepages] "Loading <name>…" under the spinner for a linked note.
         loadingLabel.font = HQFont.preferred(.subheadline)
@@ -281,14 +326,16 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
             linkGuard = guardian
             #if targetEnvironment(macCatalyst)
             web.scrollView.contentInsetAdjustmentBehavior = .never   // [mac-pages] it sits under the bar (`placePreview`)
-            #else
-            web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             #endif
             web.accessibilityIdentifier = "artifact.page"
             view.insertSubview(web, belowSubview: spinner)
             placePreview()
-            web.loadPageFile(url)
             previewWeb = web
+            Task { [weak self, weak web] in
+                let bytes = await PageEncoding.prepare(url)
+                guard let web, self?.previewWeb === web else { return }
+                web.loadPageFile(url, utf8: bytes)
+            }
         }
         previewWeb?.isHidden = !shown
         textView.isHidden = shown
@@ -297,14 +344,20 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         #endif
     }
 
-    /// The HTML Preview in its room: the whole page elsewhere; on the Mac under the bar, at the pages' zoom
-    /// ([mac-pages], `PageZoom`: its words were 77 % of a browser's, with no way to enlarge them).
+    /// The HTML Preview in its room: clear of horizontal safe areas (iPhone Duo's side column) and above the Ask bar;
+    /// on the Mac under the bar, at the pages' zoom ([mac-pages], `PageZoom`).
     private func placePreview() {
         guard let web = previewWeb else { return }
+        let safe = view.safeAreaInsets
+        let bottomTrim = askBar.map { max(safe.bottom, view.bounds.height - $0.frame.minY + dp(6)) } ?? safe.bottom
         #if targetEnvironment(macCatalyst)
-        PageZoom.place(web, in: view.bounds.inset(by: view.safeAreaInsets))
+        let insets = UIEdgeInsets(top: safe.top, left: safe.left, bottom: bottomTrim, right: safe.right)
+        PageZoom.place(web, in: view.bounds.inset(by: insets))
         #else
-        if web.frame != view.bounds { web.frame = view.bounds }
+        let frame = CGRect(x: safe.left, y: 0,
+                           width: max(0, view.bounds.width - safe.left - safe.right),
+                           height: askBar != nil ? max(0, view.bounds.height - bottomTrim) : view.bounds.height)
+        if web.frame != frame { web.frame = frame }
         #endif
     }
 
@@ -371,7 +424,23 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         inset.right = right
         if inset != textView.textContainerInset { textView.textContainerInset = inset }
     }
+    #else
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
+    }
     #endif
+
+    private func sendAsk(_ question: String) {
+        guard let askHandler else { return }
+        let file = title ?? "this file"
+        let msg = ArtifactAskBar.message(question, file: file, path: askFilePath, isPage: htmlPreview != nil)
+        askHandler(msg.text, msg.display)
+        let target = (askBotName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let who = target.isEmpty ? "bot" : target
+        let lift = askBar.map { max(0, view.bounds.height - $0.frame.minY - view.safeAreaInsets.bottom + dp(8)) } ?? 0
+        HQToast.show("Sent to \(who)", in: self, lift: lift, identifier: "artifact.ask.sent")
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

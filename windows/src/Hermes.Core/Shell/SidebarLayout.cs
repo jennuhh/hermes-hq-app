@@ -164,8 +164,11 @@ public static class SidebarToolGroups
         ("tools:work", "Productivity", ["quick-actions", "briefs", "tasks", "kanban", "tiles"]),
         ("tools:workspace", "Workspace", ["files", "review", "terminal", "coding-pipeline", "coding-repository"]),
         ("tools:monitor", "Monitor", ["command-center", "usage", "spawn-tree", "star-map"]),
-        ("tools:setup", "Integrations", ["marketplace", "profiles", "messaging", "capabilities", "connect-apps", "webhooks", "phone-calls", "import-sessions"]),
+        ("tools:channels", "Bots & Channels", ["profiles", "messaging", "phone-calls", "import-sessions"]),
+        ("tools:setup", "Apps & Extensions", ["capabilities", "marketplace", "gbrain", "connect-apps", "webhooks"]),
     ];
+
+    internal static IEnumerable<string> GroupedToolIds => Definitions.SelectMany(group => group.Ids);
 
     public static bool IsToolsHeaderKey(string key) =>
         key == "tools" || key.StartsWith("tools:", StringComparison.Ordinal);

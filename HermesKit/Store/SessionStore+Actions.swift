@@ -250,30 +250,32 @@ extension SessionStore {
     /// Mark as Read / Mark as Unread from the row (`toggleRead`): unread sets the device marker and the server flag
     /// (`PATCH {"unread":true}`); read clears both, as opening the chat would, without selecting it.
     /// [read-sync] Read is written whenever the gateway's watermark doesn't yet cover the chat (`sharesRead`).
-    func setUnread(_ session: SessionSummary, _ unread: Bool) {
-        guard let row = listedRow(id: session.id, profile: session.profile) else { return }
+    func setUnread(_ session: SessionSummary, _ unread: Bool, resolved: SidebarSessionRow? = nil, settled: (() -> Void)? = nil) {
+        // A scoped search may have resolved an older chat outside the loaded lists.
+        guard let row = listedRow(id: session.id, profile: session.profile) ?? resolved,
+              account.isOpenClaw || (row.profile == session.profile && row.id == session.id) else { return }
+        let sends = unread ? !readOnlyGateway : sharesRead(row)
         if unread {
             var bucket = device.unread.markers[row.profile] ?? []
             if !bucket.contains(row.id) { bucket.append(row.id) }
             device.unread.markers[row.profile] = bucket
-            persistState()
-            if !readOnlyGateway { writeUnread(true, row: row) }
         } else {
             device.unread.opened(row, clearServerLocally: row.unread == true && readOnlyGateway)
-            persistState()
-            if sharesRead(row) { writeUnread(false, row: row) }
         }
+        persistState()
+        if sends { writeUnread(unread, row: row, settled: settled) }
         rebuild()
+        if !sends { settled?() }
     }
 
     // MARK: - Archive
 
     /// Archive (or Unarchive on an archived row): the row leaves its list now; the write follows. A failure
     /// puts it back and throws. Unarchive puts the row back in the recents at once.
-    func setArchived(_ session: SessionSummary, _ archived: Bool) async throws {
+    func setArchived(_ session: SessionSummary, _ archived: Bool, resolved: SidebarSessionRow? = nil) async throws {
         try refuseWhenReadOnly()
         let key = Self.key(session)
-        let row = storedRow(session)
+        let row = storedRow(session) ?? resolved.flatMap { Self.writeKey(id: $0.id, profile: $0.profile) == key ? $0 : nil }
         let tag = AppLog.tag(session.id)
         let started = ContinuousClock.now
         AppLog.trace("sessions", "\(archived ? "archive" : "unarchive") \(tag): started")
@@ -429,8 +431,8 @@ extension SessionStore {
     // MARK: - Colour (device-local)
 
     /// More › Color: the swatch (nil = No Color), kept under the chat's durable id.
-    func setColor(_ session: SessionSummary, _ color: Int?) {
-        let row = storedRow(session)
+    func setColor(_ session: SessionSummary, _ color: Int?, resolved: SidebarSessionRow? = nil) {
+        let row = storedRow(session) ?? resolved
         let key = row.map(Self.durableId) ?? session.id
         if let color, SessionColors.names.indices.contains(color) { device.colors[key] = color } else { device.colors[key] = nil }
         persistState()
@@ -576,14 +578,14 @@ extension SessionStore {
     /// Where the menu may move a chat: every project but the one that holds it now.
     func moveTargets(for session: SessionSummary) -> [SessionProject]? {
         guard let projects = projectsByProfile[session.profile] else { return nil }
-        let current = SessionProject.owner(of: storedRow(session)?.cwd, in: projects)
+        let current = SessionProject.owner(of: storedRow(session)?.cwd ?? session.cwd, in: projects)
         return projects.filter { $0.id != current }
     }
 
     /// The project that holds a chat now: nil for Home, or before its bot's projects are read.
     func project(of session: SessionSummary) -> SessionProject? {
         guard let projects = projectsByProfile[session.profile],
-              let id = SessionProject.owner(of: storedRow(session)?.cwd, in: projects) else { return nil }
+              let id = SessionProject.owner(of: storedRow(session)?.cwd ?? session.cwd, in: projects) else { return nil }
         return projects.first { $0.id == id }
     }
 
@@ -662,6 +664,7 @@ extension SessionStore {
     /// Move to Project: `session.workspace.move {cwd, session_key, profile}`; the row takes the new folder.
     func move(_ session: SessionSummary, to project: SessionProject) async throws {
         try refuseWhenReadOnly()
+        let source = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: displayProjectsByProfile)
         let tag = AppLog.tag(session.id)
         let started = ContinuousClock.now
         AppLog.trace("sessions", "move \(tag) to project \(AppLog.tag(project.id)): started")
@@ -674,6 +677,9 @@ extension SessionStore {
             throw error
         }
         let moved = RosterText.trimmed(answer["cwd"]) ?? project.root
+        if source != SessionProjects.key(cwd: moved, profile: session.profile, projectsByProfile: displayProjectsByProfile) {
+            setProjectPinned(session, project: source, false)
+        }
         update(session) { $0.cwd = moved }
         AppLog.trace("sessions", "move \(tag): succeeded in \(AppLog.ms(since: started)) ms")
     }
@@ -844,6 +850,9 @@ extension SessionStore {
     /// Every stored row, oldest first, unfolded (`getAllSessionMessages`), with the same 32 M-character cap.
     @concurrent
     nonisolated static func fetchAllRows(client: any GatewayClient, storedSessionId: String, profile: String) async throws -> [JSONValue] {
+        if client.account.isOpenClaw {
+            return try await ChatTranscript.fetchAllRows(client: client, storedSessionId: storedSessionId, profile: profile)
+        }
         var rows: [JSONValue] = []
         var offset = 0
         var characters = 0
@@ -908,22 +917,115 @@ extension SessionStore {
 
     /// `search`, and whether any profile's request failed (UX study 2026-10-19 #28: an empty result after a failure
     /// is not "No Results").
-    func searchReporting(_ query: String, profiles: [String]) async -> (hits: [SessionSearchHit], failed: Bool) {
-        let owners = Array(Set(profiles.isEmpty ? ["default"] : profiles)).sorted()
-        var lists = [[SessionSearchHit]](repeating: [], count: owners.count)
+    func searchReporting(_ query: String, profiles: [String],
+                         partial: (@MainActor ([SessionSearchHit]) -> Void)? = nil) async -> (hits: [SessionSearchHit], failed: Bool) {
+        let batch: SearchBatch
+        if let partial {
+            batch = await progressiveSearch(query, profiles: profiles, known: nil) { partial($0.hits) }
+        } else {
+            batch = await progressiveSearch(query, profiles: profiles, known: nil)
+        }
+        return (batch.hits, batch.failed)
+    }
+
+    nonisolated struct SearchBatch: Sendable {
+        var hits: [SessionSearchHit] = []
+        var details: [String: SessionSummary] = [:]
+        /// The exact row for actions on a match outside the loaded sidebar pages.
+        var raw: [String: SidebarSessionRow] = [:]
         var failed = false
+    }
+
+    private nonisolated enum SearchEvent: Sendable {
+        case profile(Int, [SessionSearchHit]?)
+        case detail(SessionSearchHit, SidebarSessionRow?)
+        case flush
+    }
+
+    @concurrent private static func rankedSearch(_ lists: [[SessionSearchHit]], query: String) async -> [SessionSearchHit] {
+        SessionSearch.rank(SessionSearch.merge(lists).filter { !SessionSearch.isHidden($0) }, query: query)
+    }
+
+    /// Separate bounded lanes so a slow profile cannot block scoped details or vice versa.
+    /// nil means global (no detail reads); an empty set means resolve every scoped miss.
+    func progressiveSearch(_ query: String, profiles: [String], known: Set<String>?,
+                           publish: (@MainActor (SearchBatch) -> Void)? = nil) async -> SearchBatch {
+        let owners = Array(Set(profiles.isEmpty ? ["default"] : profiles)).sorted()
         let client = self.client
-        await withChildTasks(of: (Int, [SessionSearchHit]?).self) { group in
-            for (index, profile) in owners.enumerated() {
-                group.addTask { (index, try? await Self.searchHits(client: client, query: query, profile: profile)) }
+        var batch = SearchBatch()
+        var lists = [[SessionSearchHit]](repeating: [], count: owners.count)
+        var requested = known ?? []
+        await withChildTasks(of: SearchEvent.self) { group in
+            var profilesLeft = owners.enumerated().makeIterator()
+            var detailsLeft = ArraySlice<SessionSearchHit>()
+            var fetching = 0
+            var sentHits = false, sentDetails = false, dirty = false, scheduled = false
+            func enqueueProfile() {
+                guard !Task.isCancelled, let (index, profile) = profilesLeft.next() else { return }
+                group.addTask {
+                    let hits = try? await Self.searchHits(client: client, query: query, profile: profile)
+                    return .profile(index, hits)
+                }
             }
-            while let (index, hits) = await group.next() {
-                if let hits { lists[index] = hits } else { failed = true }
+            for _ in 0..<4 { enqueueProfile() }
+            while let event = await group.next() {
+                guard !Task.isCancelled else { break }
+                var flushing = false
+                switch event {
+                case let .profile(index, hits):
+                    enqueueProfile()
+                    if let hits {
+                        lists[index] = hits
+                        // Keep fixed profile slots, never completion order. Reprioritize
+                        // outstanding detail reads toward the first displayable rows.
+                        if known != nil || publish != nil {
+                            batch.hits = await Self.rankedSearch(lists, query: query)
+                            if known != nil { detailsLeft = batch.hits[...] }
+                        }
+                    } else { batch.failed = true }
+                    dirty = true
+                case let .detail(hit, fetched):
+                    fetching -= 1
+                    if var row = fetched {
+                        if !SessionRules.isBotChat(row), row.id == hit.sessionId {
+                            row.profile = hit.profile
+                            let key = Self.writeKey(id: row.id, profile: row.profile)
+                            batch.details[key] = shortcutSummary(row)
+                            batch.raw[key] = row
+                        }
+                    } else { batch.failed = true }
+                    dirty = true
+                case .flush:
+                    flushing = true
+                    scheduled = false
+                }
+                guard !Task.isCancelled else { break }
+                while fetching < 4, let hit = detailsLeft.popFirst() {
+                    guard requested.insert(Self.writeKey(id: hit.sessionId, profile: hit.profile)).inserted else { continue }
+                    fetching += 1
+                    group.addTask { [self] in
+                        let row = await self.fetchRow(id: hit.sessionId, profile: hit.profile)
+                        return .detail(hit, row)
+                    }
+                }
+                guard let publish, dirty, !group.isEmpty else { continue }
+                let first = (!sentHits && !batch.hits.isEmpty) || (!sentDetails && !batch.details.isEmpty)
+                if first || flushing {
+                    publish(batch)
+                    sentHits = !batch.hits.isEmpty
+                    sentDetails = !batch.details.isEmpty
+                    dirty = false
+                } else if !scheduled {
+                    scheduled = true
+                    group.addTask {
+                        try? await Task.sleep(for: .milliseconds(65))
+                        return .flush
+                    }
+                }
             }
         }
-        let ranked = SessionSearch.rank(SessionSearch.merge(lists).filter { !SessionSearch.isHidden($0) }, query: query)
-        AppLog.trace("sessions", "search: \(owners.count) profiles, \(ranked.count) hits, failed=\(failed)")
-        return (ranked, failed)
+        if publish == nil, known == nil, !Task.isCancelled { batch.hits = await Self.rankedSearch(lists, query: query) }
+        return batch
     }
 
     // MARK: - OpenClaw native session actions
@@ -931,7 +1033,9 @@ extension SessionStore {
     /// Snooze (or unsnooze when `wakeDate == nil`) an OpenClaw session via `sessions.patch`.
     func setSnoozed(_ session: SessionSummary, until wakeDate: Date?) async throws {
         try refuseWhenReadOnly()
-        let before = storedRow(session)?.openClawSnoozedUntil
+        let previous = storedRow(session)
+        let before = previous?.openClawSnoozedUntil
+        let wasPinned = previous?.pinned ?? session.pinned
         let next = wakeDate?.timeIntervalSince1970
         update(session) {
             $0.openClawSnoozedUntil = next
@@ -941,7 +1045,11 @@ extension SessionStore {
             let value: JSONValue = next.map { .number($0) } ?? .null
             _ = try await patch(session, ["snoozed_until": value])
         } catch {
-            update(session) { $0.openClawSnoozedUntil = before }
+            update(session) {
+                guard $0.openClawSnoozedUntil == next else { return }
+                $0.openClawSnoozedUntil = before
+                if next != nil { $0.pinned = wasPinned }
+            }
             throw error
         }
     }

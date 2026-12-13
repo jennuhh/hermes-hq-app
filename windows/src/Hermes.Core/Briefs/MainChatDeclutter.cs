@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Hermes.Core.Model;
 using Hermes.Core.Transcripts;
@@ -17,84 +19,107 @@ public sealed record FoldedRunPart(string Scope, string RunKey, int Count, strin
     public string Label => $"{Summary} · {(Expanded ? "hide" : "expand")}";
 }
 
-public sealed record TidyMark(string MessageId, string CutoffLabel);
+public sealed record TidyMark(
+    string MessageId,
+    string CutoffLabel,
+    long? RowId = null,
+    DateTimeOffset? CutoffTimestampUtc = null);
 
-/// Per-chat device-local "Tidy From Here" archive markers and fold-chip toggle requests.
-public static class MainChatDeclutter
+/// All device-local markers for one conversation. Preserve sub-second timestamps so a dismissed
+/// delivery does not reappear when its timestamp is later than the start of the same second.
+public sealed record ChatBriefState(
+    TidyMark? Tidy = null,
+    DateTimeOffset? LastSeen = null,
+    DateTimeOffset? DismissedThrough = null);
+
+/// One instance per live gateway client. Closing it prevents delayed callbacks from writing into a
+/// later login, even when it uses the same account. Never import unscoped profile/session markers.
+public sealed class MainChatDeclutter : IDisposable
 {
-    public const string TidyMarksKey = "hq.chat.tidyMarks";
     public const string ArchiveDividerMessageId = "local-archive-divider";
     public const string FoldRunMessagePrefix = "local-fold-";
 
-    private static readonly object Gate = new();
+    private readonly object _gate = new();
+    private readonly string _accountKey;
+    private readonly Dictionary<string, ChatBriefState> _states;
+    private IPreferences? _store;
+    private static readonly ChatBriefState Empty = new();
 
-    public static IPreferences? Store { get; set; }
-    public static event Action? Changed;
+    public static event Action<string>? TidyChanged;
     public static event Action<string>? ArchiveToggleRequested;
     public static event Action<string>? ArchiveClearRequested;
     public static event Action<string, string>? FoldRunToggleRequested;
-
-    public static TidyMark? GetTidyMark(string scope)
-    {
-        if (string.IsNullOrWhiteSpace(scope)) return null;
-        lock (Gate)
-        {
-            var map = ReadMapLocked();
-            return map.TryGetValue(scope, out var mark) && !string.IsNullOrWhiteSpace(mark.MessageId) ? mark : null;
-        }
-    }
-
-    public static void SetTidyMark(string scope, string messageId, string cutoffLabel)
-    {
-        if (string.IsNullOrWhiteSpace(scope) || string.IsNullOrWhiteSpace(messageId)) return;
-        lock (Gate)
-        {
-            var map = ReadMapLocked();
-            map[scope] = new TidyMark(messageId, string.IsNullOrWhiteSpace(cutoffLabel) ? "earlier" : cutoffLabel.Trim());
-            WriteMapLocked(map);
-        }
-        Changed?.Invoke();
-    }
-
-    public static void ClearTidyMark(string scope)
-    {
-        if (string.IsNullOrWhiteSpace(scope)) return;
-        var removed = false;
-        lock (Gate)
-        {
-            var map = ReadMapLocked();
-            removed = map.Remove(scope);
-            if (removed) WriteMapLocked(map);
-        }
-        if (removed)
-        {
-            ArchiveClearRequested?.Invoke(scope);
-            Changed?.Invoke();
-        }
-    }
+    public event Action? Dismissed;
 
     public static void RequestToggleArchive(string scope) => ArchiveToggleRequested?.Invoke(scope);
-    public static void RequestClearArchive(string scope) => ClearTidyMark(scope);
+    public static void RequestClearArchive(string scope) => ArchiveClearRequested?.Invoke(scope);
     public static void RequestToggleFoldRun(string scope, string runKey) => FoldRunToggleRequested?.Invoke(scope, runKey);
 
-    private static Dictionary<string, TidyMark> ReadMapLocked()
+    private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    // The saved account key includes the gateway URL and username. Do not put either in file names.
+    public static string AccountHash(string accountId) => Hash(accountId);
+    private static string AccountKey(string accountId) => "hq.briefs.chats.v1." + AccountHash(accountId);
+    public static void Forget(IPreferences store, string accountId) => store.Set(AccountKey(accountId), null);
+
+    public MainChatDeclutter(IPreferences store, string accountId)
     {
-        var raw = Store?.Get(TidyMarksKey);
-        if (string.IsNullOrWhiteSpace(raw)) return new Dictionary<string, TidyMark>(StringComparer.Ordinal);
+        _store = store;
+        _accountKey = AccountKey(accountId);
+        var raw = store.Get(_accountKey);
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, TidyMark>>(raw)
-                ?? new Dictionary<string, TidyMark>(StringComparer.Ordinal);
+            _states = raw == null ? [] : JsonSerializer.Deserialize<Dictionary<string, ChatBriefState>>(raw) ?? [];
         }
-        catch (JsonException)
+        catch (JsonException) { _states = []; }
+    }
+
+    // The length keeps ("a|b", "c") and ("a", "b|c") distinct. The account prefix also scopes
+    // transient divider and fold-click events, which can reach multiple open views.
+    public string Scope(string profile, string sessionId) =>
+        _accountKey + "." + Hash(profile.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + profile + sessionId);
+
+    public ChatBriefState Get(string scope)
+    {
+        lock (_gate) return _states.GetValueOrDefault(scope) ?? Empty;
+    }
+
+    private bool Update(string scope, Func<ChatBriefState, ChatBriefState> change)
+    {
+        lock (_gate)
         {
-            return new Dictionary<string, TidyMark>(StringComparer.Ordinal);
+            if (_store == null || !scope.StartsWith(_accountKey + ".", StringComparison.Ordinal)) return false;
+            var old = _states.GetValueOrDefault(scope) ?? Empty;
+            var next = change(old);
+            if (next == old) return false;
+            if (next == Empty) _states.Remove(scope);
+            else _states[scope] = next;
+            _store.Set(_accountKey, _states.Count == 0 ? null : JsonSerializer.Serialize(_states));
+            return true;
         }
     }
 
-    private static void WriteMapLocked(Dictionary<string, TidyMark> map)
+    public void SetTidyMark(string scope, TidyMark? mark)
     {
-        if (Store == null) return;
-        Store.Set(TidyMarksKey, map.Count == 0 ? null : JsonSerializer.Serialize(map));
+        if (mark != null && string.IsNullOrWhiteSpace(mark.MessageId)) return;
+        if (Update(scope, old => old with { Tidy = mark })) TidyChanged?.Invoke(scope);
+    }
+
+    public void RecordSeen(string scope, DateTimeOffset at) =>
+        Update(scope, old => old.LastSeen >= at ? old : old with { LastSeen = at.ToUniversalTime() });
+
+    public void Dismiss(string scope, DateTimeOffset through)
+    {
+        if (Update(scope, old => old.DismissedThrough >= through ? old : old with { DismissedThrough = through.ToUniversalTime() }))
+            Dismissed?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _store = null;
+            _states.Clear();
+        }
     }
 }

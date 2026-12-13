@@ -4,6 +4,34 @@ import UIKit
 @testable import HermesHQNative
 
 struct MoreSearchTests {
+    @Test func foldingMatchesFoundationForEveryASCIIByteAndMixedScripts() {
+        let ascii = (0...127).map { "  A \(Unicode.Scalar($0)!) b\(Unicode.Scalar($0)!)\t " }
+        for text in ascii + ["\r\n \t", "Café İSTANBUL", "e\u{301} Straße", "👩🏽‍💻\u{a0}中文"] {
+            let expected = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            #expect(MoreSearch.normalize(text) == expected)
+        }
+    }
+
+    @Test func changingVisibilityAndMetadataInvalidatesTheWarmIndex() {
+        var previous: MoreSearch.Catalog?
+        var sessions = (0..<5000).map { MoreSearch.Item(id: String($0), title: "Café notes \($0)") }
+        func search(_ phrase: String, all: Bool = false) -> [MoreSearch.Group] {
+            let catalog = MoreSearch.Catalog(pages: [], bots: [], sessions: sessions, actions: [], previous: previous)
+            previous = catalog
+            return catalog.results(.init(phrase), settings: .init([]), allSessions: all)
+        }
+        #expect(search("cafe").first?.total == 5000)
+        #expect(search("NOTES").first?.rows.map(\.id) == ["0", "1", "2", "3", "4", "5"])
+        sessions.removeFirst()
+        sessions[10].title = "Notes"
+        sessions.append(sessions[10])
+        #expect(search("notes").first?.rows.first?.id == "11")
+        #expect(search("notes", all: true).first?.rows.count == 4999)
+        sessions = []
+        #expect(search("cafe").isEmpty)
+    }
+
     typealias Item = MoreSearch.Item
     static let pages = [Item(id: "tab-bots", title: "Bots"), Item(id: "tab-sessions", title: "Sessions"), Item(id: "tab-jobs", title: "Jobs"),
                         Item(id: "settings", title: "Settings"), Item(id: "files", title: "Files"), Item(id: "review", title: "Review"),
@@ -13,6 +41,35 @@ struct MoreSearchTests {
     static let bots = [Item(id: "default", title: "Hermes", detail: "Bot"), Item(id: "research", title: "Research", detail: "Bot", keywords: ["research", "reads papers"]),
                        Item(id: "web", title: "Webster", detail: "Bot")]
     static let sessions = (1...9).map { Item(id: "s\($0)", title: "Web scrape \($0)", detail: "Research") }
+
+    @Test func incrementalRankingKeepsFirstIDsAndStableBuckets() {
+        let source = [Item(id: "0", title: "Other"), Item(id: "0", title: "Cafe"),
+                      Item(id: "1", title: "Other", keywords: ["café"]), Item(id: "2", title: "McCafe"),
+                      Item(id: "3", title: "The Cafe"), Item(id: "4", title: "Café A"), Item(id: "5", title: "Cafe B")]
+        let index = MoreSearch.Index(source)
+        let small = index.group(.sessions, MoreSearch.Query(" CAFÉ "), cap: 2)
+        #expect(small?.rows.map(\.id) == ["4", "5"])
+        #expect(small?.showAll == "Show All 5")
+        #expect(index.group(.sessions, .init(" ")) == nil)
+        var edited = source
+        edited[2].keywords = ["new"]
+        let updated = MoreSearch.Index(edited, previous: index)
+        #expect(updated.group(.sessions, .init("cafe"))?.rows.map(\.id) == ["4", "5", "3", "2"])
+        #expect(updated.group(.sessions, .init("NEW"))?.rows.map(\.id) == ["1"])
+        #expect(index.group(.sessions, .init("new")) == nil)
+    }
+
+    @Test func catalogDropsRevokedActionsAndKeysStayOnMatchingActions() {
+        let full = MoreSearch.Catalog(pages: [], bots: [], sessions: [], actions: MoreSearch.actions(.init(writable: true)))
+        let limited = MoreSearch.Catalog(pages: [], bots: [], sessions: [], actions: MoreSearch.actions(.init(writable: false)), previous: full)
+        let query = MoreSearch.Query("new chat")
+        let groups = full.results(query, settings: .init([]), allSessions: false)
+        let commands = [Item(id: "command-0", title: "New Chat…", keys: "⌘N")]
+        let result = MoreSearch.addingCommands(commands, to: groups, query: query)
+        #expect(result.map(\.kind) == [.actions])
+        #expect(result.first?.rows.first?.keys == "⌘N")
+        #expect(limited.results(query, settings: .init([]), allSessions: false).isEmpty)
+    }
 
     func find(_ query: String, pages: [Item] = pages, actions: [Item] = MoreSearch.actions(.init(kanban: true, commandCenter: true, version: "v0.9.1+abc")),
               all: Bool = false) -> [MoreSearch.Group] {
@@ -32,10 +89,49 @@ struct MoreSearchTests {
         #expect(goTo("logs") == "command-center")
     }
 
+    @MainActor @Test func gbrainSearchOpensTheSameDestinationBeforeAndAfterPinning() throws {
+        let page = try #require(MorePages.pages.first { $0.id == PluginCatalogEntry.gbrainRowID })
+        let row = Item(id: page.id, title: page.title, keywords: page.keywords)
+        let pin = Item(id: "tab-2", title: page.title, detail: "Tab", keywords: page.keywords, tabPageID: page.id)
+        for item in [row, pin] {
+            for query in ["GBrain", "g brain", "knowledge base", "backlinks", "hermes-hq-gbrain"] {
+                let results = find(query, pages: [item])
+                #expect(MoreSearch.first(results)?.kind == .goTo)
+                #expect(MoreSearch.first(results)?.item.id == item.id)
+                #expect(results.flatMap(\.rows).filter { $0.title == "GBrain" }.count == 1)
+            }
+        }
+    }
+
     @Test func anEmptyQueryFindsNothing() {
         #expect(find("").isEmpty)
         #expect(find("   ").isEmpty)
         #expect(MoreSearch.first(find("")) == nil)
+    }
+
+    @Test func chatBackgroundSearchFollowsLookChanges() {
+        func results(_ query: String, look: Bool) -> [Item] {
+            let entries = SettingsSearch.openClawIndex(connected: false, openClawLook: look)
+            return MoreSearch.results(query: query, pages: [], bots: [], sessions: [], settings: entries, actions: [])
+                .first { $0.kind == .settings }?.rows ?? []
+        }
+        for query in ["Chat Background", "Plain background", "Contour Lines"] {
+            let rows = results(query, look: true)
+            #expect(rows.map(\.id) == ["app:chat-background"])
+            #expect(rows.first?.detail == "Settings › Appearance")
+        }
+        #expect(results("Contour Lines", look: false).isEmpty)
+        #expect(results("Chat Background", look: false).first?.detail == "Settings › Backgrounds")
+    }
+
+    @Test func taskProgressSearchFindsOneChatSwitchAlongsideDashboardTools() {
+        let id = "openclaw-dashboards"
+        let page = Item(id: id, title: "Dashboards", keywords: SettingsSearch.openClawMoreKeywords[id] ?? [])
+        let settings = SettingsSearch.openClawIndex(connected: true)
+        let groups = MoreSearch.results(query: "task progress", pages: [page], bots: [], sessions: [],
+                                        settings: settings, actions: [])
+        #expect(groups.map(\.kind) == [.settings])
+        #expect(groups.first?.rows.map(\.id) == ["app:show-task-progress"])
     }
 
     @MainActor @Test func matchedLettersKeepTheirOriginalSpellingAndTextSize() {
@@ -83,6 +179,55 @@ struct MoreSearchTests {
         #expect(find("web").first { $0.kind == .goTo }?.showAll == nil)
     }
 
+    @Test func exactNamesLeadBeforeEachCutoffAndAcrossGroups() {
+        let pages = (0..<8).map { Item(id: "p\($0)", title: "Chat \($0)") }
+        let settings = (0..<8).map {
+            SettingsSearchEntry(id: "s\($0)", label: "Preferences \($0)", context: "Chat", target: .root("s\($0)"), isPage: true)
+        } + [
+            SettingsSearchEntry(id: "prefix", label: "Chat Bubbles", context: "Appearance", target: .root("chat-bubbles")),
+            SettingsSearchEntry(id: "exact", label: "Chat", context: "App", target: .root("chat")),
+        ]
+        let hits = MoreSearch.results(query: " ChÁt  ", pages: pages, bots: [], sessions: [], settings: settings, actions: [])
+        #expect(hits.map(\.kind) == [.settings, .goTo])
+        #expect(hits.first?.rows.map(\.id) == ["exact", "prefix", "s0", "s1", "s2", "s3"])
+        #expect(MoreSearch.first(hits)?.item.id == "exact")
+        let withTab = MoreSearch.results(query: "chat", pages: pages + [Item(id: "tab-1", title: "Chat")],
+                                         bots: [], sessions: [], settings: settings, actions: [])
+        #expect(MoreSearch.first(withTab)?.item.id == "tab-1")
+        #expect(withTab.first?.total == 9)
+        #expect(MoreSearch.first(find("new chat"))?.item.id == "new-chat")
+    }
+
+    @Test func oneRoutePerPageEvenAsATabKeepingOtherMatchesAndControls() {
+        let pages = [Item(id: "tab-1", title: "Passwords", tabPageID: "passwords"),
+                     Item(id: "tasks", title: "Tasks"), Item(id: "connectors", title: "Connectors")]
+        let settings = [
+            SettingsSearchEntry(id: "vault", label: "Passwords", context: "Accounts", keywords: ["logins"], target: .root("vault"), isPage: true),
+            SettingsSearchEntry(id: "connectors", label: "Connectors", context: "Capabilities", target: .root("connectors"), isPage: true),
+            SettingsSearchEntry(id: "tasks", label: "Tasks", context: "Workspace", target: .root("row:tasks")),
+        ]
+        let catalog = MoreSearch.Catalog(pages: pages, bots: [], sessions: [], actions: [])
+        let settingsIndex = MoreSearch.SettingsIndex(settings)
+        func hits(_ query: String) -> [MoreSearch.Group] {
+            catalog.results(.init(query), settings: settingsIndex, allSessions: false)
+        }
+        #expect(hits("passwords").map(\.kind) == [.goTo])
+        #expect(hits("logins").map(\.kind) == [.settings])
+        #expect(hits("connectors").map(\.kind) == [.goTo])
+        #expect(hits("tasks").map(\.kind) == [.goTo, .settings])
+        #expect(hits("passwords").map(\.kind) == [.goTo])
+    }
+
+    @Test func aPageOutsideTheGoToCutoffCanStillBeFoundInSettings() {
+        let pages = (0..<MoreSearch.limit).map { Item(id: "p\($0)", title: "Status \($0)") }
+            + [Item(id: "command-center", title: "Status & Maintenance")]
+        func hits(_ query: String) -> [MoreSearch.Group] {
+            MoreSearch.results(query: query, pages: pages, bots: [], sessions: [], settings: [SettingsSearch.statusEntry], actions: [])
+        }
+        #expect(hits("status").last?.rows.first?.id == SettingsSearch.statusEntry.id)
+        #expect(hits("status & maintenance").map(\.kind) == [.goTo])
+    }
+
     @Test func theWebsKeywordsFindPages() {
         #expect(find("git").first?.rows.map(\.id) == ["review"])
         #expect(find("codex").first?.rows.map(\.id) == ["import-sessions"])
@@ -122,11 +267,31 @@ struct MoreSearchTests {
         #expect(MoreSearch.rank(same, query: "sta").map(\.id) == ["a", "b"])
     }
 
+    @Test func samplehostSearchOpensTheSinglePhoneSettingsPage() {
+        for query in ["samplehost", "samplehst API key", "voice connection", "caller ID", "call history"] {
+            let settings = find(query).first { $0.kind == .settings }
+            #expect(settings?.rows.filter { $0.id == "page:phone-calls" }.count == 1, "\(query)")
+        }
+    }
+
     @Test func settingsAreFoundAndSayWhereTheyLive() {
         let group = find("about").first { $0.kind == .settings }
         #expect(group != nil)
         #expect(group?.rows.allSatisfy { $0.detail.hasPrefix("Settings") } == true)
         #expect((group?.rows.count ?? 0) <= MoreSearch.limit)
+    }
+
+    @Test func hazeAndItsFormerNamesFindTheSameThemePicker() {
+        let settings = SettingsSearch.index(side: .hermes)
+        #expect(SettingsSearch.results("Factory", in: settings).contains { $0.target == .root("theme") })
+        for query in ["Haze", "Haze Light", "Haze Dark", "Factory Light", "Factory Dark"] {
+            let groups = MoreSearch.results(query: query, pages: Self.pages, bots: [], sessions: [], settings: settings, actions: [])
+            #expect(groups.flatMap(\.rows).map(\.id) == ["app:theme"])
+            #expect(SettingsSearch.results(query, in: settings).map(\.target) == [.root("theme")])
+        }
+        let reset = SettingsSearch.results("factory reset", in: settings)
+        #expect(reset.contains { $0.target == .action("reset") })
+        #expect(!reset.contains { $0.target == .root("theme") })
     }
 
     @Test func settingsResultsHaveUniqueIDsForSo() {

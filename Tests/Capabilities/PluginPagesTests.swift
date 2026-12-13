@@ -59,7 +59,7 @@ import WebKit
         #expect(allow("/api/plugins/memory-wiki/subjects?q=lisbon", "default") == "/api/plugins/memory-wiki/subjects?q=lisbon")
         #expect(allow("/api/plugins/memory-wiki/overview", "ivy") == "/api/plugins/memory-wiki/overview?profile=ivy", "the bot is added, as the dashboard does")
         #expect(allow("/api/plugins/memory-wiki/x?a=1", "ivy") == "/api/plugins/memory-wiki/x?a=1&profile=ivy")
-        #expect(allow("/api/plugins/memory-wiki/x?profile=research", "ivy") == "/api/plugins/memory-wiki/x?profile=research", "a bot the page named stays")
+        #expect(allow("/api/plugins/memory-wiki/x?profile=research", "ivy") == "/api/plugins/memory-wiki/x?profile=ivy", "caller-supplied profile is stripped and replaced with the bound bot")
         #expect(allow("/api/plugins/memory-wiki/subject/caf%C3%A9", "default") == "/api/plugins/memory-wiki/subject/caf%C3%A9", "encoding kept")
 
         #expect(allow("/api/plugins/memory-wikix/overview", "default") == nil, "another plugin whose name starts the same")

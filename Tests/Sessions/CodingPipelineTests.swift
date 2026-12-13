@@ -27,9 +27,15 @@ import Testing
         let closedPR = SessionPRStatus(state: .closed, number: 16)
         let unmatchedChat = SessionPRStatus(state: .unknown, unknownReason: .unmatched)
 
-        // Ready to Ship
+        // Only a confirmed pass can make the review shortcut available.
         #expect(CodingPipeline.bucket(for: row("ready", pr: readyPR)) == .ready)
-        #expect(CodingPipeline.bucket(for: row("ready-noci", pr: readyNoCI)) == .ready)
+        #expect(CodingPipeline.bucket(for: row("unknown", pr: readyNoCI)) == .inFlight)
+        #expect(!CodingPipeline.isReadyToMerge(row("unknown", pr: readyNoCI)))
+        #expect(CodingSessionSubtitle.line(row("unknown", pr: readyNoCI)) == "PR #11 · Checks unknown")
+        #expect(CodingSessionSubtitle.line(row("closed", pr: closedPR)) == "PR #16 closed without merging")
+        #expect(CodingSessionSubtitle.line(row("merged", pr: mergedPR)) == "PR #15 merged")
+        #expect(CodingSessionSubtitle.line(row("failed", pr: failingPR)) == "PR #12 · Checks failed")
+        #expect(CodingSessionSubtitle.line(row("running", pr: runningPR)) == "PR #13 · Checks running")
         #expect(CodingPipeline.isReadyToMerge(row("ready", pr: readyPR)))
 
         // Needs You: needsInput, failing CI, or unread non-ready reply (even when an earlier PR merged)
@@ -48,11 +54,11 @@ import Testing
         #expect(CodingPipeline.bucket(for: row("chat", pr: unmatchedChat)) == .inFlight)
         #expect(CodingPipeline.bucket(for: row("plain", pr: nil)) == .inFlight)
 
-        // Shipped: quiet merged/closed or archived (even unread archived stays shipped)
+        // Done: quiet merged, closed or archived. A new reply comes back out of Done.
         #expect(CodingPipeline.bucket(for: row("merged", pr: mergedPR)) == .shipped)
         #expect(CodingPipeline.bucket(for: row("closed", pr: closedPR)) == .shipped)
         #expect(CodingPipeline.bucket(for: row("archived", archived: true, pr: readyPR)) == .shipped)
-        #expect(CodingPipeline.bucket(for: row("archived-unread", unread: true, archived: true, pr: mergedPR)) == .shipped)
+        #expect(CodingPipeline.bucket(for: row("archived-unread", unread: true, archived: true, pr: mergedPR)) == .needsYou)
     }
 
     @Test func projectPageUsesShippingPipelineSectionsAndMatchesCountsOneToOne() {
@@ -76,10 +82,10 @@ import Testing
                                      projects: entries, codingProjects: ["/app"])
         let groups = SessionListPipeline.groups(input)
         let sectionTitles = groups.dropFirst().map(\.title)
-        #expect(sectionTitles == ["Ready to Ship", "Needs You", "Active", "Shipped"])
+        #expect(sectionTitles == ["Ready for Review", "Needs You", "Active", "Done"])
 
-        // Shipped starts collapsed by default, holding total 2.
-        let shipped = groups.first { $0.title == "Shipped" }
+        // Done starts collapsed by default, holding total 2.
+        let shipped = groups.first { $0.title == "Done" }
         #expect(shipped?.collapsed == true && shipped?.total == 2 && shipped?.sessions.isEmpty == true)
 
         // Counts match 1-to-1 with filtering to each bucket.
@@ -98,7 +104,7 @@ import Testing
         // Projects with Sort › By Status or Sort › Newest also honor all 4 pipeline header toggles 1-to-1.
         var byStatusInput = input
         byStatusInput.projectsByStatus = ["/app"]
-        #expect(SessionListPipeline.groups(byStatusInput).dropFirst().map(\.title) == ["Ready to Ship", "Needs You", "Active", "Shipped"])
+        #expect(SessionListPipeline.groups(byStatusInput).dropFirst().map(\.title) == ["Ready for Review", "Needs You", "Active", "Done"])
         for bucket in CodingPipelineBucket.allCases {
             var f = byStatusInput
             f.projectPipelineBucket = bucket
@@ -112,6 +118,10 @@ import Testing
             f.projectPipelineBucket = bucket
             #expect(SessionListPipeline.groups(f).dropFirst().flatMap(\.sessions).count == counts[bucket])
         }
+
+        var filtered = input
+        filtered.statusChip = .working
+        #expect(SessionListPipeline.groups(filtered).flatMap(\.sessions).map(\.id) == ["f1"])
     }
 
     @Test func diffLinesParseRealLineNumbersAndFormatTargetedComments() {

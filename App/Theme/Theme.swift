@@ -174,6 +174,9 @@ final class Theme {
         guard let window else { return }
         window.traitOverrides[ThemeGenerationTrait.self] = generation
         window.overrideUserInterfaceStyle = style(for: AppearanceSetting.current.style)
+        #if targetEnvironment(macCatalyst)
+        if window.rootViewController is RootSplitController { MacGlassShell.apply(to: window) }
+        #endif
         // The standard app never set a window tint (system blue on the system's own controls): leave it inherited.
         // Use readable `tintText` on themed skins so nav bar buttons and tinted text actions meet contrast on light pages.
         window.tintColor = Theme.isStandard(state) ? nil : HQPalette.tintText

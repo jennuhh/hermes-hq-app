@@ -215,6 +215,7 @@ final class MoreWorkspaceController: UITableViewController {
     private var firstReadNoted = false
     /// [mac-audit] Changes: the repository its paths are named from (asked once the list is read, on the Mac).
     private var repoRoot: String?
+    private var resolvingRoot = false
     /// [mac-tools] The Mac's table (`MacFilesTable.swift`): the trail and columns at the top, one-line rows, a folder
     /// opened in place, the bot and the folder's menu in the bar. Not the folder chooser, which stays a list of cards.
     let isTable: Bool
@@ -452,9 +453,15 @@ final class MoreWorkspaceController: UITableViewController {
                     AppLog.trace("pages", "workspace review: 0 changes, is repository \(repository.map(String.init) ?? "unknown")")
                 } else {
                     // [mac-audit] Copy Path, Save As… and a drag need each file's whole path: the repository's root.
-                    if DeviceWord.isMac, repoRoot == nil { repoRoot = await space.gitRoot(directory) }
-                    guard !Task.isCancelled else { return }
+                    resolvingRoot = DeviceWord.isMac && repoRoot == nil
                     show(.changes(changes))
+                    if resolvingRoot {
+                        let root = await space.gitRoot(directory)
+                        guard !Task.isCancelled, self.directory == directory else { return }
+                        repoRoot = root
+                        resolvingRoot = false
+                        if let visible = tableView.indexPathsForVisibleRows { tableView.reconfigureRows(at: visible) }
+                    }
                     AppLog.trace("pages", "workspace review: \(changes.count) changes")
                 }
             } else {
@@ -1191,7 +1198,7 @@ final class MoreWorkspaceController: UITableViewController {
     /// A changed file's whole path (the list names it from the repository's root; the page's folder if that's unknown).
     private func fullPath(_ change: WorkspaceChange) -> String? {
         if change.path.hasPrefix("/") { return change.path }
-        guard let base = repoRoot ?? directory else { return nil }
+        guard !resolvingRoot, let base = repoRoot ?? directory else { return nil }
         return (base.hasSuffix("/") ? base : base + "/") + change.path
     }
 

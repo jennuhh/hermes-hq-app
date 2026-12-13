@@ -65,6 +65,8 @@ struct KanbanCommentDictationTests {
                 try? await Task.sleep(for: .milliseconds(20))
                 return result
             }
+            // No local words in this rig: check gateway STT even on hosts with Live Words ready.
+            controller.canListenLocally = { false }
             controller.makeWords = { _ in nil }
             controller.holdsLeases = false
             controller.haptics = false
@@ -128,6 +130,21 @@ struct KanbanCommentDictationTests {
                 "attachments": .array([]),
             ])
         }
+    }
+
+    @Test func lateWordsRespectCommentEditsEvenAfterUndo() async {
+        let rig = Rig(result: .success("late"))
+        defer { rig.close() }
+        rig.model.comment = "original"
+        rig.model.dictation.begin()
+        #expect(await waitUntil { rig.controller.phase == .recording })
+        rig.model.dictation.done()
+        rig.model.comment = "new comment"
+        rig.model.comment = "original"
+        #expect(await waitUntil { !rig.controller.isActive })
+        #expect(rig.model.comment == "original")
+        #expect(rig.model.commentFocusRequest == 0)
+        #expect(rig.controller.delivered == 0)
     }
 
     @Test func dictatesIntoEmptyAndExistingCommentsWithProperSpacing() async {

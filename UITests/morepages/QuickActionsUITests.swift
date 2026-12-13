@@ -31,6 +31,21 @@ final class QuickActionsUITests: MorePagesCase {
         Thread.sleep(forTimeInterval: 0.8)
     }
 
+    /// With the picture already showing on More, Soft Cards can request a redraw during Favorites setup.
+    @MainActor func testQuickActions_OpenWithSoftCards() {
+        launchSignedIn(["-HQDebugResetQuickActions", "YES", "-HQDebugDesktopLook", "NO",
+                        "-HQDebugAppBackground", "aurora", "-HQDebugAppBackgroundCards", "YES"])
+        // The debug background is saved across launches, including other tests using this sign-in.
+        defer { relaunch(["-HQDebugAppBackground", "none"]) }
+
+        openMore("quick-actions")
+        XCTAssertTrue(tile("starter-memo").waitForExistence(timeout: 10))
+
+        back()
+        openMore("quick-actions")
+        XCTAssertTrue(tile("starter-memo").waitForExistence(timeout: 10))
+    }
+
     @MainActor func testQuickActions_AddRenameWideReorderRemoveKeep() throws {
         launchSignedIn(["-HQDebugResetQuickActions", "YES"])
         tab("More")

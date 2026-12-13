@@ -1,3 +1,4 @@
+using Hermes.Core.Briefs;
 using Hermes.Core.Groups;
 using Hermes.Core.Model;
 using Hermes.Core.Settings;
@@ -41,6 +42,23 @@ public class ReplyRowTests
         [.. rows.SelectMany((r, i) => r.Tree().Where(match).Select(_ => i))]; // do not deduplicate two clocks on one row
     private static bool VisibleTime(FrameworkElement e) => e is TextBlock { Text: var s } && s == Clock || e is RichTextBlock { Trailing: var t } && t == Clock;
     private static int[] Indices(string csv) => csv.Length == 0 ? [] : csv.Split(',').Select(int.Parse).ToArray();
+
+    [Fact]
+    public void FoldAndArchiveControlsNeverRetryThePreviousPrompt()
+    {
+        var user = new ChatMessage("question", Role.User, [new TextPart("Hello")]);
+        ChatPart[] controls = [new ArchiveDividerPart("chat", 2, "Dec 7", true),
+            new FoldedRunPart("chat", "fold", 2, "2 notices", false)];
+        var owner = new ChatViewModel();
+        foreach (var control in controls)
+        {
+            var row = owner.Project([user, new ChatMessage("divider", Role.System, [control])])[1];
+            Assert.Null(row.RetryPrompt);
+            Assert.False(row.Context.CanRetry);
+            Assert.False(row.Context.Working);
+        }
+        Assert.Equal("Hello", owner.Project([user, Msg(new TextPart("Welcome"))])[1].RetryPrompt);
+    }
 
     [Theory]
     [InlineData("w", "0", "0")]

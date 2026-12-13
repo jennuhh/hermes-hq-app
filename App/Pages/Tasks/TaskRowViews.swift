@@ -587,49 +587,78 @@ struct TodoWeekStrip: View {
     }
 }
 
-/// Dismissible chips shown only while a Priority or Tag filter is active, so nothing stays silently hidden.
-struct TaskActiveFiltersBar: View {
-    var priority: Int?
-    var tag: String?
-    var clearPriority: () -> Void
-    var clearTag: () -> Void
+/// The same effective scope that narrowed the tasks, in the order used by the Filter menu.
+struct TaskActiveFilter: Identifiable, Equatable {
+    enum Kind: String { case bot, priority, tag }
+    let id: Kind
+    let text: String
+    var identifier: String { "tasks.filter.active." + id.rawValue }
 
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: dp(8)) {
-                if let priority {
-                    chip("\(TodoViews.priorityWord(priority)) priority", symbol: "flag.fill",
-                         id: "tasks.filter.active.priority", action: clearPriority)
-                }
-                if let tag {
-                    chip("#\(tag)", symbol: "tag", id: "tasks.filter.active.tag", action: clearTag)
-                }
-            }
-            .padding(.horizontal, ListGutter.side)
-            .padding(.top, dp(6))
-            .padding(.bottom, dp(2))
+    static func make(scope: String, bots: [Bot], priority: Int?, tag: String?) -> [Self] {
+        var filters: [Self] = []
+        if scope != PagesScope.all {
+            let name = scope == PagesScope.me ? "Just Me" : PagesNames.botName(scope, bots: bots)
+            filters.append(Self(id: .bot, text: name))
         }
-        .scrollIndicators(.never)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("tasks.filter.active")
+        if let priority { filters.append(Self(id: .priority, text: "\(TodoViews.priorityWord(priority)) priority")) }
+        if let tag { filters.append(Self(id: .tag, text: "#\(tag)")) }
+        return filters
     }
 
-    private func chip(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: dp(6)) {
-                Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
-                Text(title).lineLimit(1)
-                Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2, weight: .semibold)).accessibilityHidden(true)
+    static func summary(_ filters: [Self]) -> String {
+        guard let first = filters.first else { return "" }
+        let extra = filters.count - 1
+        return extra == 0 ? first.text : "\(first.text) + \(extra) \(extra == 1 ? "filter" : "filters")"
+    }
+
+    static func announcement(_ filters: [Self], count: Int) -> String {
+        var names = filters.map(\.text)
+        if !filters.contains(where: { $0.id == .bot }) { names.insert("All Bots", at: 0) }
+        return "\(names.joined(separator: ", ")). \(count) \(count == 1 ? "result" : "results")."
+    }
+}
+
+/// When the controls cannot fit, keep the first name visible and make every filter separately removable in a menu.
+struct TaskActiveFiltersBar: View {
+    var filters: [TaskActiveFilter]
+    var clear: (TaskActiveFilter.Kind) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: dp(8)) {
+                ForEach(filters) { filter in
+                    PageFilterButton(text: filter.text, identifier: filter.identifier, clearWords: "Clear filter") {
+                        clear(filter.id)
+                    }
+                }
             }
-            .font(Font.hq(.footnote, weight: .medium))
-            .foregroundStyle(Color.hqTintText)
-            .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
-            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
-            .contentShape(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+            Menu {
+                ForEach(filters) { filter in
+                    Button { clear(filter.id) } label: {
+                        Label("Clear \(filter.text)", systemImage: "xmark.circle")
+                    }
+                    .accessibilityIdentifier(filter.identifier)
+                }
+            } label: {
+                HStack(spacing: dp(6)) {
+                    Text(TaskActiveFilter.summary(filters)).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(Font.hq(.caption, weight: .semibold))
+                }
+                .font(Font.hq(.subheadline, weight: .medium))
+            }
+            .hqGlassButtonStyle()
+            .accessibilityLabel("Active filters")
+            .accessibilityValue(filters.map(\.text).joined(separator: ", "))
+            .accessibilityHint("Choose a filter to clear")
+            .accessibilityIdentifier("tasks.filter.active.summary")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Clear filter \(title)")
-        .accessibilityIdentifier(id)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ListGutter.side)
+        .padding(.top, dp(6))
+        .padding(.bottom, dp(2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tasks.filter.active")
     }
 }
 

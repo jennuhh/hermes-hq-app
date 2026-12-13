@@ -3,21 +3,16 @@ import XCTest
 /// [project-default-bot] Owner 2026-11-17: "a project should be able to have a default bot and an easier way to start a
 /// new session once you are inside the project."
 extension SessionsTests {
-    /// On a project's page Compose names the default bot (Website's only bot, Hermes) and starts the chat with it, with
+    /// On a project's page New Chat names the default bot (Website's only bot, Hermes) and starts the chat with it, with
     /// no sheet. The header's ⋯ › New Chat With… opens the chooser (Hermes says Default); a hold on Research there makes
-    /// it the default, and Compose then starts Research's chat in the project.
+    /// it the default, and New Chat then starts Research's chat in the project.
     @MainActor func test40f_ProjectDefaultBot() throws {
         let app = launch(projectPages: true)
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))
-        let toProjects = app.buttons["sessions.pills.projects"]
-        XCTAssertTrue(toProjects.waitForExistence(timeout: 15))
-        tapSide(app, toProjects)
-        let website = app.buttons["sessions.chip.project.0"]
-        XCTAssertTrue(website.waitForExistence(timeout: 6))
-        onScreen(app, website).tap()
-        XCTAssertTrue(app.cells["sessions.projectPage"].waitForExistence(timeout: 6))
+        openWebsitePage(app)
         let compose = app.buttons["sessions.compose"]
-        XCTAssertEqual(compose.label, "New Chat in Website with Hermes", "Website's only bot is its default")
+        XCTAssertTrue(waitUntil(6) { compose.exists && compose.label == "New Chat in Website with Hermes" },
+                      "Website's only bot is its default")
         shot(app, "T1-project-page")
         let more = app.buttons["sessions.projectPage.more"]
         XCTAssertTrue(more.waitForExistence(timeout: 5), "the header's ⋯")
@@ -39,9 +34,9 @@ extension SessionsTests {
         make.tap()
         XCTAssertTrue(waitUntil(5) { research.label.contains("Default") && !hermes.label.contains("Default") }, "Research is the default")
         shot(app, "T5-chooser-research-default")
-        // The sheet goes; Compose now names Research and starts its chat in the project with no sheet.
+        // New Chat now names Research and starts the chat without another sheet.
         app.navigationBars["New Chat"].buttons.firstMatch.tap()
-        XCTAssertTrue(waitUntil(6) { !research.exists && compose.label == "New Chat in Website with Research" }, "Compose says so (\(compose.label))")
+        XCTAssertTrue(waitUntil(6) { !research.exists && compose.exists && compose.label == "New Chat in Website with Research" })
         compose.tap()
         XCTAssertTrue(waitUntil(10) {
             self.rpc("session.create").contains { $0["cwd"] as? String == "/home/hermes/site" && $0["profile"] as? String == "research" }

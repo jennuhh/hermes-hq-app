@@ -172,7 +172,8 @@ extension AppModel: ChatMenuHosting {
         return openNewChat(like: chat, draft: draft, replacing: screen, keepBot: keepBot)
     }
 
-    func openNewChat(like chat: any ChatSessionModel, draft: String, replacing screen: UIViewController, keepBot: Bool) -> Bool {
+    func openNewChat(like chat: any ChatSessionModel, draft: String, replacing screen: UIViewController,
+                     keepBot: Bool, projectKey: String? = nil) -> Bool {
         let profile = !DeviceWord.isMac && chat.profile.isEmpty ? "default" : chat.profile
         guard let bot = botStore?.bot(named: profile) ?? bots.first(where: { $0.id == profile }),
               let navigation = screen.navigationController else {
@@ -185,8 +186,18 @@ extension AppModel: ChatMenuHosting {
         // over the first, with a Back between them.
         // A kept bot is still in the stack after the first tap; don't push a duplicate over its new chat.
         guard let index = stack.firstIndex(where: { $0 === screen }), !keepBot || navigation.topViewController === screen else { return false }
+        let model: any ChatSessionModel
+        if let projectKey {
+            // The drawer already chose a bot. Use the existing project folder and its chat
+            // settings without changing which bot is the project's default.
+            guard let store = sessionStore, newChatEnabled(for: chat) == true,
+                  let folder = BotChatProject.startFolder(projectKey, profile: profile, store: store) else { return false }
+            model = newChat(for: bot, folder: folder, start: store.projectNewChat(projectKey).createParams)
+        } else {
+            model = newChat(for: bot)
+        }
         Haptics.play(.soft)
-        let next = makeChatScreen(newChat(for: bot))
+        let next = makeChatScreen(model)
         next.hidesBottomBarWhenPushed = true
         next.navigationItem.largeTitleDisplayMode = .never
         SessionStrip.carryBack(from: screen, to: next, app: self)   // [bot-chat-back] New Chat from a bot's own chat

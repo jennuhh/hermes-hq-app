@@ -1313,7 +1313,7 @@ final class RootSplitController: UIViewController {
     }
     #endif
 
-    /// [mac] Tester 2026-11-14 (a tester, Mac 970): clicking Sessions in the sidebar froze the app for good, and macOS
+    /// [mac] A tester (2026-11-14, Mac 970): clicking Sessions in the sidebar froze the app for good, and macOS
     /// paused it at 111 GB ("Your system has run out of application memory"). A chat opened from Sessions had gone
     /// back over the Sessions list at midnight, when a bot was picked, and stayed there out of the window for 14 hours
     /// while its turn and 85 redraws went on. The click made the tab controller put that stack in the window first, in

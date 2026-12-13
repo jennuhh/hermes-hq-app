@@ -71,10 +71,13 @@ extension SessionsTests {
         XCTAssertFalse((key.value as? String ?? "").contains("KEYTEST"), "the key stays masked")
         shot(app, "phone-masked-key")
         app.buttons["Connect"].tap()
-        XCTAssertTrue(app.staticTexts["Connected, choose a number and assistant"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Finish Setup"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.secureTextFields["samplehost API key"].exists, "the key is never shown again")
-        XCTAssertTrue(app.buttons["From number, +12125550100"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Voice connection, Simulated connection"].exists)
+        let number = app.buttons["phone.settings.from"]
+        let connection = app.buttons["phone.settings.connection"]
+        XCTAssertTrue(number.waitForExistence(timeout: 10))
+        XCTAssertTrue((number.label + (number.value as? String ?? "")).contains("+12125550100"))
+        XCTAssertTrue((connection.label + (connection.value as? String ?? "")).contains("Simulated connection"))
         let create = app.buttons["phone.settings.create-assistant"]
         if !create.waitForExistence(timeout: 5) { app.swipeUp() }   // a long footer can push it under the fold
         XCTAssertTrue(create.waitForExistence(timeout: 10), "an account with no assistant is offered one")
@@ -82,8 +85,9 @@ extension SessionsTests {
         create.tap()
         if !app.staticTexts["Ready"].waitForExistence(timeout: 5) { app.swipeDown() }
         XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["Disconnect"].exists)
         shot(app, "phone-ready")
+        XCTAssertTrue(revealed(app, app.buttons["phone.settings.disconnect"]))
+        app.swipeDown()
     }
 
     /// Opens the chat's ⋯ and answers whether Phone Call is in it (owner 2026-11-21: in the ⋯, not its own bar button).
@@ -122,6 +126,91 @@ extension SessionsTests {
         confirm.tap()
     }
 
+    @MainActor func testPhoneCallsKeyReplacement() throws {
+        let samplehost = try samplehostFixture()
+        try samplehost.control("/__fixture/reset", [:])
+        try account.control("/__fixture/mode", ["prompts": "reply"])
+        let app = launch(fresh: true, environment: ["HQ_SAMPLEHOST_BASE_URL": samplehost.url + "/v2"])
+        openPhoneSettings(app)
+        connectsamplehost(app)
+        let replace = app.buttons["phone.settings.replace"]
+        XCTAssertTrue(revealed(app, replace))
+        replace.tap()
+        let key = app.secureTextFields["samplehost API key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        key.tap()
+        key.typeText("KEYREJECTED")
+        app.buttons["Verify and Replace Key"].tap()
+        let error = app.staticTexts["phone.settings.error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertFalse(error.label.contains("KEYREJECTED"))
+        shot(app, "phone-replacement-rejected")
+        app.buttons["Cancel"].firstMatch.tap()
+        let refresh = app.buttons["phone.settings.refresh"]
+        XCTAssertTrue(revealed(app, refresh))
+        refresh.tap()
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 15))
+        let requests = try samplehostRequests(samplehost)
+        XCTAssertTrue(requests.contains { $0["auth_ok"] as? Bool == false })
+        XCTAssertEqual(requests.last?["auth_ok"] as? Bool, true, "refresh still uses the original key")
+        XCTAssertTrue(requests.allSatisfy { $0["key_in_url"] as? Bool == false && $0["key_in_body"] as? Bool == false })
+        let disconnect = app.buttons["phone.settings.disconnect"]
+        XCTAssertTrue(revealed(app, disconnect))
+        disconnect.tap()
+        XCTAssertTrue(app.alerts.buttons["Cancel"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+        disconnect.tap()
+        app.alerts.buttons["Disconnect"].tap()
+        XCTAssertTrue(app.staticTexts["Not Connected"].waitForExistence(timeout: 10))
+        XCTAssertTrue(key.exists)
+    }
+
+    @MainActor func testPhoneCallsPrivateReview() throws {
+        let samplehost = try samplehostFixture()
+        let app = try phoneChat(samplehost, scenario: "busy")
+        XCTAssertTrue(phoneCallInMenu(app, open: true, timeout: 10))
+        let to = app.textFields["phone.to"]
+        XCTAssertTrue(to.waitForExistence(timeout: 10))
+        to.tap()
+        to.typeText("+12125550142")
+        let purpose = app.textFields["phone.purpose"].exists ? app.textFields["phone.purpose"] : app.textViews["phone.purpose"]
+        purpose.tap()
+        purpose.typeText("Confirm simulated appointment")
+        app.buttons["phone.greeting.edit"].tap()
+        let field = app.textFields["phone.greeting"].exists ? app.textFields["phone.greeting"] : app.textViews["phone.greeting"]
+        let greeting = "Hello, this is a simulated AI assistant."
+        field.tap()
+        field.typeText(greeting)
+        XCTAssertEqual(app.switches["phone.include-context"].firstMatch.value as? String, "0")
+        flipProjectSwitch(app, "phone.include-context", to: true)
+        app.buttons["Review Call"].tap()
+        let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove Chat Context")).firstMatch
+        XCTAssertTrue(revealed(app, remove))
+        shot(app, "phone-context-preview")
+        remove.tap()
+        flipProjectSwitch(app, "phone.review.results", to: false)
+        app.buttons["phone.review.edit"].tap()
+        XCTAssertTrue(purpose.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.switches["phone.include-context"].firstMatch.value as? String, "0")
+        app.buttons["Review Call"].tap()
+        let sendResults = app.switches["phone.review.results"].firstMatch
+        XCTAssertTrue(revealed(app, sendResults))
+        XCTAssertEqual(sendResults.value as? String, "0")
+        XCTAssertFalse(remove.exists)
+        XCTAssertEqual((try samplehost.control("/__fixture/state")["dials"] as? [[String: Any]])?.count, 0)
+        app.buttons["phone.place"].tap()
+        XCTAssertTrue(statusText(app, prefix: "Busy").waitForExistence(timeout: 40))
+        let dials = try XCTUnwrap(try samplehost.control("/__fixture/state")["dials"] as? [[String: Any]])
+        XCTAssertEqual(dials.count, 1)
+        XCTAssertEqual(dials.first?["greeting"] as? String, greeting)
+        XCTAssertEqual(dials.first?["shared_context"] as? Bool, false)
+        app.buttons["phone.close"].tap()
+        let rpc = try account.control("/__fixture/state")["rpc"] as? [[String: Any]] ?? []
+        XCTAssertFalse(rpc.contains { $0["method"] as? String == "prompt.submit" })
+        try assertKeyOnlyInHeader(samplehost)
+    }
+
     @MainActor func testPhoneCallsSimulatedAcceptance() throws {
         let samplehost = try samplehostFixture()
         try samplehost.control("/__fixture/reset", [:])
@@ -143,7 +232,7 @@ extension SessionsTests {
         let setupRequests = try samplehostRequests(samplehost).map { "\($0["method"] ?? "") \($0["path"] ?? "")" }
         XCTAssertEqual(Set(setupRequests), ["GET /v2/phone_numbers", "GET /v2/call_control_applications",
                                             "GET /v2/ai/assistants", "POST /v2/ai/assistants",
-                                            "GET /v2/ai/assistants/assistant-sim"],
+                                            "GET /v2/ai/assistants/assistant-sim", "GET /v2/outbound_voice_profiles/ovp-sim"],
                        "setup reads numbers & Voice API connections, creates the assistant with recording off by default, and confirms it")
         XCTAssertEqual(setupRequests.filter { $0 == "POST /v2/ai/assistants" }.count, 1, "one assistant made")
         let telephony = try XCTUnwrap(try samplehost.control("/__fixture/state")["telephony"] as? [String: Any])
@@ -216,8 +305,10 @@ extension SessionsTests {
         connectsamplehost(app)
 
         // Sign in as B (More › Settings › gateway card › Add).
-        let settingsBack = app.navigationBars.buttons.firstMatch
+        let settingsBack = app.navigationBars.buttons["BackButton"].firstMatch
         XCTAssertTrue(settingsBack.waitForExistence(timeout: 10)); settingsBack.tap()
+        XCTAssertTrue(app.buttons["settings.phone-calls"].waitForExistence(timeout: 10), "Back returns to Voice & Calls")
+        settingsBack.tap()
         let gatewayCard = app.buttons["settings.gateway-card"]
         for _ in 0..<8 where !gatewayCard.exists { app.swipeDown() }
         XCTAssertTrue(gatewayCard.waitForExistence(timeout: 10)); gatewayCard.tap()
@@ -235,7 +326,7 @@ extension SessionsTests {
         openPhoneSettings(app)
         XCTAssertTrue(app.staticTexts["Not Connected"].waitForExistence(timeout: 10), "B never sees A's key")
         XCTAssertFalse(app.staticTexts["Ready"].exists)
-        XCTAssertFalse(app.buttons["Disconnect"].exists)
+        XCTAssertFalse(app.buttons["phone.settings.disconnect"].exists)
         XCTAssertEqual((app.secureTextFields["samplehost API key"].value as? String ?? "").contains("•"), false, "the field starts empty")
         shot(app, "phone-switch-b-settings")
         XCTAssertEqual(try samplehostRequests(samplehost).count, before, "B never talks to samplehost")
@@ -359,7 +450,7 @@ extension SessionsTests {
         XCTAssertTrue(statusText(app, prefix: "Went to Voicemail").waitForExistence(timeout: 40), "settled from the event log")
         let note = app.staticTexts["phone.call.voicemail-note"]
         XCTAssertTrue(revealed(app, note, timeout: 5))
-        XCTAssertEqual(note.label, "Voicemail picked up in 1 second, so the phone probably never rang. That is the other phone or its carrier (Do Not Disturb or a Focus, Silence Unknown Callers, a spam filter), not your samplehost setup.")
+        XCTAssertEqual(note.label, "Voicemail picked up in 1 second. The phone may not have rung. Focus, call filtering or carrier settings can send calls straight to voicemail.")
         XCTAssertTrue(app.staticTexts["+1 212 555 0142 · picked up in 1 second"].exists)
         XCTAssertTrue(app.buttons["Leave a Message"].exists)
         XCTAssertFalse(app.buttons["Hang Up"].exists)
@@ -466,13 +557,29 @@ extension SessionsTests {
         let rowEntry = again.buttons.matching(NSPredicate(format: "identifier == 'phone.history.row'")).firstMatch
         XCTAssertTrue(rowEntry.waitForExistence(timeout: 10))
         XCTAssertTrue(rowEntry.label.contains("+1 212 555 0142") && rowEntry.label.contains("Busy"), rowEntry.label)
+        let search = again.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("(212) 555-0142")
+        XCTAssertTrue(rowEntry.waitForExistence(timeout: 8))
         shot(again, "phone-history")
         rowEntry.tap()
         XCTAssertTrue(statusText(again, prefix: "Busy").waitForExistence(timeout: 10))
         again.buttons["phone.close"].tap()
-        again.navigationBars.buttons.firstMatch.tap()
+        // Dismissing the record returns to the filtered list. The search bar has its own Close control.
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        XCTAssertEqual(search.value as? String, "(212) 555-0142")
+        let back = again.navigationBars.buttons["BackButton"].firstMatch
+        if !back.isHittable {
+            let close = again.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+        }
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
 
         let check = again.buttons["phone.settings.check"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
         for _ in 0..<4 where !check.isHittable { again.swipeUp() }
         check.tap()
         let balance = again.descendants(matching: .any)["phone.check.balance"]
@@ -505,7 +612,7 @@ extension SessionsTests {
         ]]])
         let app = try phoneChat(samplehost, scenario: "busy", extra: ["-HQNDebugOpenLink", "hermeshq-native://" + link])
         // The debug hook opened the link through the system, as another app would: refused.
-        let notice = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That isn’t available on iPhone yet.")).firstMatch
+        let notice = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Open this call suggestion in your HQ chat.")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 10), "a call link from outside the app is refused")
         XCTAssertFalse(app.textFields["phone.to"].exists, "no sheet from outside")
         XCTAssertTrue(try samplehostRequests(samplehost).allSatisfy { ($0["path"] as? String) != "/v2/calls" })
@@ -551,7 +658,7 @@ extension SessionsTests {
         XCTAssertTrue(submitted.first?.contains("Outcome: busy") == true)
         let card = app.buttons["phone.chat.result"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), "the chat shows one call result card")
-        XCTAssertTrue(card.label.contains("Busy") && card.label.contains("+1 212 555 0142"))
+        XCTAssertTrue(card.label.contains("Call to Corner Bistro, busy.") && card.label.contains("+1 212 555 0142"), card.label)
         card.tap()
         XCTAssertTrue(statusText(app, prefix: "Busy").waitForExistence(timeout: 10), "the card opens its saved call")
         app.buttons["phone.close"].tap()
@@ -639,7 +746,7 @@ extension SessionsTests {
         XCTAssertTrue(app.staticTexts["WHAT HAPPENED"].exists)
         XCTAssertTrue(try samplehostRequests(samplehost).contains { ($0["path"] as? String)?.hasSuffix("/conversations-insights") == true })
         let delivered = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS 'Sent to chat' AND label CONTAINS 'Yes'")).firstMatch
+            format: "label CONTAINS 'Sent to Chat' AND label CONTAINS 'Yes'")).firstMatch
         XCTAssertTrue(delivered.waitForExistence(timeout: 20))
         shot(app, "phone-4-summary-\(mode)")
         app.buttons["Transcript"].tap()
@@ -649,7 +756,7 @@ extension SessionsTests {
         shot(app, "phone-transcript-\(mode)")
         app.buttons["sheet.back"].tap()
         app.buttons["phone.close"].tap()
-        let result = app.buttons.matching(identifier: "phone.chat.result").matching(NSPredicate(format: "label BEGINSWITH 'Call finished'")).firstMatch
+        let result = app.buttons.matching(identifier: "phone.chat.result").matching(NSPredicate(format: "label BEGINSWITH 'Call to Corner Bistro finished'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 35))
         XCTAssertTrue(result.label.contains("Corner Bistro booked a table for two at 7:15 under Alex."))
         let proposal = app.buttons["phone.chat.proposal"]
@@ -706,14 +813,19 @@ extension SessionsTests {
         XCTAssertTrue(waitUntil(7) { large.staticTexts["phone.question"].isHittable },
                       "the question starts in view at the largest text size")
         XCTAssertTrue(large.buttons["Hang Up"].isHittable, "the dock remains reachable at the largest text size")
+        let question = large.staticTexts["phone.question"]
+        XCTAssertTrue(waitUntil(6) { question.frame.minY < large.frame.height * 0.34 },
+                      "a long name must not push the question below the top third of the screen")
         shot(large, "phone-accessibility-text")
         hangUp(large)
         XCTAssertTrue(statusText(large, prefix: "Finished").waitForExistence(timeout: 30))
+        XCTAssertTrue(large.staticTexts["phone.call.date"].waitForExistence(timeout: 8))
+        shot(large, "phone-accessibility-summary")
         try assertKeyOnlyInHeader(samplehost)
     }
 
     /// Reproduces the TeXML connection trap (number assigned to TeXML, no Voice API app or Outbound Voice Profile yet),
-    /// walks through the Setup & how to use guide, provisions a Voice API connection + AI Assistant in two taps, and
+    /// walks through the Setup & how to use guide, confirms the new Voice API connection and creates an AI assistant, and
     /// verifies every Check my setup row passes.
     @MainActor func testPhoneCallsTeXMLTrapAndSetupGuide() throws {
         let samplehost = try samplehostFixture()
@@ -754,6 +866,10 @@ extension SessionsTests {
         shot(app, "phone-setup-4-texml-warning")
 
         createConn.tap()
+        let approve = app.alerts.buttons["Create and Link"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        XCTAssertFalse(try samplehostRequests(samplehost).contains { $0["method"] as? String == "PATCH" })
+        approve.tap()
         XCTAssertTrue(app.staticTexts["phone.settings.notice"].waitForExistence(timeout: 15))
 
         let createAssistant = app.buttons["phone.settings.create-assistant"]

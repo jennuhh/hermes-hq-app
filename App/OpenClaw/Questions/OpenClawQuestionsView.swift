@@ -15,11 +15,12 @@ enum OpenClawQuestionsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawQuestionsModel(client: client, account: account)
         let page = MorePageController(
-            title: "Questions",
+            title: OpenClawPageTitle.questions,
             identifier: "openclaw-questions.page",
             OpenClawQuestionsView(model: model)
         )
         page.retained = [model]
+        page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in
             Task { await model?.load() }
         }
@@ -138,6 +139,10 @@ final class OpenClawQuestionsModel {
     @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
 
     var records: [OpenClawQuestionRecord] = []
+    var listError: String?
+    @ObservationIgnored private var listToken = 0
+    enum DiscardAction { case fold, skip, open(OpenClawQuestionRecord), dismiss(OpenClawQuestionRecord) }
+    var pendingDiscard: DiscardAction?
     var selected: OpenClawQuestionRecord?
     var loading = false
     var busy = false
@@ -149,6 +154,7 @@ final class OpenClawQuestionsModel {
     var selectedMulti: [String: Set<String>] = [:] // qid -> set of option.value
     var textDrafts: [String: String] = [:]
     var allowedHostsDraft: String = ""
+    @ObservationIgnored private var initialAllowedHosts = ""
 
     /// The step of the open request on show (a request holds up to three questions).
     var stepIndex = 0
@@ -189,27 +195,57 @@ final class OpenClawQuestionsModel {
 
     func load() async {
         guard !scopeBlocked, !methodUnsupported else { return }
+        listToken += 1
+        let token = listToken
         loading = true
         // With a card open, its error line ("Could not submit: …") stays through a live refresh.
         if selected == nil { errorMessage = nil }
-        defer { loading = false }
+        defer { if listToken == token { loading = false } }
         do {
             let res = try await client.openClawNativeRequest("question.list", params: .object([:]), timeout: .seconds(15))
+            guard listToken == token else { return }
+            listError = nil
             let arr = res["questions"]?.array ?? res.array ?? []
             records = arr.compactMap(OpenClawQuestionRecord.parse)
             for record in records { known[record.id] = record }
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            if listToken == token && !Task.isCancelled { listError = OpenClawErrors.message(for: error) }
             return
         }
         // The open request is gone (answered elsewhere, expired): fold it. Then the first one waiting opens.
         if let open = selected, !records.contains(where: { $0.id == open.id }) {
             clearDrafts()
+            pendingDiscard = nil
             selected = nil
             errorMessage = nil
         }
         if selected == nil, !foldedByUser, !busy, let first = records.first {
             await openRecord(first, keepMessages: true)
+        }
+    }
+
+    /// Asking before a card is replaced is especially important for a multi-step answer.
+    func request(_ action: DiscardAction) {
+        guard !busy else { return }
+        if case .dismiss(let record) = action, record.id != selected?.id {
+            perform(action)
+            return
+        }
+        if let selected, allowedHostsDraft != initialAllowedHosts ||
+            selected.questions.contains(where: { answerValues(for: $0) != $0.defaultAnswers }) {
+            pendingDiscard = action
+        } else {
+            perform(action)
+        }
+    }
+
+    func perform(_ action: DiscardAction) {
+        guard !busy else { return }
+        switch action {
+        case .fold: fold()
+        case .skip: Task { await cancelSelected() }
+        case .open(let record): Task { await openRecord(record) }
+        case .dismiss(let record): Task { await dismiss(record) }
         }
     }
 
@@ -226,7 +262,7 @@ final class OpenClawQuestionsModel {
            let parsed = OpenClawQuestionRecord.parse(res) {
             fresh = parsed
         }
-        guard token == openToken else { return }
+        guard token == openToken, !busy else { return }
         foldedByUser = false
         stepIndex = 0
         selectedSingle = [:]
@@ -248,6 +284,7 @@ final class OpenClawQuestionsModel {
                 allowedHostsDraft = ss.allowedHosts.joined(separator: ", ")
             }
         }
+        initialAllowedHosts = allowedHostsDraft
         selected = fresh
     }
 
@@ -321,6 +358,7 @@ final class OpenClawQuestionsModel {
 
     /// Fold the open card (the sheet's Close): its drafts go, the request stays waiting.
     func fold() {
+        openToken += 1
         clearDrafts()
         selected = nil
         foldedByUser = true
@@ -385,6 +423,7 @@ final class OpenClawQuestionsModel {
         selectedMulti = [:]
         textDrafts = [:]
         allowedHostsDraft = ""
+        initialAllowedHosts = ""
     }
 
     func cancelSelected() async {
@@ -473,8 +512,7 @@ struct OpenClawQuestionsView: View {
     private var usable: Bool { !model.methodUnsupported && !model.scopeBlocked }
 
     var body: some View {
-        OCPage("Questions",
-               subtitle: "Structured questions and secret requests from your agents. Answer here or in the chat.",
+        OCPage(subtitle: "Answer your agents’ questions and secret requests here or in chat.",
                actions: {
                    if wide && usable {
                        QuestionsLiveChip()
@@ -487,6 +525,18 @@ struct OpenClawQuestionsView: View {
                },
                content: { content })
             .refreshable { await model.load() }
+            .alert("Discard your answers?", isPresented: Binding(
+                get: { model.pendingDiscard != nil },
+                set: { if !$0 { model.pendingDiscard = nil } }
+            ), presenting: model.pendingDiscard) { action in
+                Button("Discard Answers", role: .destructive) { model.perform(action) }
+                Button("Keep Editing", role: .cancel) {}
+            } message: { action in
+                switch action {
+                case .skip, .dismiss: Text("This skips the request and deletes your unsent answers.")
+                case .fold, .open: Text("Your changes will be lost. The request will stay in Pending.")
+                }
+            }
             .onOpenClawEvents(client: model.client, matching: ["question.requested", "question.resolved"]) { event in
                 if event.name == "question.resolved" { model.noteResolved(event.payload) }
                 await model.load()
@@ -504,6 +554,11 @@ struct OpenClawQuestionsView: View {
             if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
             // A failed answer shows inside its card; this strip is for the list itself.
             if model.selected == nil, let failure = model.errorMessage { OCNotice(failure, tone: .bad) }
+            if let failure = model.listError {
+                OCNotice(failure, tone: .bad) {
+                    Button("Try Again") { Task { await model.load() } }.ocButton().disabled(model.loading)
+                }
+            }
             if model.loading && model.records.isEmpty {
                 OCCard {
                     HStack(spacing: dp(10)) {
@@ -512,8 +567,10 @@ struct OpenClawQuestionsView: View {
                     }
                 }
             } else if model.records.isEmpty {
-                QuestionsStateCard(symbol: "questionmark.bubble", title: "No Pending Questions",
-                                   message: "When an agent asks a structured question or requests a secret, it appears here and in its chat.")
+                if model.listError == nil {
+                    QuestionsStateCard(symbol: "questionmark.bubble", title: "No Pending Questions",
+                                       message: "New requests will appear here and in their chats.")
+                }
                 QuestionsRecentList(model: model)
             } else if wide {
                 wideBody
@@ -705,7 +762,8 @@ private struct QuestionFoldedCard: View {
                 Text(record.title)
                     .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
-                    .lineLimit(1)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(Font.hq(.footnote, weight: .semibold))
@@ -723,9 +781,10 @@ private struct QuestionFoldedCard: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             Button {
                 guard !chosen else { return }
-                Task { await model.openRecord(record) }
+                model.request(.open(record))
             } label: { summary }
                 .ocPress()
+                .disabled(model.busy)
                 .accessibilityHint("Expand question")
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             if record.isOptional {
@@ -733,7 +792,7 @@ private struct QuestionFoldedCard: View {
                     OCHint("Optional · work can continue")
                     Spacer(minLength: 0)
                     Button(model.sending == .dismiss(record.id) ? "Dismissing…" : "Dismiss") {
-                        Task { await model.dismiss(record) }
+                        model.request(.dismiss(record))
                     }
                     .ocButton()
                     .disabled(model.busy)
@@ -809,7 +868,7 @@ private struct QuestionsRecentList: View {
                         }, trailing: {
                             // Still open on the gateway: it can be answered after all.
                             if let waiting = model.records.first(where: { $0.id == item.id }) {
-                                Button("Answer") { Task { await model.openRecord(waiting) } }
+                                Button("Answer") { model.request(.open(waiting)) }
                                     .ocButton(.ghost)
                                     .disabled(model.busy)
                             }
@@ -898,7 +957,7 @@ struct OpenClawQuestionCard: View {
                 .accessibilityLabel("Step \(step + 1) of \(count)")
                 .accessibilityHint("Jumps to a step")
             }
-            Button { model.fold() } label: {
+            Button { model.request(.fold) } label: {
                 Image(systemName: "chevron.down")
                     .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
@@ -1043,7 +1102,7 @@ struct OpenClawQuestionCard: View {
     private var foot: some View {
         HStack(alignment: .center, spacing: dp(8)) {
             Button(model.sending == .skip ? "Skipping…" : "Skip") {
-                Task { await model.cancelSelected() }
+                model.request(.skip)
             }
             .ocButton(.ghost)
             .accessibilityIdentifier("openclaw.questions.skip")

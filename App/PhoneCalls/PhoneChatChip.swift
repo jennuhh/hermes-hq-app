@@ -37,7 +37,7 @@ nonisolated func phoneChipWords(_ calls: [PhoneCallRecord], now: Date = Date()) 
 
     private var activeCall: PhoneCallRecord? {
         guard let live else { return nil }
-        return controller.calls.last { $0.active && PhoneCallChat.matches(live, $0.sessionID) }
+        return controller.calls.last { $0.active && $0.belongs(to: live.profile) && PhoneCallChat.matches(live, $0.sessionID) }
     }
 
     private func watch() {

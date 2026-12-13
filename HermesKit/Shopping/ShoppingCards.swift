@@ -231,9 +231,10 @@ nonisolated enum ShoppingCards {
                      approveURL: approvalPage(trimmed(o["approve_url"] ?? o["approveUrl"])))
     }
 
-    /// An `approve_url` the card may open: a public https page (the guard every card link passes) of a service the
-    /// card can name (Link, PayPal). The bot writes it while it reads store pages, so any other host is left out and
-    /// the card keeps a plain Pay: the app's own payment button never opens a page nobody vetted.
+    /// An `approve_url` the card may open: a public https page (the guard every card link passes) matching an exact
+    /// vetted host and path prefix for a payment service the card can name (Link, PayPal). The bot writes it while it
+    /// reads store pages, so any other host, subdomain, or path is left out and the card keeps a plain Pay: the app's
+    /// own payment button never opens an unvetted page.
     static func approvalPage(_ text: String) -> URL? {
         guard !text.contains(where: \.isWhitespace), let url = https(text), PaymentApproval.service(url) != nil else { return nil }
         return url
@@ -774,21 +775,55 @@ nonisolated enum ShoppingCards {
 /// [shopping] A payment service's page where you approve a payment: the order card's `approve_url` (its button
 /// names the service) and, when a bot pastes one anyway, a raw approval link in a reply (it reads as one button).
 nonisolated enum PaymentApproval {
-    /// The service an approval page belongs to, by its host: link.com → "Link", paypal.com → "PayPal"; nil otherwise.
+    private static let linkApprovePrefix = "/activity/approve/"
+
+    /// Whether the URL path contains any dot-segment traversal (`..` or `.`) or percent-encoded dot-segments.
+    private static func hasUnsafePathTraversal(_ url: URL) -> Bool {
+        let components = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        if components.contains("..") || components.contains(".") { return true }
+        let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath.lowercased() ?? ""
+        if rawPath.contains("%2e") || rawPath.contains("%2f") || rawPath.contains("%5c") { return true }
+        return false
+    }
+
+    /// The vetted payment service an approval page belongs to, enforcing exact host and path prefixes:
+    /// - Link: `https://app.link.com/activity/approve/<id>`
+    /// - PayPal: `https://www.paypal.com/checkoutnow`, `/agreements/approve`, or `/cgi-bin/webscr`
     static func service(_ url: URL) -> String? {
-        guard var host = url.host?.lowercased() else { return nil }
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              var host = url.host?.lowercased(), !host.isEmpty,
+              !hasUnsafePathTraversal(url) else { return nil }
         while host.hasSuffix(".") { host.removeLast() }
-        func under(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
-        if under("link.com") { return "Link" }
-        if under("paypal.com") { return "PayPal" }
+        let path = url.path
+        if host == "app.link.com" {
+            guard path.hasPrefix(linkApprovePrefix) else { return nil }
+            let tail = String(path.dropFirst(linkApprovePrefix.count))
+            guard !tail.isEmpty, !tail.contains("/"), tail != ".", tail != ".." else { return nil }
+            return "Link"
+        }
+        if host == "www.paypal.com" {
+            let lower = path.lowercased()
+            let allowed = lower == "/checkoutnow" || lower.hasPrefix("/checkoutnow/")
+                || lower == "/agreements/approve" || lower.hasPrefix("/agreements/approve/")
+                || lower == "/cgi-bin/webscr"
+            return allowed ? "PayPal" : nil
+        }
         return nil
+    }
+
+    /// Host and path displayed on an order card so the user sees the exact approval destination before tapping.
+    static func displayTarget(_ url: URL) -> String? {
+        guard service(url) != nil, let host = url.host?.lowercased() else { return nil }
+        let path = url.path.isEmpty ? "/" : url.path
+        let target = host + path
+        return target.count <= 64 ? target : String(target.prefix(63)) + "…"
     }
 
     /// The words a raw approval link a bot pasted reads as ("Approve in Link"); nil for any other link. Only a Link
     /// spend request's page for now (https://app.link.com/activity/approve/…).
     static func linkTitle(_ url: URL) -> String? {
-        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "app.link.com", url.user == nil,
-              url.path.hasPrefix("/activity/approve/"), url.path.count > "/activity/approve/".count else { return nil }
+        guard service(url) == "Link" else { return nil }
         return "Approve in Link"
     }
 

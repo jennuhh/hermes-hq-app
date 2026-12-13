@@ -48,6 +48,16 @@ import UIKit
         return store
     }
 
+    /// Evicts cached exec-approval state for a signed-out or removed account.
+    static func forget(accountId: String) {
+        stores[accountId] = nil
+    }
+
+    /// Whether a cached store currently exists for `accountId` (used by isolation tests).
+    static func hasCachedStore(for accountId: String) -> Bool {
+        stores[accountId] != nil
+    }
+
     private let client: any GatewayClient
     private let model: OpenClawExecApprovalsModel
     /// The mode in effect: the file's own when it sets one, else the gateway's default. nil until read.

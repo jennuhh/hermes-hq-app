@@ -2,10 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>UIFileSharingEnabled</key>
-	<true/>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<!-- [rename] The plain name matches the Mac bundle file name (project.yml HQ_BUNDLE_DISPLAY_NAME); en.lproj/InfoPlist.strings
@@ -48,7 +44,33 @@
 	<!-- [mac] The Mac App Store category (Mac Catalyst build). -->
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>LSRequiresIPhoneOS</key><true/>
-	<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>ts.net</key>
+			<dict>
+				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+			</dict>
+			<key>home.arpa</key>
+			<dict>
+				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+			</dict>
+			<key>internal</key>
+			<dict>
+				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+			</dict>
+			<key>lan</key>
+			<dict>
+				<key>NSIncludesSubdomains</key><true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSFaceIDUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses Face ID to unlock the Terminal before it opens a shell on your computer.</string>
 	<key>NSCameraUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the camera to take photos for chats and scan gateway setup QR codes.</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>$(HQ_DISPLAY_NAME) opens your photos so you can attach them to a chat or use one as a bot’s picture, and finds photos for a bot if you switch that on in Settings › Device Access.</string>

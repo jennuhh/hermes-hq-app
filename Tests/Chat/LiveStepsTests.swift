@@ -96,7 +96,7 @@ import Testing
         #expect(BotList.secondLine(bot).text == "Working…")
         bot.step = "reading package.json"
         #expect(BotList.secondLine(bot).text == "Reading package.json…")
-        #expect(BotList.secondLine(bot).tone == .tint)
+        #expect(BotList.secondLine(bot).tone == .secondary)
         #expect(BotList.accessibilityLabel(bot, time: "2:34 PM").contains("Reading package.json"))
         bot.isWorking = false                                                   // a stale step never shows on an idle row
         #expect(BotList.secondLine(bot).text == "Earlier")

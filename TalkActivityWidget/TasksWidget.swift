@@ -323,6 +323,7 @@ struct TasksListView: View {
 /// One task's row as the page draws it: the circle (a button that ticks it, in the app), the name with its marks, the
 /// bot's line in its tone, the date at the end.
 struct TasksRowView: View {
+    @Environment(\.redactionReasons) private var redaction
     let row: TasksWidgetRow
     let entry: TasksWidgetEntry
     let tint: Color
@@ -339,7 +340,8 @@ struct TasksRowView: View {
             }
             .buttonStyle(.plain)
             .disabled(row.done || entry.sample)
-            .accessibilityLabel(row.done ? "Done" : "Mark Done")
+            .accessibilityLabel(row.checkLabel(redacted: !redaction.isEmpty || family.isAccessory))
+            .privacySensitive()
             Link(destination: entry.link(.task(id: row.id, account: entry.account)) ?? URL(string: "about:blank")!) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     VStack(alignment: .leading, spacing: 1) {

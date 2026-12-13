@@ -45,10 +45,10 @@ final class OpenClawSystemsWorktreesModel {
 
         var title: String {
             switch self {
-            case .systems: "Systems"
-            case .workers: "Cloud workers"
+            case .systems: OpenClawPageTitle.systems
+            case .workers: "Cloud Workers"
             case .worktrees: "Worktrees"
-            case .portals: "Portals"
+            case .portals: OpenClawPageTitle.portals
             }
         }
 
@@ -280,7 +280,10 @@ final class OpenClawSystemsWorktreesModel {
     /// Opened as its own page (Portals today): no family tabs at the top.
     @ObservationIgnored let standalone: Bool
     var handshake: OpenClawHandshakeInfo?
-    var loading = false
+    private var loadingTabs: Set<Tab> = []
+    private var loadedTabs: Set<Tab> = []
+    var loading: Bool { loadingTabs.contains(tab) }
+    var firstLoad: Bool { !loadedTabs.contains(tab) }
     var busy = false
     var errorMessage: String?
     var noticeMessage: String?
@@ -303,6 +306,7 @@ final class OpenClawSystemsWorktreesModel {
     var backupSchedules: [OpenClawSystemsSupport.BackupSchedule] = []
     var storageLocations: [OpenClawSystemsSupport.StorageLocation] = []
     var probeResults: [String: String] = [:]
+    private var systemsRead = 0
     var hostStats: MachineStats?
     var hostSampledAt: Date?
     var desktopSetupState: String?
@@ -366,6 +370,8 @@ final class OpenClawSystemsWorktreesModel {
     var projectNameDraft = ""
     var remoteSearchQuery = ""
     var remoteSearchResults: [RemoteRepoItem] = []
+    var remoteSearchCompleted: String?
+    var remoteSearching = false
 
     // Portals
     var portals: [OpenClawSystemsSupport.PortalRecord] = []
@@ -395,22 +401,36 @@ final class OpenClawSystemsWorktreesModel {
     }
 
     func loadAll() async {
-        loading = true
+        let page = tab
+        guard loadingTabs.insert(page).inserted else { return }
         errorMessage = nil
-        defer { loading = false }
+        defer {
+            loadingTabs.remove(page)
+            loadedTabs.insert(page)
+        }
         handshake = client.openClawHandshakeInfo
 
-        await loadSystemsAndBackups()
-        await loadWorkersAndCrabbox()
-        await loadWorktreesAndProjects()
-        await loadPortals()
+        // Each destination can be opened directly. A portal should not wait for machine
+        // statistics, worker configuration and every repository on the gateway.
+        switch page {
+        case .systems:
+            async let machines: Void = loadSystemsAndBackups()
+            await loadEnvironments()
+            await machines
+        case .workers: await loadWorkersAndCrabbox()
+        case .worktrees: await loadWorktreesAndProjects()
+        case .portals: await loadPortals()
+        }
     }
 
     // MARK: Systems, Backups & Storage
 
     func loadSystemsAndBackups() async {
+        systemsRead &+= 1
+        let read = systemsRead
         do {
             let info = try await client.openClawNativeRequest("system.info", params: .object([:]), timeout: .seconds(15))
+            guard !Task.isCancelled, read == systemsRead else { return }
             machineName = info["machineName"]?.string ?? info["hostname"]?.string ?? ""
             osLabel = info["osLabel"]?.string ?? info["platform"]?.string ?? ""
             arch = info["arch"]?.string ?? ""
@@ -418,45 +438,60 @@ final class OpenClawSystemsWorktreesModel {
             cpuCount = info["cpuCount"]?.int ?? 0
             lanAddress = RosterText.trimmed(info["lanAddress"])
             hostStats = Self.parseStats(info)
-            hostSampledAt = Date()
-            if let load = (info["loadAvg"]?.array ?? info["loadAverage"]?.array)?.compactMap(\.double), !load.isEmpty {
-                loadAvgText = load.prefix(3).map { String(format: "%.2f", $0) }.joined(separator: " / ")
-            }
-            if let up = info["uptimeMs"]?.double, up > 0 {
-                let hrs = Int(up / 3_600_000)
-                let mins = Int((up.truncatingRemainder(dividingBy: 3_600_000)) / 60_000)
+            hostSampledAt = hostStats == nil ? nil : Date()
+            loadAvgText = (hostStats?.loads ?? []).map { String(format: "%.2f", $0) }.joined(separator: " / ")
+            uptimeText = ""
+            if let up = info["uptimeMs"]?.double, up.isFinite, up >= 0 {
+                let totalMins = SafeInt.clamped((up / 60_000).rounded(.down), min: 0)
+                let hrs = totalMins / 60
+                let mins = totalMins % 60
                 uptimeText = hrs > 0 ? "\(hrs)h \(mins)m" : "\(mins)m"
             }
             let fmt = ByteCountFormatter()
             fmt.countStyle = .memory
-            if let total = info["memoryTotalBytes"]?.double, let free = info["memoryFreeBytes"]?.double, total > 0 {
-                let used = max(0, total - free)
-                memUsedText = "\(fmt.string(fromByteCount: Int64(used))) / \(fmt.string(fromByteCount: Int64(total)))"
+            memUsedText = ""
+            if let total = hostStats?.memTotal, let used = hostStats?.memUsed,
+               let totalExact = SafeInt.exact(total), let usedExact = SafeInt.exact(used) {
+                memUsedText = "\(fmt.string(fromByteCount: Int64(usedExact))) / \(fmt.string(fromByteCount: Int64(totalExact)))"
             }
             disks = (info["disks"]?.array ?? []).compactMap { d in
                 guard let mount = RosterText.trimmed(d["mount"]) ?? RosterText.trimmed(d["path"]) else { return nil }
                 let freeBytes = d["freeBytes"]?.double ?? d["availableBytes"]?.double
                 let totalBytes = d["totalBytes"]?.double
-                var pct = d["usedPercent"]?.double ?? 0
-                if d["usedPercent"] == nil, let freeBytes, let totalBytes, totalBytes > 0 {
-                    pct = max(0, min(100, (totalBytes - freeBytes) / totalBytes * 100))
+                let pct: Double
+                if let used = d["usedPercent"]?.double, used.isFinite {
+                    pct = min(100, max(0, used))
+                } else if let freeBytes, let totalBytes, totalBytes > 0, freeBytes >= 0, freeBytes <= totalBytes {
+                    pct = (totalBytes - freeBytes) / totalBytes * 100
+                } else {
+                    return nil
                 }
-                let free = freeBytes.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
-                let tot = totalBytes.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
+                let free = freeBytes.flatMap { $0 >= 0 ? SafeInt.exact($0) : nil }.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
+                let tot = totalBytes.flatMap { $0 >= 0 ? SafeInt.exact($0) : nil }.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
                 return DiskRow(mount: mount, usedPercent: pct, summary: "\(free) free of \(tot)")
             }
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            if tab == .systems { errorMessage = OpenClawErrors.message(for: err) }
-        } catch {}
+        } catch {
+            guard !Task.isCancelled, read == systemsRead else { return }
+            hostStats = nil
+            hostSampledAt = nil
+            loadAvgText = ""
+            uptimeText = ""
+            memUsedText = ""
+            disks = []
+            if tab == .systems, !OpenClawErrors.isUnknownMethod(error) { errorMessage = OpenClawErrors.message(for: error) }
+        }
 
-        if let nl = try? await client.openClawNativeRequest("node.list", params: .object([:]), timeout: .seconds(12)) {
+        let nodeList = try? await client.openClawNativeRequest("node.list", params: .object([:]), timeout: .seconds(12))
+        guard !Task.isCancelled, read == systemsRead else { return }
+        if let nl = nodeList {
             companionNodes = (nl["nodes"]?.array ?? []).compactMap { n in
                 guard let id = n["nodeId"]?.string else { return nil }
                 var stats: String?
                 if let hs = n["hostStats"]?.object {
                     var parts: [String] = []
                     if let cpu = hs["cpu"]?.double ?? hs["cpuPercent"]?.double { parts.append(String(format: "CPU %.0f%%", cpu)) }
-                    if let tot = hs["memTotal"]?.double, let free = hs["memFree"]?.double, tot > 0 {
+                    if let tot = hs["memoryTotalBytes"]?.double ?? hs["memTotal"]?.double,
+                       let free = hs["memoryFreeBytes"]?.double ?? hs["memFree"]?.double, tot > 0 {
                         parts.append(String(format: "RAM %.0f%%", ((tot - free) / tot) * 100))
                     }
                     if !parts.isEmpty { stats = parts.joined(separator: " · ") }
@@ -474,17 +509,23 @@ final class OpenClawSystemsWorktreesModel {
 
         do {
             let bk = try await client.openClawNativeRequest("backup.status", params: .object([:]), timeout: .seconds(15))
+            guard !Task.isCancelled, read == systemsRead else { return }
             let snap = OpenClawSystemsSupport.parseBackupStatus(bk)
             backups = snap.targets
             backupSchedules = snap.schedules
             storageLocations = snap.locations
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            if tab == .systems { errorMessage = OpenClawErrors.message(for: err) }
-        } catch {}
+        } catch {
+            guard !Task.isCancelled, read == systemsRead else { return }
+            backups = []
+            backupSchedules = []
+            storageLocations = []
+            if tab == .systems, !OpenClawErrors.isUnknownMethod(error) { errorMessage = OpenClawErrors.message(for: error) }
+        }
 
         // Fallback to `storage.locations.list` only if `backup.status.locations` was empty.
         if storageLocations.isEmpty,
            let locsRes = try? await client.openClawNativeRequest("storage.locations.list", params: .object([:]), timeout: .seconds(12)) {
+            guard !Task.isCancelled, read == systemsRead else { return }
             storageLocations = (locsRes["locations"]?.array ?? []).compactMap { l in
                 guard let name = RosterText.trimmed(l["name"]) else { return nil }
                 return OpenClawSystemsSupport.StorageLocation(
@@ -495,7 +536,8 @@ final class OpenClawSystemsWorktreesModel {
                 )
             }
         }
-        recordStatSamples()
+        guard !Task.isCancelled, read == systemsRead else { return }
+        recordStatSamples(includeNodes: nodeList != nil)
     }
 
     // MARK: Machines
@@ -583,14 +625,14 @@ final class OpenClawSystemsWorktreesModel {
         return machine.stats?.updatedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
     }
 
-    private func recordStatSamples() {
+    private func recordStatSamples(includeNodes: Bool) {
         let now = Date().timeIntervalSince1970 * 1000
         let all = machines
         let known = Set(all.map(\.id))
         statHistory = statHistory.filter { known.contains($0.key) }
         for machine in all {
-            guard let stats = machine.stats else { continue }
-            let at = machine.kind == .host ? now : (stats.updatedAtMs ?? now)
+            guard let stats = machine.stats, includeNodes || machine.kind != .node else { continue }
+            let at = sampledAt(machine).map { $0.timeIntervalSince1970 * 1000 } ?? now
             var samples = statHistory[machine.id] ?? []
             if let last = samples.last, at <= last.at { continue }
             samples.append(StatSample(at: at, load: stats.load1, memUsed: stats.memUsed, diskAvailable: stats.diskAvailable))
@@ -605,7 +647,7 @@ final class OpenClawSystemsWorktreesModel {
             let state = res["state"]?.string ?? "unknown"
             let fmt = ByteCountFormatter()
             fmt.countStyle = .file
-            let free = res["freeBytes"]?.double.map { fmt.string(fromByteCount: Int64($0)) }
+            let free = res["freeBytes"]?.double.flatMap { $0 >= 0 ? SafeInt.exact($0) : nil }.map { fmt.string(fromByteCount: Int64($0)) }
             let msg = RosterText.trimmed(res["message"])
             let summary = [state.uppercased(), free.map { "\($0) free" }, msg].compactMap { $0 }.joined(separator: " · ")
             probeResults[name] = summary
@@ -636,9 +678,10 @@ final class OpenClawSystemsWorktreesModel {
     // MARK: Workers & Crabbox
 
     func loadWorkersAndCrabbox() async {
-        await loadEnvironments()
-        await loadCrabboxImages()
+        async let inventory: Void = loadEnvironments()
+        async let images: Void = loadCrabboxImages()
         await loadCloudConfig()
+        _ = await (inventory, images)
     }
 
     /// `environments.list` alone: what the Pool view asks for again every 10 seconds.
@@ -648,6 +691,9 @@ final class OpenClawSystemsWorktreesModel {
                 "includeDesktopSetup": .bool(true),
                 "includePreparedDetails": .bool(true),
             ]), timeout: .seconds(15))
+            desktopSetupAvailable = false
+            desktopSetupEnabled = false
+            desktopSetupState = nil
             environments = (env["environments"]?.array ?? []).compactMap { e in
                 guard let id = e["id"]?.string else { return nil }
                 let type = e["type"]?.string ?? "local"
@@ -906,7 +952,11 @@ final class OpenClawSystemsWorktreesModel {
 
     func loadCloudConfig() async {
         guard isAdmin else { return }
-        guard let snap = try? await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12)) else { return }
+        guard let snap = try? await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12)) else {
+            configLoaded = false
+            if tab == .workers { errorMessage = "Couldn’t refresh worker settings. Editing is unavailable until they load." }
+            return
+        }
         let config = snap.effectiveConfig
         let cloud = config["cloudWorkers"]
         configProfiles = (cloud?["profiles"]?.object ?? [:]).compactMap { id, value -> ConfigProfile? in
@@ -1315,15 +1365,24 @@ final class OpenClawSystemsWorktreesModel {
 
     func searchRemoteProjects() async {
         let q = remoteSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        busy = true; errorMessage = nil; defer { busy = false }
+        guard !q.isEmpty, !busy else { return }
+        busy = true
+        remoteSearching = true
+        remoteSearchCompleted = nil
+        errorMessage = nil
+        defer {
+            remoteSearching = false
+            busy = false
+        }
         do {
             let res = try await client.openClawNativeRequest("projects.searchRemote", params: .object(["query": .string(q)]), timeout: .seconds(20))
+            guard !Task.isCancelled, q == remoteSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             if res["credential"]?.string == "missing" {
                 errorMessage = "GitHub remote search credential is not configured on this gateway."
                 remoteSearchResults = []
                 return
             }
+            remoteSearchCompleted = q
             remoteSearchResults = (res["projects"]?.array ?? []).compactMap { p in
                 guard let url = RosterText.trimmed(p["gitUrl"]) ?? RosterText.trimmed(p["cloneUrl"]) else { return nil }
                 return RemoteRepoItem(
@@ -1332,7 +1391,10 @@ final class OpenClawSystemsWorktreesModel {
                     description: RosterText.trimmed(p["description"])
                 )
             }
-        } catch { errorMessage = OpenClawErrors.message(for: error) }
+        } catch {
+            guard !Task.isCancelled, q == remoteSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            errorMessage = OpenClawErrors.message(for: error)
+        }
     }
 
     func removeProject(_ project: ProjectItem) async {
@@ -1410,10 +1472,15 @@ struct OpenClawSystemsWorktreesView: View {
 
     var body: some View {
         page
+            .onChange(of: model.tab) { _, _ in
+                model.noticeMessage = nil
+                model.errorMessage = nil
+                Task { await model.loadAll() }
+            }
             .onOpenClawEvents(client: model.client, matching: ["portal.changed", "node.hostStats", "node.presence"]) { ev in
                 if ev.name == "portal.changed" {
-                    await model.loadPortals()
-                } else {
+                    if model.tab == .portals { await model.loadPortals() }
+                } else if model.tab == .systems {
                     await model.loadSystemsAndBackups()
                 }
             }
@@ -1442,47 +1509,16 @@ struct OCSystemsFamilyHeader: View {
             OCNotice(notice, tone: .ok).accessibilityIdentifier("openclaw.systems.notice")
         }
         if let error = model.errorMessage {
-            OCNotice(error, tone: .bad).accessibilityIdentifier("openclaw.systems.error")
-        }
-    }
-}
-
-/// The head of a page in the family, as the web draws it: the title only in a wide pane (a phone has it in the bar),
-/// then the one grey sentence with "Learn more" in the accent at its end, never a separate button.
-struct OCSystemsPageLead: View {
-    var title: String
-    var subtitle: String
-    var learnMore: URL?
-    /// The title on a phone too: the page was opened under Systems' tabs, so the bar says "Systems".
-    var titled = false
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
-    private var sentence: AttributedString {
-        var text = AttributedString(subtitle)
-        if let learnMore {
-            var link = AttributedString("Learn more")
-            link.link = learnMore
-            link.foregroundColor = OCColor.accentText
-            text += AttributedString(" ") + link
-        }
-        return text
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: dp(4)) {
-            if sizeClass == .regular || titled {
-                Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .bold))
-                    .foregroundStyle(Color.hqLabel)
-                    .accessibilityAddTraits(.isHeader)
+            OCNotice(error, tone: .bad) {
+                Button("Refresh") { Task { await model.loadAll() } }
+                    .ocButton()
+                    .disabled(model.busy || model.loading)
             }
-            Text(sentence)
-                .font(Font.hq(.footnote))
-                .foregroundStyle(Color.hqLabel2)
-                .tint(OCColor.accentText)
-                .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("openclaw.systems.error")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        if model.firstLoad {
+            HQDelayedProgressView(label: "Loading \(model.tab.title.lowercased())…")
+        }
     }
 }
 
@@ -1549,14 +1585,14 @@ extension View {
     }
 
     static func bytes(_ value: Double?, style: ByteCountFormatter.CountStyle = .file) -> String {
-        guard let value else { return "?" }
-        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: style)
+        guard let value, value >= 0, let exact = SafeInt.exact(value) else { return "?" }
+        return ByteCountFormatter.string(fromByteCount: Int64(exact), countStyle: style)
     }
 
     /// "12m", "3h", "2d" from a span in milliseconds.
     static func span(_ ms: Double?) -> String? {
-        guard let ms, ms >= 0 else { return nil }
-        let minutes = Int(ms / 60_000)
+        guard let ms, ms.isFinite, ms >= 0 else { return nil }
+        let minutes = SafeInt.clamped((ms / 60_000).rounded(.down), min: 0)
         if minutes < 60 { return "\(max(minutes, 0))m" }
         if minutes < 60 * 48 { return "\(minutes / 60)h" }
         return "\(minutes / (60 * 24))d"

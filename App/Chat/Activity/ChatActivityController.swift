@@ -600,7 +600,7 @@ import UIKit
         let current = Dictionary(input.activity.subagents.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let before = Dictionary((previous?.subagents ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let changed = Set(current.keys).union(before.keys).filter { current[$0] != before[$0] }
-        let plan = HelperStatusRows.Plan(input)
+        let plan = input.streamingHelpers ?? HelperStatusRows.Plan(input)
         var oldInput = input
         oldInput.activity.subagents = previous?.subagents ?? []
         oldInput.activity.turnAnchor = previous?.turnAnchor
@@ -1078,12 +1078,18 @@ import UIKit
     func updateShelf(animated: Bool) {
         guard installed, let chat, let p = provider else { return }
         let a = p.activity
+        // A reply can finish before its helpers or commands. Count them even when the transcript already
+        // shows them inline and they won't get a separate shelf entry.
+        if let face = chat.titleAccessoryView as? HeadView, face.moodProfile == chat.session.profile {
+            face.chatHasLiveWork = chat.session.isRunning || (chat.session as? ChatExternalWork)?.externalWorking == true
+                || a.hasLiveSubagents || !backgroundTasks.isEmpty
+        }
         rememberHelpers(a)
         let hasHelpers = !a.subagents.isEmpty || !a.liveSubagents.isEmpty || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty
         var coveredHelpers: Set<String> = []
         if hasHelpers {
             let input = chat.input()
-            let plan = HelperStatusRows.Plan(input)
+            let plan = input.streamingHelpers ?? HelperStatusRows.Plan(input)
             trackedHelperAnchorRowIDs = plan.latestHelperAnchorRowIDs(messages: input.messages)
             let visible: Set<String>?
             if chat.view.window != nil {

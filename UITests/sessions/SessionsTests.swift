@@ -201,7 +201,16 @@ final class SessionsTests: XCTestCase {
         app.buttons["Move to Project"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Website"].firstMatch.waitForExistence(timeout: 5), "its submenu opens in place")
         app.buttons["Website"].firstMatch.tap()
+        confirmWebsiteMove(app)
         XCTAssertTrue(waitUntil(5) { self.rpc("session.workspace.move").contains { $0["session_key"] as? String == "s-garden" } })
+    }
+
+    @MainActor private func confirmWebsiteMove(_ app: XCUIApplication) {
+        let dialog = app.alerts["Move to Website?"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 6))
+        XCTAssertTrue(dialog.staticTexts.containing(NSPredicate(format: "label CONTAINS '/home/hermes/site'")).firstMatch.exists)
+        XCTAssertTrue(rpc("session.workspace.move").isEmpty)
+        dialog.buttons["Move Chat"].tap()
     }
 
     /// Move to Project › lists the profile's projects (read on open) and moves the chat (session.workspace.move).
@@ -216,6 +225,7 @@ final class SessionsTests: XCTestCase {
         XCTAssertTrue(app.buttons["New Project…"].firstMatch.exists)
         shot(app, "menu-move")
         app.buttons["Website"].firstMatch.tap()
+        confirmWebsiteMove(app)
         XCTAssertTrue(waitUntil(5) {
             self.rpc("session.workspace.move").contains { $0["cwd"] as? String == "/home/hermes/site" && $0["session_key"] as? String == "s-garden" }
         }, "moved into Website's folder")

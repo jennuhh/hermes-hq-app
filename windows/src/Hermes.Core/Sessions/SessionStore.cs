@@ -262,13 +262,41 @@ public sealed class SessionStore
     public async Task LoadProjectsAsync(bool force, int? perProjectLimit, IReadOnlyList<string>? pinnedIds, CancellationToken ct = default)
     {
         if (ProjectsUnsupported && !force) return;
-        var profiles = RowsListed().Select(r => r.Profile).Concat(BotOrder).Distinct().ToList();
-        var changed = false;
-        foreach (var profile in profiles)
+        var profiles = RowsListed().Select(r => r.Profile).Concat(BotOrder).Distinct()
+            .OrderByDescending(profile => profile == Selected?.Profile).ToList();
+        foreach (var batch in profiles.Chunk(3))
         {
             ct.ThrowIfCancellationRequested();
-            if (!force && _projectsReadAt.TryGetValue(profile, out var at) && DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(1)) continue;
-            _projectsReadAt[profile] = DateTimeOffset.UtcNow;
+            var due = new List<string>();
+            lock (_gate)
+            {
+                foreach (var profile in batch)
+                {
+                    if (!force && _projectsReadAt.TryGetValue(profile, out var at) && DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(1)) continue;
+                    _projectsReadAt[profile] = DateTimeOffset.UtcNow;
+                    due.Add(profile);
+                }
+            }
+            var answers = await Task.WhenAll(due.Select(ReadTree));
+            ct.ThrowIfCancellationRequested();
+            var changed = false;
+            lock (_gate)
+            {
+                foreach (var (profile, tree, unsupported) in answers)
+                {
+                    if (unsupported) ProjectsUnsupported = true;
+                    if (tree == null) continue;
+                    ProjectsByProfile[profile] = SessionProject.DecodeTree(tree);
+                    changed = true;
+                }
+            }
+            if (changed) Raise();
+            if (answers.Any(a => a.Unsupported)) break;
+        }
+
+        async Task<(string Profile, JsonNode? Tree, bool Unsupported)> ReadTree(string profile)
+        {
+            ct.ThrowIfCancellationRequested();
             try
             {
                 var p = new JsonObject { ["preview_limit"] = 3, ["profile"] = profile };
@@ -278,15 +306,10 @@ public sealed class SessionStore
                     if (pinnedIds is { Count: > 0 }) p["pinned_ids"] = new JsonArray([.. pinnedIds.Select(id => (JsonNode)JsonValue.Create(id)!)]);
                 }
                 var tree = await _gw.CallAsync("projects.tree", p, TimeSpan.FromSeconds(20), ct);
-                ct.ThrowIfCancellationRequested();
-                lock (_gate) ProjectsByProfile[profile] = SessionProject.DecodeTree(tree);
-                changed = true;
+                return (profile, tree, false);
             }
-            catch (GatewayException e) when (e.RpcCode == -32601) { ct.ThrowIfCancellationRequested(); ProjectsUnsupported = true; break; }
-            catch (GatewayException) { }
+            catch (GatewayException e) { return (profile, null, e.RpcCode == -32601); }
         }
-        ct.ThrowIfCancellationRequested();
-        if (changed) Raise();
     }
 
     /// [v1.0.0] Cursor-paged lanes/sessions for one project (`projects.project_sessions`).
@@ -497,12 +520,33 @@ public sealed class SessionStore
         lock (_gate) return SessionProjects.MenuEntries(ProjectsByProfile, BotOrder);
     }
 
+    /// Search across visible bots, independently of the current Sessions filter. A discovered folder only
+    /// becomes a project result after a chat has used it. A saved project is always a destination.
+    public List<SessionProjectEntry> SearchableProjects()
+    {
+        lock (_gate)
+        {
+            var visible = ProjectsByProfile.Where(pair => BotOrder.Contains(pair.Key)).ToDictionary();
+            var saved = visible.SelectMany(pair => pair.Value.Where(p => !p.IsAuto)
+                .Select(p => SessionProjects.KeyOf(p, pair.Key))).ToHashSet();
+            foreach (var row in _recents.Where(r => Listable(r) && r.Archived != true && visible.ContainsKey(r.Profile)))
+                saved.Add(SessionProjects.KeyOf(row.Cwd, row.Profile, visible));
+            return SessionProjects.Entries(visible, BotOrder).Where(e => saved.Contains(e.Key)).ToList();
+        }
+    }
+
     private string ChipKey => BotFilter ?? "*";
+
+    // Tree refreshes can replace a bot's list while the directory enumerates projects.
+    private Dictionary<string, List<SessionProject>> ProjectSnapshot()
+    {
+        lock (_gate) return ProjectsByProfile.ToDictionary(p => p.Key, p => p.Value.ToList());
+    }
 
     public SessionListInput Input(bool liveUnderProjects = true) => new()
     {
         Live = LiveSummaries(), Archived = ArchivedSummaries(), Prefs = Prefs, BotFilter = BotFilter,
-        ProjectsByProfile = ProjectsByProfile, Projects = ProjectEntries(),
+        ProjectsByProfile = ProjectSnapshot(), Projects = ProjectEntries(), VisibleBots = BotOrder.ToHashSet(),
         CollapsedGroups = Device.CollapsedGroups.GetValueOrDefault(ChipKey)?.ToHashSet() ?? [],
         OpenGroups = OpenGroups, ExpandedGroups = ExpandedGroups, KeepNew = KeepNew,
         BotNames = BotNames, StatusChip = StatusChip, LiveUnderProjects = liveUnderProjects,
@@ -510,12 +554,35 @@ public sealed class SessionStore
 
     public List<SessionGroup> Groups() => SessionListPipeline.Groups(Input());
 
-    public SessionFilterState FilterState() => new()
+    public SessionFilterState FilterState(SessionListInput? input = null)
     {
-        Prefs = Prefs, ShowBackgroundRuns = Device.ShowBackgroundRuns, BotFilter = BotFilter, Projects = ProjectEntries(),
-        BotCount = Math.Max(BotOrder.Count, LiveSummaries().Select(s => s.Profile).Distinct().Count()),
-        AnySpend = LiveSummaries().Any(s => s.Cost >= 0.01), HasUnread = LiveSummaries().Any(s => s.Unread),
-    };
+        var live = input?.Live ?? LiveSummaries();
+        return new()
+        {
+            Prefs = Prefs, ShowBackgroundRuns = Device.ShowBackgroundRuns, BotFilter = BotFilter, Projects = input?.Projects ?? ProjectEntries(),
+            BotCount = Math.Max(BotOrder.Count, live.Select(s => s.Profile).Distinct().Count()),
+            AnySpend = live.Any(s => s.Cost >= 0.01), HasUnread = live.Any(s => s.Unread),
+        };
+    }
+
+    private SessionGroupBy _groupBeforeProjects = SessionGroupBy.Date;
+
+    /// Selecting the current view again resets its scope and quick filter. Leave explicit menu filters alone.
+    public void SelectView(SessionPills view, string homeBot)
+    {
+        if (Prefs.Pills != view)
+        {
+            if (view == SessionPills.Projects) _groupBeforeProjects = Prefs.GroupBy;
+            var group = view == SessionPills.Projects ? SessionGroupBy.Project : _groupBeforeProjects;
+            ApplyFilter(new(SessionFilterActionKind.Group, group), homeBot);
+            return;
+        }
+        BotFilter = null;
+        StatusChip = null;
+        if (view == SessionPills.Projects) Prefs.ProjectFilter.Clear();
+        Persist();
+        Raise();
+    }
 
     /// A Filter & Sort pick; the store keeps the choices.
     public void ApplyFilter(SessionFilterAction action, string homeBot)
@@ -542,14 +609,29 @@ public sealed class SessionStore
     public void Changed_() => Raise();
 
     /// Search over the listed (and archived) chats: title, preview, owner; every word. Background runs too.
-    public List<SessionSummary> Search(string query)
+    public List<SessionSummary> Search(string query, SessionListInput? input = null, SessionFilterState? filter = null)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return [];
-        List<SessionSummary> pool;
-        lock (_gate) pool = _recents.Concat(_archived).Where(r => !SessionRules.IsBotChat(r)).Select(r => Summary(r, _archived.Contains(r))).ToList();
+        input ??= Input();
+        var projects = SessionFilterWords.EffectiveProjects(filter ?? FilterState(input));
+        // Search includes background runs and outgoing rows hidden by the list.
+        var pool = new List<SessionSummary>(input.Live.Count + input.Archived.Count);
+        pool.AddRange(input.Live);
+        pool.AddRange(input.Archived);
+        lock (_gate)
+        {
+            foreach (var r in _recents)
+                if ((!Listable(r) || r.Archived == true) && !SessionRules.IsBotChat(r)) pool.Add(Summary(r));
+            foreach (var r in _archived)
+                if (!Listable(r) && !SessionRules.IsBotChat(r)) pool.Add(Summary(r, true));
+        }
         return SessionListPipeline.Sort(pool.Where(s =>
         {
+            if (SessionListPipeline.IsHiddenTileChat(s) || (BotFilter != null && s.Profile != BotFilter)) return false;
+            if (Prefs.StatusFilter.Count > 0 && !Prefs.StatusFilter.Contains(s.Status)) return false;
+            if (projects.Count > 0 && !projects.Contains(SessionProjects.KeyOf(s.Cwd, s.Profile, ProjectsByProfile))) return false;
+            if (StatusChip is { } chip && !SessionListPipeline.Matches(chip, s, KeepNew)) return false;
             var hay = string.Join('\n', s.Title, s.Preview ?? "", SessionRules.OwnerName(s.Profile, BotNames));
             return words.All(w => hay.Contains(w, StringComparison.CurrentCultureIgnoreCase));
         }), SessionSortBy.Updated);
@@ -716,9 +798,19 @@ public sealed class SessionStore
         lock (_gate) return ProjectsByProfile.TryGetValue(s.Profile, out var list) ? list.Where(p => !p.IsAuto).ToList() : [];
     }
 
-    /// Move to Project: `session.workspace.move {cwd, session_key, profile}`; the row takes the new folder.
-    public async Task MoveAsync(SessionSummary s, SessionProject project)
+    /// Ask after any folder creation so the dialog shows the gateway's resolved destination.
+    public async Task MoveAsync(SessionSummary s, SessionProject project, Func<string, string, Task<bool>> confirm)
     {
+        RefuseWhenReadOnly();
+        if (Row(s.Profile, s.Id) is { } row) s = Summary(row);
+        var from = string.IsNullOrWhiteSpace(s.Cwd) ? "Home" : s.Cwd;
+        var bot = SessionRules.OwnerName(s.Profile, BotNames);
+        var message = $"From {from}\nTo {project.Root}\n\n{bot} will use the new folder for future work. " +
+            "The chat keeps its history and existing files stay where they are.";
+        if (s.IsRunning || s.Status == SessionStatus.Working)
+            message += "\n\nWork already running may still use the original folder.";
+        if (!await confirm($"Move to {project.Label}?", message)) return;
+
         RefuseWhenReadOnly();
         var answer = await _gw.CallAsync("session.workspace.move", new JsonObject
         { ["cwd"] = project.Root, ["session_key"] = s.Id, ["profile"] = s.Profile }, TimeSpan.FromSeconds(30));

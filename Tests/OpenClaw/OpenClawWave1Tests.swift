@@ -511,12 +511,14 @@ struct OpenClawWave1Tests {
         #expect(readyCount.value >= 1)
         #expect(server.seenAuthTokens.first == "bootstrap:bt-stale")
 
+        let selfDeviceId = try OpenClawDeviceIdentity(privateKeyData: creds.devicePrivateKey).deviceId
+
         // 1. Rotate non-operator (node) token -> must NOT persist or overwrite operator token
-        _ = try await conn.request("device.token.rotate", params: JSONValue.object(["role": .string("node")]), timeout: .seconds(5))
+        _ = try await conn.request("device.token.rotate", params: JSONValue.object(["deviceId": .string(selfDeviceId), "role": .string("node")]), timeout: .seconds(5))
         #expect(persistedTokens.value.isEmpty)
 
         // 2. Rotate self operator token -> server sends reply and immediately closes socket
-        let res = try await conn.request("device.token.rotate", params: JSONValue.object(["role": .string("operator")]), timeout: .seconds(5))
+        let res = try await conn.request("device.token.rotate", params: JSONValue.object(["deviceId": .string(selfDeviceId), "role": .string("operator")]), timeout: .seconds(5))
         #expect(res["token"]?.string == "tok-new")
         #expect(persistedTokens.value == ["tok-new"])
 

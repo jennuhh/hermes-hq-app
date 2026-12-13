@@ -14,8 +14,8 @@ struct BotAvatar: View {
     var tile = false
     /// The working arc round the face: a pinned tile only (a row rings the whole row).
     var faceArc = false
-    /// The unread dot on the face's corner (rows and pinned tiles; not Bot Info's header).
-    var presence = true
+    /// Only an isolated face (the Mac rail) needs its own unread dot. A row or tile marks the name instead.
+    var presence = false
     /// [working-ring] Theme › Working Ring (owner 2026-11-15: where the ring was all that said a bot works, say it).
     @AppStorage(WorkingRing.key) private var ringOn = false   // [ring-off-default]
 
@@ -83,7 +83,7 @@ struct BotAvatar: View {
 }
 
 /// [heads] Unread: a small round dot on the face's corner (the dot-matrix head's presence badge), white on a dark
-/// page and black on a light one, with the other badges' 2 pt page-colour ring. The row's unread circle stays.
+/// page and black on a light one, with the other badges' 2 pt page-colour ring. Rows and tiles draw their own mark instead.
 struct PresenceDot: View {
     var height: CGFloat
     @Environment(\.hqBadgeRing) private var ring
@@ -368,7 +368,7 @@ struct BotRowView: View {
     var muted = false
     /// [all-gateways] Optional gateway account id for multi-gateway avatar/mood scoping.
     var accountId: String? = nil
-    /// [all-gateways] Optional gateway title shown as "Bot · Gateway" in global sections (Pinned, Search).
+    /// [all-gateways] Optional qualifier for global sections and names shared across gateways.
     var gatewayTag: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var rawPreviewLine: CGFloat = 20
@@ -387,8 +387,32 @@ struct BotRowView: View {
         if Theme.isDesktop && !large { desktopBody } else { iosBody }   // [desktoplook2]
     }
 
-    private var displayTitle: String {
-        GatewayDisambiguation.label(name: bot.name, gateway: gatewayTag, multipleGateways: gatewayTag != nil)
+    /// Preserve both ends of long names. Keep the gateway separate so a long name cannot push it off screen.
+    @ViewBuilder private func identity(_ style: Font.TextStyle) -> some View {
+        let name = Text(bot.name)
+            .font(Font.hq(style, weight: nameWeight))
+            .foregroundStyle(Color.hqLabel)
+            .lineLimit(large ? nil : 1)
+            .truncationMode(.middle)
+        if let gatewayTag, !gatewayTag.isEmpty {
+            let gateway = Text(gatewayTag)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(large ? nil : 1)
+                .truncationMode(.middle)
+            if large {
+                VStack(alignment: .leading, spacing: dp(2)) { name; gateway }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: dp(4)) {
+                    name
+                    Text("·").foregroundStyle(Color.hqLabel2)
+                    // Both labels can yield space in a narrow pane, even at the largest Mac UI scale.
+                    gateway.frame(maxWidth: HQFont.scaled(96), alignment: .leading)
+                }
+            }
+        } else {
+            name
+        }
     }
 
     /// [desktoplook2] The desktop roster's row (phone-ui-desktop.css:193-203, 272-276): a 32 pt face, the name and its
@@ -401,10 +425,7 @@ struct BotRowView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                            Text(displayTitle)
-                                .font(Font.hq(DesktopRows.titleStyle, weight: nameWeight))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(1)
+                            identity(DesktopRows.titleStyle)
                             if bot.hidden {
                                 Image(systemName: "eye.slash").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
                             }
@@ -435,7 +456,7 @@ struct BotRowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(BotList.accessibilityLabel(bot, time: time, muted: muted, mute: muteForVoiceOver))
+            .accessibilityLabel(BotList.accessibilityLabel(bot, time: time, muted: muted, mute: muteForVoiceOver, gatewayTag: gatewayTag))
             .accessibilityAddTraits(.isButton)
             .botAccessibilityActions(actions.moves)
         }
@@ -469,7 +490,7 @@ struct BotRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(BotList.accessibilityLabel(bot, time: time, muted: muted, mute: muteForVoiceOver))
+            .accessibilityLabel(BotList.accessibilityLabel(bot, time: time, muted: muted, mute: muteForVoiceOver, gatewayTag: gatewayTag))
             .accessibilityAddTraits(.isButton)
             .botAccessibilityActions(actions.moves)
         }
@@ -480,10 +501,7 @@ struct BotRowView: View {
     private var topLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                Text(displayTitle)
-                    .font(Font.hq(Density.compact ? .callout : .body, weight: nameWeight))
-                    .foregroundStyle(Color.hqLabel)
-                    .lineLimit(large ? nil : 1)
+                identity(Density.compact ? .callout : .body)
                 if bot.hidden {
                     Image(systemName: "eye.slash")
                         .font(Font.hqSystem(size: min(glyph, 26)))
@@ -507,7 +525,7 @@ struct BotRowView: View {
     /// The preview with its lead ("Draft:", "From Inbox:") in the label colour (spec 02 §6.4 item 4; verify round 3).
     /// `style`: the style the line is set in (its lead is that font at a weight, `Text.hqWeight`).
     private func previewText(_ line: (text: String, tone: BotList.Tone), in style: Font.TextStyle) -> Text {
-        guard line.tone == .secondary, !bot.waking, let prefix = bot.previewPrefix, line.text.hasPrefix(prefix + " ") else { return Text(line.text) }
+        guard BotList.rowStatus(bot) == .idle, let prefix = bot.previewPrefix, line.text.hasPrefix(prefix + " ") else { return Text(line.text) }
         let rest = String(line.text.dropFirst(prefix.count))
         // [botslist] "Not Delivered:" is red and semibold, as the Sessions row draws it (parity §3 L189).
         if prefix == RosterPreview.notDeliveredPrefix {
@@ -590,6 +608,7 @@ struct PinnedTileView: View {
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.center)
                         .lineLimit(DeviceWord.isMac ? 1 : (gatewayTag == nil ? 2 : 1))
+                        .truncationMode(.middle)
                         .minimumScaleFactor(DeviceWord.isMac ? 0.82 : 1)
                     if muted {
                         Image(systemName: "bell.slash.fill")
@@ -606,8 +625,9 @@ struct PinnedTileView: View {
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                         .allowsTightening(true)
-                        .minimumScaleFactor(DeviceWord.isMac ? 0.72 : 0.85)
+                        .minimumScaleFactor(DeviceWord.isMac ? 1 : 0.85)
                 }
             }
         }
@@ -616,7 +636,7 @@ struct PinnedTileView: View {
         .frame(maxWidth: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(BotList.accessibilityLabel(bot, time: "", muted: muted, mute: muted ? BotMuteCenter.shared.mute(of: bot.id) : nil))
+        .accessibilityLabel(BotList.accessibilityLabel(bot, time: "", muted: muted, mute: muted ? BotMuteCenter.shared.mute(of: bot.id) : nil, gatewayTag: gatewayTag))
         .accessibilityAddTraits(.isButton)
         .botAccessibilityActions(moves)
     }

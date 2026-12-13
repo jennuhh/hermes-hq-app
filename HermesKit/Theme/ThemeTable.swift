@@ -8,6 +8,8 @@ nonisolated enum ThemeTable {
     private struct Storage {
         var generation = 0
         var current = ThemeResolver.resolve(.default)
+        /// Computed once per theme change. The transcript reads this for every row and text layout.
+        var layoutTag = ""
         /// The last few generations: a view that still carries an older trait resolves to its own set until it is
         /// told the new number. Anything older resolves to the current set.
         var recent: [Int: ThemeSet] = [:]
@@ -142,9 +144,11 @@ nonisolated enum ThemeTable {
 
     /// Registers `set` as the current theme; returns its generation number.
     @discardableResult static func install(_ set: ThemeSet) -> Int {
-        lock.withLock { storage in
+        let tag = makeLayoutTag(set.state)
+        return lock.withLock { storage in
             storage.generation += 1
             storage.current = set
+            storage.layoutTag = tag
             storage.desktopLook = set.state.desktopLook
             storage.bubbleCorners = set.state.appliedBubbleCorners
             storage.desktopRadius = set.state.desktopRadius
@@ -193,11 +197,19 @@ nonisolated enum ThemeTable {
         }
     }
 
-    /// Appended to layout cache keys: empty for the standard look, so those keys are what they always were.
+    /// Use the same signature as Theme.reload. Even at the default scale and corners, a Native skin can
+    /// change the chat's typeface or link underlines, and plain replies change the space available for text.
+    private static let defaultLayout = ThemeState.default.layoutSignature
+    private static func makeLayoutTag(_ state: ThemeState) -> String {
+        let signature = state.layoutSignature
+        return signature == defaultLayout ? "" : "#look\(signature)"
+    }
+
     static var layoutTag: String {
-        let state = current.state
-        let standard = !state.desktopLook && state.scale == 1 && state.bubbleCorners == ThemeState.defaultBubbleCorners
-        return standard ? "" : "#look\(state.layoutSignature)"
+        #if DEBUG
+        if let testSet { return makeLayoutTag(testSet.state) }
+        #endif
+        return lock.withLock { $0.layoutTag }
     }
 
     static var retained: Int { lock.withLock { $0.recent.count } }

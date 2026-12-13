@@ -65,6 +65,7 @@ public static class TranscriptFeature
         ctx.Shelf.Children.Add(shelf.View);
         HermesHQ.Features.Bots.ChatRowsWorking.Watch(ctx);   // [WIN-EXTERNAL-SURFACES] Working… on the Bots/Sessions rows
         ctx.Inspector.Content = inspector.View;
+        ctx.Closed += inspector.Dispose;
         // [WIN-THINKING-STEP] The thinking row names the running step; a click shows the turn's steps.
         var thinking = ThinkingRowView.Attach(ctx, () =>
         {
@@ -129,6 +130,7 @@ public static class TranscriptFeature
                 Content = new FontIcon { Glyph = "\uE712", FontSize = 12 },
                 Padding = new Thickness(6, 2, 6, 2),
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(manage, "Pinned Messages");
             ToolTipService.SetToolTip(manage, "Pinned Messages");
             var flyout = new MenuFlyout();
             foreach (var p in pins)
@@ -236,6 +238,7 @@ public static class TranscriptFeature
             });
         }
 
+        string? previousDelta = null;
         void OnEvent(Hermes.Core.Rpc.RpcEvent e)
         {
             lock (store)
@@ -243,6 +246,9 @@ public static class TranscriptFeature
                 if (store.RuntimeId == null && session.RuntimeId is { } rid) store.Bind(rid, session.StoredId, session.Profile);
                 store.Apply(e);
             }
+            var delta = e.Type is "message.delta" or "reasoning.delta" ? e.Type : null;
+            if (delta != null && delta == previousDelta) return;
+            previousDelta = delta;
             lock (times)
             {
                 var messages = session.Messages;

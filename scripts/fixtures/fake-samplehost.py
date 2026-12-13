@@ -210,6 +210,8 @@ def route(method, path, query, body, headers=None):
     if method == 'GET' and path == '/v2/phone_numbers':
         return 200, {'data': [dict(state['number'])],
                      'meta': {'total_pages': 1, 'total_results': 1, 'page_number': 1, 'page_size': 250}}
+    if method == 'GET' and path == '/v2/phone_numbers/' + state['number']['id']:
+        return 200, {'data': dict(state['number'])}
     if method == 'PATCH' and path == '/v2/phone_numbers/' + state['number']['id']:
         cid = (body or {}).get('connection_id') or ''
         state['number']['connection_id'] = cid
@@ -308,6 +310,7 @@ def route(method, path, query, body, headers=None):
                 return error(422, '90000', 'Busy', 'A simulated call is already going.')
             assistant = (body or {}).get('assistant') or {}
             state['dials'].append({'to': (body or {}).get('to'), 'greeting': assistant.get('greeting'),
+                                   'shared_context': 'Recent chat context for background' in (assistant.get('instructions') or ''),
                                    'leaves_message': 'leave one short friendly message' in (assistant.get('instructions') or '')})
             suffix = '' if not calls else '-%d' % (len(calls) + 1)
             call = {'id': CALL + suffix, 'leg': LEG + suffix, 'session': 'session-sim' + suffix,

@@ -66,7 +66,7 @@ struct OpenClawConfigNodeEditor: View {
 
     private var wide: Bool { sizeClass == .regular }
     private var dotPath: String { path.joined(separator: ".") }
-    private var canWrite: Bool { model.isAdmin && model.valid && !model.saving }
+    private var canWrite: Bool { model.canWriteForm }
 
     private var sectionSchema: JSONValue { Self.schema(at: path, in: model) }
 
@@ -179,6 +179,9 @@ struct OpenClawConfigNodeEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
             header
+            if showsErrors && model.isDirty {
+                OCNotice("Save or discard your raw edits before changing settings here.", tone: .warn)
+            }
             if showsErrors, let err = model.errorMessage {
                 OCNotice(err, tone: .bad)
             }
@@ -206,7 +209,7 @@ struct OpenClawConfigNodeEditor: View {
             HStack(alignment: .center, spacing: dp(8)) {
                 OCLabel(sectionTitle)
                 Spacer(minLength: 0)
-                if wide {
+                if wide && (canWrite || model.saving) {
                     OCHint(model.saving ? "Saving…" : "Changes save as you make them")
                 }
                 if path.first == "env" { envPeekButton }
@@ -279,7 +282,7 @@ struct OpenClawConfigNodeEditor: View {
                 }
             }
             .ocButton(.danger)
-            .disabled(model.saving)
+            .disabled(!canWrite)
             .frame(maxWidth: .infinity, alignment: wide ? .trailing : .center)
         }
     }

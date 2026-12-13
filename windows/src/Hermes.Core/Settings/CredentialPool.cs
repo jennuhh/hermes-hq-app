@@ -232,6 +232,8 @@ public static class CredentialPoolSupport
     public static string OAuthAddCommand(string providerId, string? label = null)
     {
         var key = PoolKey(providerId);
+        if (!OAuthCapableProviders.Contains(key))
+            throw new ArgumentException($"Provider '{providerId}' does not support OAuth sign-in.", nameof(providerId));
         var cmd = $"hermes auth add {key} --type oauth";
         var safe = SanitizeLabel(label ?? "");
         if (safe.Length > 0)

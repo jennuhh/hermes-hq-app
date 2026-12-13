@@ -207,6 +207,70 @@ enum DesktopLookTourHooks {
                 try? await Task.sleep(for: .seconds(1))
                 await root.pages?.debugTiles(root: root)
             }
+        case "artifacts":   // More › Artifacts
+            Task { @MainActor in
+                for _ in 0..<40 where root.pages?.more == nil { try? await Task.sleep(for: .seconds(0.5)) }
+                root.select(.more)
+                guard let pages = root.pages, let nav = pages.more?.navigationController else { return }
+                nav.pushViewController(pages.makeArtifacts(), animated: false)
+            }
+        case "artifact-html":   // Opened HTML artifact with the bottom Ask bar
+            let openHTML: (UIViewController) -> Void = { host in
+                let url = FileManager.default.temporaryDirectory.appending(path: "sales-overview.html")
+                let rows = (1...12).map { "<tr><td style='padding:8px 0;border-bottom:1px solid rgba(128,128,128,.2)'>Week \($0)</td><td style='text-align:right;font-variant-numeric:tabular-nums'>$\(1200 + $0 * 137)</td><td style='text-align:right;color:#2a9d5b;font-weight:600'>+\($0 % 7 + 2)%</td></tr>" }.joined()
+                let html = """
+                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Revenue</title></head>
+                <body style="font-family:-apple-system,sans-serif;margin:16px;background:var(--bg,#14161a);color:var(--fg,#f2f4f8)">
+                <h1 style="font-size:22px;margin:0 0 12px">Weekly Revenue</h1>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
+                  <div style="padding:12px;border-radius:12px;background:rgba(128,128,128,.14)"><div style="font-size:12px;opacity:.7">MRR</div><div style="font-size:22px;font-weight:700">$48.2K</div></div>
+                  <div style="padding:12px;border-radius:12px;background:rgba(128,128,128,.14)"><div style="font-size:12px;opacity:.7">Growth</div><div style="font-size:22px;font-weight:700;color:#2a9d5b">+14.8%</div></div>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:15px">\(rows)</table>
+                </body></html>
+                """
+                try? html.write(to: url, atomically: true, encoding: .utf8)
+                let bot = services.bots.first?.name ?? "Otto"
+                let src = HTMLPageSheet.Source(
+                    path: "reports/sales-overview.html",
+                    context: MediaContext(accountId: services.account?.id ?? "tour", profile: services.bots.first?.id ?? "default", storedSessionId: "tour"),
+                    send: nil,
+                    botName: bot,
+                    comment: { _, _ in }
+                )
+                HTMLPageSheet.present(url, source: src, title: "Weekly Revenue", from: host)
+            }
+            after(0.8) { openHTML(root) }
+        case "artifact-md":   // Opened Markdown artifact with Preview | Source and bottom Ask bar
+            root.select(.more)
+            after(0.8) {
+                guard let nav = root.selectedViewController as? UINavigationController else { return }
+                let md = """
+                ---
+                author: Otto
+                status: Draft
+                ---
+
+                # Launch Checklist
+
+                Everything needed before shipping the next release.
+
+                ## Key Changes
+                - Adapt Artifacts and Tiles to respect the **iPhone Duo** front-screen safe area column
+                - Add an inline **Ask bar** inside opened HTML and Markdown artifacts
+                - Yield right-swipe-to-reply to navigation Back swipe inside a 72 pt leading dead zone
+                - Drain `LiveWordsMic` before settling dictation words and auto-recover on route changes
+
+                ```swift
+                let usableWidth = view.bounds.width - safe.left - safe.right
+                ```
+                """
+                let viewer = ArtifactTextViewController(title: "launch-checklist.md", markdown: true, language: nil) { md }
+                viewer.askBotName = services.bots.first?.name ?? "Otto"
+                viewer.askFilePath = "docs/launch-checklist.md"
+                viewer.askHandler = { _, _ in }
+                nav.pushViewController(viewer, animated: false)
+            }
         case "passwords":   // [passwords-page] More › Passwords
             root.select(.more)
             after(0.8) {

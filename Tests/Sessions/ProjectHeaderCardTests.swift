@@ -9,6 +9,28 @@ import UIKit
 @testable import HermesHQNative
 
 @MainActor @Suite struct ProjectHeaderCardTests {
+    @Test func desktopSearchLeavesNewChatAtTheProjectEdge() async {
+        let item = UINavigationItem()
+        let compose = UIBarButtonItem()
+        compose.accessibilityIdentifier = "sessions.compose"
+        let search = UIBarButtonItem()
+        search.accessibilityIdentifier = "sessions.search"
+        let filter = UIBarButtonItem()
+        item.rightBarButtonItems = [compose, filter, search]
+        DesktopBars.searchToEdge(item)
+        // The bar applies the order after UIKit has finished the current layout pass.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(item.rightBarButtonItems == [compose, search, filter])
+
+        let add = UIBarButtonItem()
+        add.accessibilityIdentifier = "bots.add"
+        search.accessibilityIdentifier = "bots.search"
+        item.rightBarButtonItems = [add, search]
+        DesktopBars.searchToEdge(item)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(item.rightBarButtonItems == [search, add])
+    }
+
     /// WCAG relative luminance.
     private static func luminance(_ c: RGBA) -> Double {
         func channel(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }

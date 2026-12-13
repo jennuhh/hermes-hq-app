@@ -106,12 +106,29 @@ final class JobsStore {
     @ObservationIgnored var blueprintsReadAt: [String: Date] = [:]
     /// Counts `cron.changed` events: a job page re-reads its runs on each (§6.4).
     private(set) var changeTick = 0
+    private var acknowledgments: [String: Int] = [:]
+    @ObservationIgnored private var lastEvent: ContinuousClock.Instant?
+    @ObservationIgnored private var detailRequests: [String: UUID] = [:]
+
+    /// Capability alone does not prove delivery on this connection.
+    var eventsHealthy: Bool {
+        changeEvents && lastEvent.map { $0.duration(to: .now) < timing.backstopWithoutEvents } == true
+    }
+
+    func detailRevision(_ key: String) -> Int { changeTick &+ (acknowledgments[key] ?? 0) }
+
+    func acknowledge(_ key: String) {
+        detailRequests[key] = nil
+        acknowledgments[key, default: 0] &+= 1
+    }
     /// Bumped by every list read that landed (a job page notices its job left the list, audit 863).
     private(set) var listReads = 0
     /// Jobs this app deleted (their page closes itself; a list read without them is no news).
     @ObservationIgnored private(set) var deletedHere: Set<String> = []
     /// [jobs-badge] What the Jobs list has shown under Needs Attention (`JobsBadge.mark`), for the tab's "When Seen" count.
     private(set) var attentionSeen: Set<String> = []
+    /// One explicitly dismissed run per profile and job, independent of the automatic "When Seen" badge.
+    private(set) var dismissedFailures: [String: String] = [:]
     /// At most this many jobs are kept on disk per scope (D-J10); the rest arrive with the network.
     nonisolated static let cachedJobsLimit = 500
     /// [offline] §6.7: list reads run one at a time, none while the app is away, one catch-up on return.
@@ -130,6 +147,7 @@ final class JobsStore {
                                   action: { [weak self] in await self?.refresh(background: true) })
         flight = ReadFlight(isActive: { [weak self] in self?.appActive ?? false }, label: "jobs") { [weak self] in await self?.performRefresh() }
         attentionSeen = Set(UserDefaults.standard.stringArray(forKey: JobsBadge.seenKey(account)) ?? [])
+        dismissedFailures = UserDefaults.standard.dictionary(forKey: JobsBadge.dismissedKey(account)) as? [String: String] ?? [:]
         paintFromCache()
     }
 
@@ -183,7 +201,7 @@ final class JobsStore {
         Task { await performRefresh() }
     }
 
-    /// Jobs (list or detail) on screen: read now when the list is over 30 s old (or never read). The backstop runs off
+    /// On return allow 30 s of cache with confirmed events, 3 s without. The backstop runs off
     /// screen too (the tab's spinner has to clear when the work ends).
     func setVisible(_ shown: Bool) {
         guard shown else {
@@ -192,7 +210,9 @@ final class JobsStore {
             armDueRead()
             return
         }
-        if !throttle.dirty, lastRead.map({ Date().timeIntervalSince($0) > 30 }) ?? true { Task { await refresh() } }
+        if !throttle.dirty, lastRead.map({ Date().timeIntervalSince($0) > (eventsHealthy ? 30 : 3) }) ?? true {
+            Task { await refresh() }
+        }
         throttle.pump()
         startBackstop()
         armDueRead()
@@ -221,11 +241,18 @@ final class JobsStore {
     }
 
     /// `cron.changed`: read soon (2 s apart), Jobs on screen or not; while the app is away, once on return.
-    func cronChanged() { changeTick += 1; throttle.mark() }
+    func cronChanged() {
+        lastEvent = .now
+        changeTick &+= 1
+        throttle.mark()
+    }
 
     /// `gateway.ready` after a (re)connect.
     func gatewayReady(changeEvents: Bool) {
         self.changeEvents = changeEvents
+        detailRequests.removeAll()
+        lastEvent = nil
+        changeTick &+= 1
         botWorkingMissing = false   // the add-on may have been updated (that takes a restart)
         startBackstop()
         // [phone-logs] The list is a REST read, not the socket's: one that started a moment ago (the return's) is
@@ -243,17 +270,23 @@ final class JobsStore {
         guard appActive else { return }
         // A run that dies before Hermes marks the job writes no jobs.json, so no `cron.changed` says it ended.
         let gap = Self.backstopGap(changeEvents: changeEvents, runOut: runOut, onScreen: showing > 0, timing: timing)
+        let probe = showing > 0 ? min(gap, timing.backstopWithoutEvents) : gap
         backstopTask = Task { [weak self] in
+            var deadline = ContinuousClock.now + gap
             while !Task.isCancelled {
                 // [offline] §6.9: stretched in Low Power Mode or when the phone is hot; re-armed on a power change.
-                await PowerPolls.wait(gap, floor: .zero)
+                // While visible, check for silence without issuing extra reads on healthy streams.
+                await PowerPolls.wait(probe, floor: .zero)
                 guard !Task.isCancelled, let self, self.appActive else { return }
+                if probe < gap, self.eventsHealthy, ContinuousClock.now < deadline { continue }
                 await self.refresh(background: true)
+                deadline = .now + gap
             }
         }
     }
 
     func stop() {
+        detailRequests.removeAll()
         backstopTask?.cancel()
         dueTask?.cancel()
         throttle.cancel()
@@ -296,6 +329,7 @@ final class JobsStore {
                 botWorkingFailed = true
             }
             setJobs(list)
+            pruneDismissals()
             let out = jobs.contains(where: JobWords.workIsOut)
             if out != runOut {
                 AppLog.trace("pages", "jobs scope \(scope): work-is-out \(runOut) -> \(out), backstop re-armed")
@@ -391,12 +425,19 @@ final class JobsStore {
 
     /// One job, fresh (nil when the gateway no longer has it: the caller pops with "Job Removed").
     func reload(_ job: CronJob) async -> CronJob?? {
+        let request = UUID()
+        detailRequests[job.key] = request
+        defer { if detailRequests[job.key] == request { detailRequests[job.key] = nil } }
         do {
             let json = try await PagesREST.json(client, "GET", CronRunOnce.jobPath(job.id), query: [URLQueryItem(name: "profile", value: job.owner)])
-            guard let fresh = CronJob(json: json) else { return .some(nil) }
+            guard !Task.isCancelled, detailRequests[job.key] == request else { return nil }
+            guard var fresh = CronJob(json: json) else { return .some(nil) }
+            if fresh.profile == nil { fresh.profile = job.profile }
+            guard fresh.key == job.key else { return nil }
             replace(fresh)
             return .some(fresh)
         } catch {
+            guard !Task.isCancelled, detailRequests[job.key] == request else { return nil }
             if PagesREST.status(error) == 404 {
                 remove(job.key)
                 onJobRemoved?(job.key)
@@ -488,16 +529,50 @@ final class JobsStore {
     /// How many of the scope's jobs show Running (the row's rule): the Jobs tab's spinner.
     var workingCount: Int { jobs.count(where: { showsRunning($0) || JobWords.isRunning($0) }) }
 
+    func attention(_ job: CronJob, now: Date = Date()) -> JobAttention {
+        JobAttention(job, now: now, dismissedFailures: dismissedFailures)
+    }
+
+    /// A local preference, also available offline and on read-only gateways. Only apply to the runs the
+    /// person saw, even if a refresh finished with a newer failure while the confirmation was open.
+    func setFailuresDismissed(_ dismiss: Bool, for failures: [JobFailure]) {
+        let selected = Dictionary(failures.map { ($0.key, $0.run) }, uniquingKeysWith: { first, _ in first })
+        var next = dismissedFailures
+        for job in jobs where selected[job.key] != nil && !showsRunning(job) {
+            guard let failure = attention(job).failure, selected[job.key] == failure.run else { continue }
+            next[failure.key] = dismiss ? failure.run : nil
+        }
+        guard next != dismissedFailures else { return }
+        saveDismissals(next)
+        onChange?()
+    }
+
+    /// Only a fresh list can retire old marks. A cache can be truncated and a bot's list omits other bots.
+    private func pruneDismissals() {
+        guard !dismissedFailures.isEmpty else { return }
+        var next = scope == "all" ? [:] : dismissedFailures
+        for job in jobs where dismissedFailures[job.key] != nil {
+            let previous = dismissedFailures[job.key]
+            next[job.key] = JobWords.hasFailedResult(job) && JobFailure(job).run == previous ? previous : nil
+        }
+        if next != dismissedFailures { saveDismissals(next) }
+    }
+
+    private func saveDismissals(_ next: [String: String]) {
+        dismissedFailures = next
+        UserDefaults.standard.set(next, forKey: JobsBadge.dismissedKey(account))
+    }
+
     /// [jobs-badge] The Jobs tab's count: the scope's jobs under Needs Attention, or with "When Seen" those the list
     /// hasn't shown yet (`JobsBadge`).
     func attentionCount(clear: JobsBadgeClear, now: Date = Date()) -> Int {
-        JobsBadge.count(jobs, now: now, clear: clear, seen: attentionSeen)
+        JobsBadge.count(jobs, now: now, clear: clear, seen: attentionSeen, dismissedFailures: dismissedFailures)
     }
 
     /// [jobs-badge] The Jobs list is on screen: what is under Needs Attention now has been seen. Kept on this device
     /// per account, the newest `JobsBadge.seenLimit`.
     func markAttentionSeen(now: Date = Date()) {
-        let fresh = JobsBadge.marks(jobs, now: now).subtracting(attentionSeen).sorted()
+        let fresh = JobsBadge.marks(jobs, now: now, dismissedFailures: dismissedFailures).subtracting(attentionSeen).sorted()
         guard !fresh.isEmpty else { return }
         var order = (UserDefaults.standard.stringArray(forKey: JobsBadge.seenKey(account)) ?? []).filter { attentionSeen.contains($0) }
         order.append(contentsOf: fresh)
@@ -535,6 +610,7 @@ final class JobsStore {
     }
 
     func remove(_ key: String) {
+        detailRequests[key] = nil
         jobs.removeAll { $0.key == key }
         onChange?()
     }
@@ -551,9 +627,10 @@ final class JobsStore {
         do {
             let json = try await PagesREST.json(client, "POST", CronRunOnce.jobPath(job.id) + (pause ? "/pause" : "/resume"),
                                                 query: [URLQueryItem(name: "profile", value: job.owner)])
+            acknowledge(job.key)
+            supersedeListRead()
             if var fresh = CronJob(json: json) {
                 if fresh.profile == nil { fresh.profile = job.profile }
-                supersedeListRead()   // [jobs]
                 replace(fresh)
             }
             Task { await refresh() }
@@ -614,9 +691,10 @@ final class JobsStore {
         let start = ContinuousClock.now
         do {
             let answer = try await CronRunOnce.run(client: client, jobId: job.id, profile: job.owner, timeout: timing.runTimeout)
+            acknowledge(job.key)
+            supersedeListRead()
             if var fresh = answer {
                 if fresh.profile == nil { fresh.profile = job.profile }
-                supersedeListRead()   // [jobs]
                 replace(fresh)
             }
             Task { await refresh() }
@@ -686,5 +764,6 @@ final class JobsStore {
         botWorking = [:]
         hasList = false
         attentionSeen = []   // [jobs-badge] its stored copy goes with the page's other choices (`PagesTabs.forgetDefaults`)
+        dismissedFailures = [:]
     }
 }

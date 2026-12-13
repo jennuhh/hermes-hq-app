@@ -453,6 +453,14 @@ struct OpenClawTests {
         #expect(shut.map(\.id) == ["oc-main", "pinned", "oc-your-groups", "oc-zone-other", "oc-zone-messages", "oc-zone-groups",
                                    "oc-zone-coding", "oc-snoozed"])
         #expect(shut[2].title == "Your groups" && shut[2].total == 2 && shut[2].collapsed)
+
+        // Needs You lifts above Main / Pinned / zones with zero duplication below.
+        var asks = chat("agent:otto:asks", "Approve deploy", minutes: 4, now: now)
+        asks.status = .needsInput
+        let withNeeds = SessionListPipeline.groups(SessionListInput(live: live + [asks], openClaw: true, openClawGroups: own, now: now))
+        #expect(withNeeds.first?.id == SessionListPipeline.triageNeedsId)
+        #expect(withNeeds.first?.sessions.map(\.id) == ["agent:otto:asks"])
+        #expect(withNeeds.dropFirst().flatMap(\.sessions).allSatisfy { $0.id != "agent:otto:asks" })
     }
 
     @Test("Archived side lists the archived chats alone; a snoozed chat is in no status run")

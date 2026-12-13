@@ -14,7 +14,8 @@ import Testing
         #expect(GatewayAddress.normalizeTyped("8.8.8.8") == "https://8.8.8.8")
         #expect(GatewayAddress.normalizeTyped("HTTPS://Studio.Example.com/") == "https://Studio.Example.com/")
         #expect(GatewayAddress.normalizeTyped("[::1]:9119") == "http://[::1]:9119")
-        #expect(GatewayAddress.normalizeTyped("myhost") == "http://myhost")
+        #expect(GatewayAddress.normalizeTyped("localhost:9119") == "http://localhost:9119")
+        #expect(GatewayAddress.normalizeTyped("myhost") == "https://myhost")
         #expect(GatewayAddress.normalizeTyped("") == "")
     }
 
@@ -37,10 +38,10 @@ import Testing
 
     @Test func cleartextOnlyOnNetworksTheUserControls() {
         for host in ["127.0.0.1", "10.0.0.2", "172.16.5.4", "172.31.255.1", "192.168.0.9", "169.254.1.1", "100.64.0.1",
-                     "100.127.255.255", "localhost", "studio", "mac.local", "box.tail1234.ts.net", "::1", "[fe80::1]", "fd7a:115c:a1e0::1"] {
+                     "100.127.255.255", "localhost", "mac.local", "box.tail1234.ts.net", "::1", "[fe80::1]", "fd7a:115c:a1e0::1"] {
             #expect(GatewayAddress.cleartextAllowed(host: host), "\(host)")
         }
-        for host in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "example.com", "1.2.3", "2001:db8::1", ""] {
+        for host in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "example.com", "studio", "myhost", "1.2.3", "2001:db8::1", ""] {
             #expect(!GatewayAddress.cleartextAllowed(host: host), "\(host)")
         }
     }
@@ -379,7 +380,7 @@ import Testing
         #expect(!NousGatewayProtocol.offersNous(status: ["auth_providers": ["basic"], "auth_flows": ["native_pkce"]]))
     }
 
-    /// [own-login] A gateway whose browser login is its own (self-hosted OIDC), not Nous (tester 2026-11-12).
+    /// [own-login] A gateway whose browser login is its own (self-hosted OIDC), not Nous (a tester, 2026-11-12).
     @Test func ownLoginProvider() throws {
         let status: JSONValue = ["auth_providers": ["self-hosted"], "auth_flows": ["cookie", "native_pkce"]]
         #expect(!NousGatewayProtocol.offersNous(status: status) && NousGatewayProtocol.offersBrowserSignIn(status: status))

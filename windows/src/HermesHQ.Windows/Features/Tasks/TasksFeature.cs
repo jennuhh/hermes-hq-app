@@ -57,6 +57,14 @@ internal static class TasksHub
 
     public static (TasksStore Store, TaskIdeasStore Ideas)? Current => For(AppState.Client);
 
+    // Like TasksHub.loadedTasks on Mac, don't prepare or refresh a store for the launcher.
+    internal static IReadOnlyList<TodoTask>? LoadedTasks(HermesClient client)
+    {
+        lock (Gate)
+            return _client == client && _store is { HasList: true, NeedsAddOn: false, Settings.Enabled: true }
+                ? _store.Tasks : null;
+    }
+
     public static (TasksStore Store, TaskIdeasStore Ideas)? For(HermesClient? client)
     {
         if (client == null) return null;

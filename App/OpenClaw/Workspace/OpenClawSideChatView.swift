@@ -1,17 +1,15 @@
-// Side Chat (/btw, /side, ⇧⌘S) rail & sheet for OpenClaw sessions:
-// Answers questions about the active conversation and workspace without interrupting the main run
-// or polluting chat.history.
-
+// OpenClaw's /btw and /side sheet. The Session Tools companion shares the same
+// questions, confirmations and failure states.
 import SwiftUI
 import UIKit
 
 @MainActor
-final class OpenClawSideChatViewController: UIHostingController<OpenClawSideChatView> {
+final class OpenClawSideChatViewController: UIHostingController<HQScaledRoot<OpenClawSideChatView>> {
     let model: OpenClawSideChatModel
 
     init(model: OpenClawSideChatModel, onClose: @escaping () -> Void) {
         self.model = model
-        super.init(rootView: OpenClawSideChatView(model: model, onClose: onClose))
+        super.init(rootView: HQScaledRoot(OpenClawSideChatView(model: model, onClose: onClose)))
     }
 
     @available(*, unavailable)
@@ -21,266 +19,228 @@ final class OpenClawSideChatViewController: UIHostingController<OpenClawSideChat
 struct OpenClawSideChatView: View {
     @Bindable var model: OpenClawSideChatModel
     let onClose: () -> Void
-    @FocusState private var inputFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if let digest = model.headlineDigest, !digest.isEmpty {
-                digestBanner(digest)
-            }
-            if let err = model.errorMessage, !err.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.caption2))
-                        .foregroundStyle(Color.hqRed)
-                    Text(err)
-                        .font(Font.hq(.caption))
-                        .foregroundStyle(Color.hqRed)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color.hqRed.opacity(0.08))
-            }
-            Divider()
-            transcriptArea
-            Divider()
-            composerArea
-        }
-        .background(Color.hqPage)
-        .task {
-            await model.loadHistory()
-            inputFocused = true
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+            HStack(spacing: dp(8)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Side Chat")
-                        .font(Font.hq(.subheadline, weight: .semibold))
-                    Text("BTW")
-                        .font(Font.hq(.caption2, weight: .bold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color.hqTint.opacity(0.18), in: Capsule())
-                        .foregroundStyle(Color.hqTint)
-                }
-                Text("Not saved to chat history · \(model.sessionTitle)")
-                    .font(Font.hq(.caption2))
-                    .foregroundStyle(Color.hqLabel2)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            if !model.turns.isEmpty {
-                Button {
-                    Task { await model.clear() }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(Font.hq(.subheadline))
+                        .font(Font.hq(.headline))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(model.sessionTitle)
+                        .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                        .frame(width: 28, height: 28)
+                        .lineLimit(2)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear side chat")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                OpenClawCompanionClearButton(model: model)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                }
+                .ocButton(iconOnly: true)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close side chat")
             }
-
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(Color.hqLabel2)
-                    .frame(width: 28, height: 28)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
+            if let digest = model.headlineDigest, !digest.isEmpty {
+                OCNotice(digest, tone: .accent, systemImage: "sparkles")
+                    .padding(.horizontal, dp(16))
+                    .padding(.bottom, dp(8))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close side chat")
+            OCDivider()
+            transcript
+            OCDivider()
+            OpenClawCompanionComposer(model: model, inSheet: true)
+                .padding(dp(12))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .background(OCColor.page.ignoresSafeArea())
+        .tint(OCColor.accentText)
     }
 
-    private func digestBanner(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "sparkles")
-                .font(Font.hq(.caption2))
-                .foregroundStyle(Color.hqTint)
-            Text(text)
-                .font(Font.hq(.caption))
-                .foregroundStyle(Color.hqLabel2)
-                .lineLimit(2)
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color.hqGroupedCard)
-    }
-
-    private var transcriptArea: some View {
+    private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if model.turns.isEmpty {
-                    emptyState
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(spacing: dp(16)) {
+                    OpenClawCompanionStatus(model: model)
+                    if model.turns.isEmpty {
+                        if !model.loadingHistory && model.unavailableReason == nil && model.errorMessage == nil {
+                            OCEmpty("Ask a side question",
+                                    message: "Ask about this conversation or its workspace. Your agent keeps working and the main transcript stays unchanged.",
+                                    systemImage: "bubble.left.and.bubble.right")
+                                .padding(.vertical, dp(32))
+                        }
+                    } else {
+                        OCHint("Only visible in Side Chat. These questions stay out of the main transcript.")
                         ForEach(model.turns) { turn in
-                            turnCard(turn)
+                            OpenClawCompanionTurnView(model: model, turn: turn)
                                 .id(turn.id)
                         }
                     }
-                    .padding(14)
                 }
+                .padding(dp(16))
             }
-            .onChange(of: model.turns.count) { _, _ in
-                if let lastId = model.turns.last?.id {
-                    withAnimation(HQMotion.reduced ? nil : .easeOut(duration: 0.2)) {
-                        proxy.scrollTo(lastId, anchor: .bottom)
-                    }
+            .scrollDismissesKeyboard(.interactively)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onChange(of: model.turns.last) { old, last in
+                guard let last else { return }
+                withAnimation(HQMotion.reduced || old == nil ? nil : .easeOut(duration: HQMotion.quick)) {
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
         }
     }
+}
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.exclamationmark.bubble.right")
-                .font(Font.hq(.title2))
-                .foregroundStyle(Color.hqLabel2)
-            Text("Ask a quick side question")
-                .font(Font.hq(.subheadline, weight: .semibold))
-            Text("Side chat reads this session and workspace without interrupting the active run or adding to the transcript.")
-                .font(Font.hq(.caption))
-                .foregroundStyle(Color.hqLabel2)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-    }
+struct OpenClawCompanionClearButton: View {
+    let model: OpenClawSideChatModel
+    @State private var confirming = false
 
-    private func turnCard(_ turn: OpenClawSideChatTurn) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let quote = turn.quotedSelection, !quote.isEmpty {
-                Text(quote)
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-                    .lineLimit(3)
-                    .padding(.leading, 8)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(Color.hqTint.opacity(0.56))
-                            .frame(width: 2)
-                    }
+    var body: some View {
+        if !model.turns.isEmpty && model.canClear {
+            Button {
+                confirming = true
+            } label: {
+                Image(systemName: "trash")
             }
+            .ocButton(iconOnly: true)
+            .disabled(model.busy)
+            .accessibilityLabel("Clear side chat")
+            .confirmationDialog("Clear Side Chat?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Clear Side Chat", role: .destructive) { Task { await model.clear() } }
+            } message: {
+                Text("This removes the side questions and answers for this session from the gateway. Your main chat stays unchanged.")
+            }
+        }
+    }
+}
 
-            Text(turn.question)
-                .font(Font.hq(.subheadline, weight: .semibold))
-                .foregroundStyle(Color.hqLabel)
+struct OpenClawCompanionStatus: View {
+    let model: OpenClawSideChatModel
 
-            if turn.isPending {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Thinking…")
+    var body: some View {
+        if model.loadingHistory || model.clearing {
+            ProgressView(model.clearing ? "Clearing side chat…" : "Loading side chat…")
+                .font(Font.hq(.footnote))
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+        }
+        if let reason = model.unavailableReason {
+            OCNotice(reason, tone: .warn)
+        } else if let error = model.errorMessage {
+            OCNotice(error, tone: .bad)
+            Button("Refresh Side Chat") { Task { await model.loadHistory() } }
+                .ocButton()
+                .disabled(model.busy)
+        }
+    }
+}
+
+struct OpenClawCompanionTurnView: View {
+    let model: OpenClawSideChatModel
+    let turn: OpenClawSideChatTurn
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                if let quote = turn.quotedSelection {
+                    Text(quote)
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
-                }
-            } else if let answer = turn.answer {
-                Text(answer)
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(turn.isError ? .red : .primary)
-                    .textSelection(.enabled)
-
-                if turn.isError {
-                    Button {
-                        Task { await model.retry(turnId: turn.id) }
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
-                            .font(Font.hq(.caption, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(turn.isError ? Color.red.opacity(0.08) : Color.hqGroupedCard)
-        )
-    }
-
-    private var composerArea: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let quote = model.stagedQuote, !quote.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "text.quote")
-                        .font(Font.hq(.caption2))
-                        .foregroundStyle(Color.hqTint)
-                    Text(quote)
-                        .font(Font.hq(.caption2))
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        model.stagedQuote = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            HStack(alignment: .bottom, spacing: 8) {
-                VStack(alignment: .trailing, spacing: 4) {
-                    TextField("Ask about this session…", text: $model.draft, axis: .vertical)
-                        .lineLimit(1...5)
-                        .font(Font.hq(.subheadline))
-                        .focused($inputFocused)
-                        .onSubmit {
-                            if model.canSendDraft { Task { await model.ask() } }
+                        .lineLimit(3)
+                        .padding(.leading, dp(8))
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(OCColor.accent).frame(width: dp(2))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: 10))
-                    if model.trimmedDraftUTF16Count > 280 {
-                        Text("\(model.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
-                            .font(Font.hq(.caption2).monospacedDigit())
-                            .foregroundStyle(model.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
+                }
+                Text(turn.question).foregroundStyle(Color.hqLabel)
+            }
+            .font(Font.hq(.subheadline))
+            .textSelection(.enabled)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(8))
+            .ocCardBack(.control, fill: OCColor.accent.opacity(0.12))
+            .padding(.leading, dp(32))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+
+            VStack(alignment: .leading, spacing: dp(6)) {
+                if turn.isPending {
+                    HStack(spacing: dp(6)) {
+                        ProgressView().controlSize(.small)
+                        Text("Thinking…").foregroundStyle(Color.hqLabel2)
+                    }
+                } else if let answer = turn.answer {
+                    Text(answer)
+                        .foregroundStyle(turn.isError ? Color.hqRed : Color.hqLabel)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if turn.isError {
+                        Button("Retry") { Task { await model.retry(turnId: turn.id) } }
+                            .ocButton()
+                            .disabled(model.busy || model.unavailableReason != nil)
                     }
                 }
+            }
+            .font(Font.hq(.subheadline))
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(8))
+            .ocCardBack(.control, fill: OCColor.inset)
+            .padding(.trailing, dp(32))
+        }
+    }
+}
 
+struct OpenClawCompanionComposer: View {
+    @Bindable var model: OpenClawSideChatModel
+    var inSheet: Bool
+    @FocusState private var inputFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            if let quote = model.stagedQuote {
+                HStack(spacing: dp(8)) {
+                    Image(systemName: "text.quote").accessibilityHidden(true)
+                    Text(quote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    Button { model.stagedQuote = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .ocButton(iconOnly: true)
+                        .accessibilityLabel("Remove quote")
+                }
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+            }
+
+            HStack(alignment: .bottom, spacing: dp(8)) {
+                TextField("Ask about this session…", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .ocField()
+                    .focused($inputFocused)
+                    .submitLabel(.send)
+                    .onSubmit { if model.canSendDraft { Task { await model.ask() } } }
+                    .accessibilityIdentifier(inSheet ? "openclaw.side-chat.draft" : "openclaw.session-tools.companion-draft")
                 Button {
                     Task { await model.ask() }
                 } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(Font.hq(.title2))
-                        .foregroundStyle(
-                            model.canSendDraft
-                            ? Color.hqTint
-                            : Color.secondary.opacity(0.4)
-                        )
+                    Image(systemName: "arrow.up")
                 }
-                .buttonStyle(.plain)
+                .ocButton(.primary, iconOnly: true)
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canSendDraft)
                 .accessibilityLabel("Ask side chat")
             }
+            if model.trimmedDraftUTF16Count > 280 {
+                Text("\(model.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
+                    .font(Font.hq(.caption2).monospacedDigit())
+                    .foregroundStyle(model.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
-        .padding(12)
+        .onAppear { inputFocused = inSheet && model.unavailableReason == nil }
     }
 }
 
 extension Notification.Name {
-    /// Posted when `/btw`, `/side`, or "Side Chat" is picked in an OpenClaw chat; MainTabController presents the sheet.
+    /// Posted when `/btw`, `/side`, or "Side Chat" is picked in an OpenClaw chat. MainTabController presents the sheet.
     /// `userInfo`: `["sessionKey": String, "title": String, "question": String?, "quote": String?]`.
     static let hqOpenClawOpenSideChat = Notification.Name("hq.openClaw.openSideChat")
 }

@@ -4,7 +4,7 @@
 # installing and upgrade testing are separate gates that stay open.
 #
 # Run on Windows from the repo root, after a publish, e.g. after CI's "Build the app" step or scripts/build.ps1:
-#   dotnet publish windows/src/HermesHQ.Windows -c Release -r win-x64 -p:Platform=x64 -o windows/build/app
+#   dotnet publish windows/src/HermesHQ.Windows -c Release -r win-x64 -p:Platform=x64 -p:HermesShipRelease=true -o windows/build/app
 #   pwsh windows/scripts/pack-msix.ps1 -Publish windows/build/app -Arch x64
 # Writes windows/build/msix/HermesHQ-<arch>-unsigned.msix and windows/build/msix/work-<arch>/ (manifest, mapping, unpacked).
 # MakeAppx comes from the Microsoft.Windows.SDK.BuildTools package the app already restores, else Windows Kits;

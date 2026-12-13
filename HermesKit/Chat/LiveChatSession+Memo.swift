@@ -91,13 +91,19 @@ extension LiveChatSession: ChatVoiceMemos {
     }
 
     func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment]) {
-        let toQueue = queuesNextSend
+        sendMemo(memo, text: text, attachments: attachments, mode: .steer)
+    }
+
+    func sendMemo(_ memo: MemoFile, text: String, attachments: [DraftAttachment], mode: SendWhileBusy) {
+        let toQueue = queuesNextSend || mode == .queue
+        let auto = !toQueue && mode == .auto && !client.account.isOpenClaw
+        let protectReport = auto && turn.reportingHelper && attachments.isEmpty
         queuesNextSend = false
         sendFailure = nil
         sessionProblem = nil
         flushDeltas()
-        if !toQueue, attachments.isEmpty, memoSteers(typed: text) {
-            steerMemo(memo, typed: text)
+        if !toQueue, !protectReport, attachments.isEmpty, memoSteers(typed: text) {
+            steerMemo(memo, typed: text, auto: auto)
             return
         }
         // [threads] §9 proactive routing: when the chat is already known to be unavailable (external run or latched
@@ -111,7 +117,8 @@ extension LiveChatSession: ChatVoiceMemos {
         let waitInLine = turn.busy || (!queuedMessages.isEmpty && !isQueueParked)
         unparkQueue()   // verify round 3: a fresh message resumes a parked queue (as `send`)
         if waitInLine {
-            queuedMessages.append(QueuedMessage(id: nextQueuedId(), text: text, attachments: attachments, memo: memo))
+            let id = nextQueuedId(inline: protectReport, auto: protectReport)
+            queuedMessages.append(QueuedMessage(id: id, text: text, attachments: attachments, memo: memo))
             changes.markState()
             scheduleFlush()
             if !turn.busy { drainQueueHead() }
@@ -126,7 +133,7 @@ extension LiveChatSession: ChatVoiceMemos {
         let ownStaging = turn.userAnchorId.map { memoSends[$0]?.submitted == false } ?? false
         return turn.busy && !ownStaging && !turn.interrupted && !turn.stopTerminalPending && !turn.submitHeld
             && turn.waitingForOwner == nil && turn.preparingSendId == nil
-            && !redirectUnsupported && !SteerRule.isSlashCommand(ChatText.trimmed(typed)) && prompts.isEmpty
+            && !serverQueueHeld && !redirectUnsupported && !SteerRule.isSlashCommand(ChatText.trimmed(typed)) && prompts.isEmpty
     }
 
     /// The memo's bubble shows at once under the running reply (playing the local file, carrying any live transcript
@@ -134,13 +141,13 @@ extension LiveChatSession: ChatVoiceMemos {
     /// with its prompt after any steer still in flight (sending order). Stop while it stages hands it back as the draft
     /// (`memoStopWhileStaging`). Not taken, or staging failed: it joins the queue as a memo item (the drain reuses this
     /// staging), so nothing recorded is lost.
-    func steerMemo(_ memo: MemoFile, typed: String) {
-        let steer = beginSteer(shown: MemoText.optimistic(localPath: memo.path, words: memo.words, typed: typed))
+    func steerMemo(_ memo: MemoFile, typed: String, auto: Bool = false) {
+        let steer = beginSteer(shown: MemoText.optimistic(localPath: memo.path, words: memo.words, typed: typed), auto: auto)
         let localId = steer.localId
         let epoch = stopEpoch
         memoSends[localId] = MemoSendContext(memo: memo, typed: typed, epoch: epoch, accountId: account.id)
         let previous = typedSteerChain
-        let run = Task { await self.runMemoSteer(steer, previous: previous, epoch: epoch) }
+        let run = steerTask { await self.runMemoSteer(steer, previous: previous, epoch: epoch) }
         memoSends[localId]?.task = run
         typedSteerChain = run
     }
@@ -160,7 +167,7 @@ extension LiveChatSession: ChatVoiceMemos {
             await previous?.value
             guard memoSends[localId] != nil else { return }   // Stop withdrew it while it staged
             AppLog.note("send", "memo steer \(AppLog.tag(localId)): staging failed: \(LiveChatSession.logError(error)); queued")
-            memoSteerNotTaken(steer, context: context, epoch: epoch)
+            memoSteerNotTaken(steer, context: context)
             return
         }
         guard memoSends[localId] != nil else { await previous?.value; return }
@@ -186,41 +193,35 @@ extension LiveChatSession: ChatVoiceMemos {
         guard memoSends[localId] != nil else { return }
         if stopEpoch != epoch {
             AppLog.note("send", "memo steer \(AppLog.tag(localId)) on \(logIds) cancelled by Stop before sending; kept in the paused queue")
-            memoSteerNotTaken(steer, context: context, epoch: epoch)
+            memoSteerNotTaken(steer, context: context)
             return
         }
         AppLog.trace("send", "memo steer \(AppLog.tag(localId)) on \(logIds): \(Self.memoLogWords(context))")
-        if await finishSteer(steer, text: prompt) != .failed {
+        switch await finishSteer(steer, text: prompt) {
+        case .redirected, .nextTurn:
             _ = memoSendFinished(localId, .acknowledged)
-            return
+        case .unconfirmed:
+            _ = memoSendFinished(localId, .unconfirmed)
+        case .failed:
+            memoSteerNotTaken(steer, context: context)
         }
-        memoSteerNotTaken(steer, context: context, epoch: epoch)
     }
 
     /// The steer went nowhere: its bubble goes and the memo waits in the queue (paused after a Stop, as typed words do).
     /// Its staging stays remembered, so the drain doesn't upload or transcribe it again.
-    private func memoSteerNotTaken(_ steer: SteerHandle, context: MemoSendContext, epoch: Int) {
+    private func memoSteerNotTaken(_ steer: SteerHandle, context: MemoSendContext) {
         memoSends.removeValue(forKey: steer.localId)
         if indexById[steer.localId] != nil {
             turn.correctionIds.remove(steer.localId)
             removeMessage(steer.localId)
         }
-        queuedMessages.append(QueuedMessage(id: nextQueuedId(), text: context.typed, memo: context.memo))
-        if stopEpoch != epoch {
-            parkQueue()
-            changes.markState()
-            scheduleFlush()
-            return
-        }
-        unparkQueue()
-        changes.markState()
-        scheduleFlush()
-        if turn.busy { onNotice?(SteerRule.failedNotice) } else { drainQueueHead() }
+        queueRefusedSteer(steer, text: context.typed, memo: context.memo)
     }
 
-    func beginMemoSend(_ memo: MemoFile, typed: String, queued: Bool, attachments: [DraftAttachment] = []) {
+    func beginMemoSend(_ memo: MemoFile, typed: String, queued: Bool, attachments: [DraftAttachment] = [], inlineItem: QueuedMessage? = nil) {
         beginSend(MemoText.optimistic(localPath: memo.path, words: memo.words, typed: typed), queued: queued, attachments: attachments,
-                  memo: MemoSendContext(memo: memo, typed: typed, attachments: attachments, epoch: stopEpoch, accountId: account.id))
+                  memo: MemoSendContext(memo: memo, typed: typed, attachments: attachments, epoch: stopEpoch, accountId: account.id),
+                  retryItem: inlineItem)
     }
 
     /// A memo of this Stop epoch is staging: the watchdog waits for its `prompt.submit` (spec §4.2 step 0).

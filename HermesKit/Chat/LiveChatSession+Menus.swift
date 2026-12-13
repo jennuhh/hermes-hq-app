@@ -23,6 +23,8 @@ final class ChatMenusState {
     var runningPlaceholderAfter: Duration = .milliseconds(250)
     /// The chat's folder from `session.resume` / `session.info` (`cwd`): Files, Changes and Branch read it.
     var cwd: String?
+    /// [v1.0.2] The session's frozen terminal backend (`local`, `docker`, `ssh`, …) from `CanonicalSnapshotInfo`.
+    var terminalBackend: String?
     /// [threads] A thread of a bot's chat: its bar keeps the bot's face beside its own short title.
     var isThread = false
     /// Rewinds (Regenerate, Edit, Rewind to Here) whose send is in flight, by the send's local id.
@@ -122,9 +124,14 @@ extension LiveChatSession: ChatModelControlling {
             // [settings] The chat's folder became known or changed: the Files bar button follows (3x-settings §12).
             NotificationCenter.default.post(name: LiveChatSession.workingDirectoryChanged, object: self)
         }
+        var backendChanged = false
+        if let backend = info["terminal_backend"]?.nonEmptyString, backend != menus.terminalBackend {
+            menus.terminalBackend = backend
+            backendChanged = true
+        }
         if let yolo = info["yolo"]?.bool { state.yolo = yolo }
         if let mode = info["approval_mode"]?.nonEmptyString { state.approvalMode = mode.lowercased() }
-        guard state != menus.modelState else { return }
+        guard state != menus.modelState || backendChanged else { return }
         menus.modelState = state
         modelStateChanged()
     }
@@ -164,30 +171,55 @@ extension LiveChatSession: ChatModelControlling {
 
 extension LiveChatSession {
     var commandsCatalogKey: CommandsCatalogCache.Key {
-        CommandsCatalogCache.Key(account: account.id, scope: runtimeSessionId.map { "session:\($0)" } ?? "profile:\(profile)")
+        let session = account.isOpenClaw ? readSessionId ?? storedSessionId ?? runtimeSessionId : runtimeSessionId
+        return CommandsCatalogCache.Key(account: account.id, scope: session.map { "session:\($0)" } ?? "profile:\(profile)")
     }
 
     /// The newest catalog this account and profile has seen (typed commands resolve against it).
     var latestCommandsCatalog: CommandsCatalog? {
-        CommandsCatalogCache.shared.cached(commandsCatalogKey) ?? CommandsCatalogCache.shared.latest(account: account.id, profile: profile)
+        let cached = CommandsCatalogCache.shared.cached(commandsCatalogKey)
+        // OpenClaw may expose different skills in two sessions with the same agent.
+        if account.isOpenClaw { return cached }
+        return scopedCatalog(cached ?? CommandsCatalogCache.shared.latest(account: account.id, profile: profile))
+    }
+
+    private func scopedCatalog(_ catalog: CommandsCatalog?) -> CommandsCatalog? {
+        guard var catalog else { return nil }
+        catalog.sessionAuthority = !account.isOpenClaw && ModelMutation.isAuthority(client)
+        return catalog
+    }
+
+    /// Read from the active gateway without cache fallbacks. The drawer verifies access
+    /// again before publishing the result, including after a session switch.
+    func requestCommandsCatalog() async throws -> CommandsCatalog {
+        if account.isOpenClaw { return try await openClawCommands() }
+        let result = try await sessionCall("commands.catalog", timeout: .seconds(30), runtime: .optional) { _ in [:] }
+        guard result.object != nil else { throw MenusError("Hermes sent its list of commands in a shape this app doesn't read.") }
+        var catalog = CommandsCatalog(json: result)
+        catalog.sessionAuthority = ModelMutation.isAuthority(client)
+        return catalog
     }
 
     /// `commands.catalog`, from the 1 h cache unless `fresh` (Try Again). Offline, or when the read fails, this
     /// profile's newest list answers if there is one (spec 1x §7.1: offline ☰ still opens with the cached list; a
     /// resumed chat's new runtime id or an hour-old entry doesn't empty it).
     func loadCommandsCatalog(fresh: Bool = false) async throws -> CommandsCatalog {
-        if !fresh, let cached = CommandsCatalogCache.shared.fresh(commandsCatalogKey) { return cached }
+        let key = commandsCatalogKey
+        if !fresh, let cached = scopedCatalog(CommandsCatalogCache.shared.fresh(key)) { return cached }
         let fallback = latestCommandsCatalog
         if connection != .ready, let fallback { return fallback }
         do {
-            let result = try await sessionCall("commands.catalog", timeout: .seconds(30), runtime: .optional) { _ in [:] }
-            guard result.object != nil else { throw MenusError("Hermes sent its list of commands in a shape this app doesn't read.") }
-            let catalog = CommandsCatalog(json: result)
-            CommandsCatalogCache.shared.store(catalog, for: commandsCatalogKey, profile: profile)
+            let catalog = try await requestCommandsCatalog()
+            CommandsCatalogCache.shared.store(catalog, for: account.isOpenClaw ? key : commandsCatalogKey, profile: profile)
             return catalog
         } catch {
             if error is CancellationError { throw error }
             if let fallback { return fallback }
+            if account.isOpenClaw {
+                var local = CommandsCatalog()
+                local.openClaw = OpenClawCommands([])
+                return local
+            }
             throw error
         }
     }

@@ -15,7 +15,7 @@ extension LiveChatSession {
             return
         case "sessions.changed":
             LeftChatProbe.of(self).changed += 1   // [diagnostics]
-            scheduleChangedPass()
+            guard acceptChange(event.payload) else { return }
             scheduleSteerLook()                   // [foreign-steer] a message another device sent into this reply
             return
         case "session.reclaimed":
@@ -60,7 +60,7 @@ extension LiveChatSession {
                 }
                 if event.type == "message.complete" {
                     AppLog.trace("turn", "complete on foreign rt \(AppLog.tag(event.sessionId)) seen by \(logIds): tail read soon")
-                    readAfterForeignReply()
+                    readAfterForeignReply(event)
                 }
             }
             return
@@ -68,12 +68,23 @@ extension LiveChatSession {
         resumeHeld.append(event)
     }
 
-    /// A reply finished on a runtime this chat isn't bound to (another of this chat's runtimes, or another chat's): one
-    /// cheap tail probe 1.2 s on, so a reply saved to this chat shows without leaving and coming back. The probe reads one
-    /// row and stops when the newest row is the one shown.
-    func readAfterForeignReply() {
+    /// A scoped completion is a gap hint, never permission to draw another runtime's text.
+    /// Older gateways do not identify the stored chat: keep the single delayed probe for those.
+    func readAfterForeignReply(_ event: GatewayEvent? = nil) {
         LeftChatProbe.of(self).foreignReads += 1   // [diagnostics]
-        probeTailSoon()
+        guard let p = event?.payload, let stored = readSessionId,
+              let key = p["session_key"]?.nonEmptyString ?? p["stored_session_id"]?.nonEmptyString else {
+            probeTailSoon(); return
+        }
+        guard key == stored else { return }
+        if let named = p["profile"]?.nonEmptyString, named != profile { return }
+        guard let row = p["persisted_turn"]?["final_assistant_row_id"]?.positiveInt ?? p["row_id"]?.positiveInt else {
+            probeTailSoon(); return
+        }
+        guard row > (foreignRowHint?.stored == stored ? foreignRowHint?.row ?? 0 : 0),
+              row > (OpenJoint.savedThrough(messages, meta: metaById) ?? 0) else { return }
+        foreignRowHint = (stored, row)
+        requestGapRead()
     }
 
     /// One tail read `after` from now while the chat is on screen and no turn of ours runs: after a foreign reply, after
@@ -109,7 +120,7 @@ extension LiveChatSession {
             else {
                 LeftChatProbe.of(self).foreign += 1
                 // [catch-up] as `holdForResume`: a reply that finished on another runtime asks for one tail read.
-                if frame.type == "message.complete" { readAfterForeignReply() }
+                if frame.type == "message.complete" { readAfterForeignReply(frame) }
             }
         }
     }
@@ -126,9 +137,61 @@ extension LiveChatSession {
             }
             lastSeq = seq
         }
+        // Transport seq orders delivery; execution_generation identifies the actual turn.
+        // A replayed terminal can arrive under a fresh seq after the next prompt has gone out.
+        if let generation = event.generation, event.sessionId == runtimeSessionId,
+           Self.isTurnFrame(event.type) || event.type == "session.info" {
+            if let cursor = turnCursor, cursor.runtime == event.sessionId, generation < cursor.generation { return }
+            if let prior = previousTurnCursor, prior.runtime == event.sessionId, generation <= prior.generation,
+               turn.busy, !turn.submitHeld { return }
+            turnCursor = (event.sessionId, generation)
+        }
+        // A fresh transport sequence (even after start) doesn't attribute a legacy
+        // terminal to the replacement. Never fold its text or let it drain the queue.
+        // OpenClawChatRuns deduplicates by run ID before dispatch. Its finals can be
+        // the only text in a reply and do not carry Hermes transcript row IDs.
+        if !account.isOpenClaw, event.generation == nil, turn.busy, !turn.submitHeld, !turn.interrupted, !turn.forwarded,
+           let anchor = protectedAnchor, turn.userAnchorId == anchor,
+           event.type == "message.complete" || (event.type == "session.info" && event.payload["running"]?.bool == false) {
+            let p = event.payload
+            // A queue receipt can arrive while the new turn is protected. It settles only
+            // the named admission, so it needs neither a transcript row nor an idle probe.
+            if event.type == "message.complete",
+               let id = event.admissionId ?? p["admission_id"]?.nonEmptyString,
+               let outcome = p["outcome"]?.string,
+               outcome == "steered" || (outcome == "cancelled" && id != activeAdmissionId),
+               consumeQueueEvent(event) {
+                scheduleFlush()
+                return
+            }
+            let user = p["persisted_turn"]?["user_row_id"]?.positiveInt ?? p["user_row_id"]?.positiveInt
+            let final = p["persisted_turn"]?["final_assistant_row_id"]?.positiveInt ?? p["row_id"]?.positiveInt
+            let current = indexById[anchor].flatMap { messages[$0].rowId }
+            if let user, let current, user != current { return }
+            let laterFinal = event.type == "message.complete" && (final ?? 0) > (current ?? Int.max)
+            let streamedFinal = user == nil && final == nil && matchesReplacementStream(event, anchor: anchor)
+            if (user == nil || current == nil) && !laterFinal && !streamedFinal {
+                reconcileUnattributedEnd(anchor)
+                return
+            }
+        }
         turn.lastEventAt = Date()
         fold(event)
         scheduleFlush()
+    }
+
+    /// A bare start, idle or unrelated final can be replayed across a handoff.
+    /// Accept a legacy final only when it confirms text already streamed below this prompt.
+    private func matchesReplacementStream(_ event: GatewayEvent, anchor: String) -> Bool {
+        guard event.type == "message.complete", turn.turnLive, turn.sawAssistantPayload,
+              (event.payload["status"]?.string ?? "complete") == "complete",
+              let prompt = indexById[anchor] else { return false }
+        let text = Self.coerceText(event.payload["text"])
+        guard !ChatText.trimmed(text).isEmpty else { return false }
+        flushDeltas() // The last delta and complete often arrive in the same batch.
+        guard let stream = turn.streamId, let i = indexById[stream], i > prompt,
+              messages[i].isStreaming else { return false }
+        return TranscriptMerge.texts(messages[i].parts) == text
     }
 
     func releaseParked() {
@@ -153,6 +216,7 @@ extension LiveChatSession {
     }
 
     private func fold(_ event: GatewayEvent) {
+        if consumeQueueEvent(event) { return }
         let p = event.payload
         let type = event.type
         if type.hasPrefix("message.") || type.hasPrefix("tool.") || type.hasPrefix("reasoning.") || type == "error" {
@@ -169,12 +233,19 @@ extension LiveChatSession {
         default: break
         }
         switch type {
-        case "message.start": onStart()
-        case "message.delta": onDelta(LiveChatSession.coerceText(p["text"]), reasoning: false)
+        case "message.start": onStart(p)
+        case "message.delta":
+            let text = LiveChatSession.coerceText(p["text"])
+            if account.isOpenClaw, p["openclaw_replace"]?.bool == true {
+                replaceOpenClawReply(text)
+            } else {
+                onDelta(text, reasoning: false)
+            }
         case "reasoning.delta": onDelta(LiveChatSession.coerceText(p["text"]), reasoning: true)
         case "thinking.delta":
             // [activity] Only the core's explained waits show; spinner rewrites clear one (§8.2).
-            let wait = ProviderWait.text(p["text"]?.string)
+            let status = account.isOpenClaw ? p["openclaw_status"]?.nonEmptyString : nil
+            let wait = status ?? ProviderWait.text(p["text"]?.string)
             if (turn.providerWait ?? "") != wait { turn.providerWait = wait.isEmpty ? nil : wait; changes.markState() }
         case "reasoning.available":
             flushDeltas(); onReasoningAvailable(LiveChatSession.coerceText(p["text"]))
@@ -288,12 +359,14 @@ extension LiveChatSession {
 
     // MARK: Turn start / deltas
 
-    private func onStart() {
+    private func onStart(_ payload: JSONValue) {
+        invalidateIdleProbe()
         if turn.interrupted {
             AppLog.trace("turn", "start on \(logIds) ignored: turn stopped (stop pending=\(turn.stopPending))")
             if turn.stopPending { reinterrupt() }
             return
         }
+        awaitingTurnComplete = true
         let wasLive = turn.turnLive
         AppLog.trace("turn", "start on \(logIds): \(wasLive ? "next message in the live turn" : turn.busy ? "our send's turn" : "a turn this phone didn't send"), anchor \(AppLog.tag(turn.userAnchorId)), rows=\(messages.count)")
         if wasLive { flushDeltas() } else { pendingDeltas.removeAll() }
@@ -327,7 +400,31 @@ extension LiveChatSession {
         if !wasLive { turn.streamId = nil; turn.openPart = nil; turn.heartbeatSettledStreamId = nil }
         changes.markState()
         armWatchdog()
-        if foreign { scheduleForeignPromptRead() }
+        if foreign, turn.userAnchorId == nil, !mergeForeignPrompt(payload) { scheduleForeignPromptRead() }
+        if !queuedMessages.isEmpty { drainQueueHead() }
+    }
+
+    /// Only a bound runtime with a persisted identity can supply a prompt. A bare start or
+    /// preview is not evidence of its text. Do not deduplicate consecutive prompts by wording.
+    private func mergeForeignPrompt(_ payload: JSONValue) -> Bool {
+        guard let row = payload["persisted_turn"]?["user_row_id"]?.positiveInt ?? payload["user_row_id"]?.positiveInt else { return false }
+        if let last = messages.last, last.role == .user, last.rowId == row {
+            turn.userAnchorId = last.id
+            turn.anchorPromptKey = Hydration.userDisplayKey(last.plainText)
+            return true
+        }
+        guard row > (OpenJoint.savedThrough(messages, meta: metaById) ?? 0),
+              let prompt = payload["inflight"]?["user"]?.nonEmptyString else { return false }
+        let raw: JSONValue = ["role": "user", "content": .string(prompt), "row_id": .number(Double(row))]
+        let page = InlineMediaStore.$accountId.withValue(account.id) { Hydration.fold([raw]) }
+        guard let user = Self.sentTitles.applied(to: page.messages).first, user.role == .user,
+              user.rowId == row, indexById[user.id] == nil else { return false }
+        appendMessage(user)
+        metaById[user.id] = page.meta[user.id]
+        turn.userAnchorId = user.id
+        turn.anchorPromptKey = Hydration.userDisplayKey(prompt)
+        applyKnownMediaSizes()
+        return true
     }
 
     /// [foreign-prompt] Owner 2026-11-03: a voice memo sent from the iPhone never showed in the same chat open on the
@@ -346,6 +443,23 @@ extension LiveChatSession {
             AppLog.trace("history", "foreign prompt read \(self.logIds): a turn this device didn't send started, reading its prompt")
             self.startRefresh(force: true)
         }
+    }
+
+    /// A full OpenClaw correction supersedes all visible reply text, including a delta still
+    /// waiting for the next frame. Keep the steps and reasoning already shown in the same row.
+    private func replaceOpenClawReply(_ text: String) {
+        guard !turn.interrupted else { return }
+        flushDeltas()
+        guard !text.isEmpty || turn.streamId != nil else { return }
+        let sid = ensureLiveMessage()
+        updateMessage(sid) { message in
+            message.parts.removeAll(where: TranscriptMerge.isText)
+            if !text.isEmpty { message.parts.append(.text(text)) }
+            turn.openPart = text.isEmpty ? nil : (message.parts.count - 1, false)
+        }
+        turn.sawAssistantPayload = !text.isEmpty
+        turn.awaitingResponse = text.isEmpty
+        changes.markState()
     }
 
     private func onDelta(_ text: String, reasoning: Bool) {
@@ -490,6 +604,7 @@ extension LiveChatSession {
         let input = args.isEmpty ? nil : ToolArgs.inputText(args)
         let rawText = args.isEmpty ? p["args_text"]?.string : nil
         let argsText = DraftCards.wholeArgsText(name: name, args: args)   // [drafts] a draft card draws its call whole
+            ?? ClarifyContext.wholeArgsText(name: name, args: args)       // [clarify-context] so does a clarify's context
             ?? ShoppingCards.wholeArgsText(name: name, args: args)        // [shopping] so do product and order cards
             ?? TravelCards.wholeArgsText(name: name, args: args)          // [travel] so do flight and hotel cards
             ?? AskCards.wholeArgsText(name: name, args: args)             // [asks] and ask cards
@@ -560,7 +675,7 @@ extension LiveChatSession {
         let input = args.isEmpty ? nil : ToolArgs.inputText(args)
         let argsText = input?.prefix ?? existingArgsText
         var detail = ToolPresentation.detail(args: args, argsText: argsText, result: result, isError: isError,
-                                             inlineDiff: inlineDiff, payloadRef: nil)
+                                             inlineDiff: inlineDiff, payloadRef: nil, toolName: name, summary: p["summary"]?.string)
         if name == "image_generate" {                                   // [attachments] the settled card (spec §7.7)
             detail.generatedImage = GeneratedImageInfo.from(args: args, result: result, running: false)
         }
@@ -582,6 +697,7 @@ extension LiveChatSession {
         }
         var call = ToolCall(id: resolvedId, name: name, title: title,
                             argsText: DraftCards.wholeArgsText(name: name, args: args)   // [drafts]
+                                ?? ClarifyContext.wholeArgsText(name: name, args: args)  // [clarify-context]
                                 ?? ShoppingCards.wholeArgsText(name: name, args: args)   // [shopping]
                                 ?? TravelCards.wholeArgsText(name: name, args: args)     // [travel]
                                 ?? AskCards.wholeArgsText(name: name, args: args)        // [asks]
@@ -598,6 +714,11 @@ extension LiveChatSession {
         let target = owner ?? ensureLiveMessage()
         updateMessage(target) { m in
             if let i = m.parts.firstIndex(where: { if case .tool(let c) = $0 { return c.id == call.id } else { return false } }) {
+                // The warning can arrive before completion. A flagged result must never become a preview link.
+                if case .tool(let earlier) = m.parts[i], let risk = earlier.outputRisk {
+                    call.outputRisk = risk
+                    detail.previewSuggestions = []
+                }
                 m.parts[i] = .tool(call)
             } else {
                 m.parts.append(.tool(call))
@@ -617,6 +738,24 @@ extension LiveChatSession {
         let persisted = p["persisted_turn"]
         let finalRow = persisted?["final_assistant_row_id"]?.positiveInt ?? p["row_id"]?.positiveInt
         let userRow = persisted?["user_row_id"]?.positiveInt
+        // A delayed terminal can have a new transport sequence (or none). It cannot settle the
+        // replacement just because the idle snapshot released that send before this frame arrived.
+        var replayedEnd = false
+        if let finalRow, let last = lastCompletedRow, last.stored == readSessionId, finalRow <= last.row {
+            // An unanchored replay can already have drawn the same live bubble again.
+            // Let the normal alreadyShown path remove it and settle, never a replacement.
+            guard turn.busy, turn.turnLive, turn.userAnchorId == nil, !turn.submitHeld, !isError,
+                  let stream = turn.streamId, let i = indexById[stream], messages[i].isLocal,
+                  !text.isEmpty, messages[i].plainText == text,
+                  messages.contains(where: { $0.role == .assistant && $0.id != stream &&
+                      TranscriptMerge.holds($0, metaById[$0.id], row: finalRow) }) else { return }
+            replayedEnd = true
+        }
+        if turn.busy, !turn.submitHeld, let id = turn.userAnchorId, let i = indexById[id] {
+            if let finalRow, let current = messages[i].rowId, finalRow <= current { return }
+            if status == "interrupted", turn.followsStopAt != nil, !turn.interrupted,
+               userRow == nil || userRow != messages[i].rowId { return }
+        }
         // A send that went out past the stop hold: an end naming its own prompt is its own turn's (the stopped turn's
         // end never came), so it is no longer held.
         if let userRow, let anchor = turn.userAnchorId, let i = indexById[anchor], messages[i].rowId == userRow {
@@ -631,6 +770,10 @@ extension LiveChatSession {
             AppLog.note("turn", "complete on \(logIds) names user row \(userRow) (\(AppLog.tag(messages[earlier].id)) at \(earlier)), not the running turn's prompt at \(anchor): an earlier turn's late end, ignored")
             return
         }
+        terminalRevision += 1
+        if turn.busy, !turn.submitHeld { invalidateIdleProbe() }
+        if !turn.submitHeld { awaitingTurnComplete = false }
+        if !replayedEnd, let finalRow, let stored = readSessionId { lastCompletedRow = (stored, finalRow) }
         let wasStopPending = turn.stopPending
         let turnBegan = turn.turnStartedAt   // [transcript] §6.6: how long the turn took, measured here
         // A send held behind a Stop (04 §5.4) means this frame is the stopped turn's, scoped to that turn's rows.
@@ -652,7 +795,7 @@ extension LiveChatSession {
                 // The stop never reached the turn: never drop a completed reply (§5.6 step 4).
                 AppLog.note("turn", "complete on \(lids): the stop never reached the turn; reply kept, \"Couldn't stop\" shown")
                 turn.interrupted = false
-                onNotice?("Couldn't stop — Hermes finished the reply.")
+                onNotice?("Couldn't stop — \(account.engine.displayName) finished the reply.")
             } else {
                 // Extend-only, and only a real interrupted partial (04 §4.5 step 3): a stand-in's bare `complete`
                 // (or one racing the Stop) never adds a bubble the stored chat doesn't have.
@@ -739,6 +882,7 @@ extension LiveChatSession {
             updateMessage(target) { m in
                 m.isStreaming = false
                 if stopFailed { m.interrupted = false }      // the stop never landed: this is a whole reply
+                if account.isOpenClaw, status == "interrupted" { m.interrupted = true }   // stopped on a different device
                 if !isError || partial { m.parts = TranscriptMerge.mergeFinalText(m.parts, text) }
                 if isError {
                     if !partial { m.parts.removeAll(where: TranscriptMerge.isText) }
@@ -772,8 +916,8 @@ extension LiveChatSession {
         silentTools = [:]
         changes.markState()
         scheduleTurnEndRead()
-        scheduleQueueDrain(after: turn.idleConfirmed ? .zero : queueDrainFallback)
-        if !isError, status != "interrupted" {
+        scheduleQueueDrain(after: turn.idleConfirmed ? .zero : queueDrainFallback, checkIdle: true)
+        if !replayedEnd, !isError, status != "interrupted" {
             shortenTitleIfNeeded()
             NotificationCenter.default.post(name: Self.turnCompleted, object: self,
                                             userInfo: ["account": account.id, "profile": profileParam ?? ""])
@@ -828,10 +972,49 @@ extension LiveChatSession {
     /// How long after a send held behind a stop a `running:false` snapshot is taken for the stopped turn's.
     static let stoppedTurnInfoWindow: TimeInterval = 3
 
+    /// Idle alone can predate admission. Require a saved reply to this exact prompt
+    /// as well, otherwise leave the watchdog and the live stream in charge.
+    private func reconcileUnattributedEnd(_ anchor: String) {
+        guard idleProbe == nil, let rid = runtimeSessionId, let stored = readSessionId,
+              let i = indexById[anchor], !messages[i].isPending, !turn.forwarded,
+              turn.preparingSendId == nil else { return }
+        let generation = handoffGeneration, epoch = heldEpoch, revision = terminalRevision
+        let applied = tailReadApplied
+        let client = self.client, timeout = activeListTimeout, features = perfFeatures
+        let request = HistoryRequest(storedSessionId: stored, profile: profileParam, limit: 24)
+        idleProbe = Task { [weak self] in
+            defer { if self?.handoffGeneration == generation { self?.idleProbe = nil } }
+            let result = try? await client.call("session.active_list", .object([:]), timeout: timeout)
+            guard !Task.isCancelled, let entry = result?["sessions"]?.array?.first(where: {
+                ($0["id"]?.string ?? $0["session_id"]?.string) == rid
+            }), entry["running"]?.bool != true else { return }
+            let status = entry["status"]?.string ?? ""
+            guard status == "idle" || (status.isEmpty && entry["running"]?.bool == false),
+                  let index = self?.indexById[anchor], let row = self?.messages[index].rowId,
+                  let (page, folded, _) = try? await HistoryAPI.fetchAndFold(client: client, request: request, features: features, cut: false),
+                  !Task.isCancelled, let self, self.handoffGeneration == generation,
+                  self.heldEpoch == epoch, self.runtimeSessionId == rid, self.readSessionId == stored,
+                  self.terminalRevision == revision, self.turn.busy, !self.turn.interrupted,
+                  self.turn.userAnchorId == anchor, page.isLatestTail,
+                  let prompt = folded.messages.lastIndex(where: { $0.role == .user }),
+                  self.tailReadApplied == applied, folded.messages[prompt].rowId == row,
+                  folded.messages.dropFirst(prompt + 1).contains(where: { $0.role == .assistant && ($0.rowId ?? 0) > row }) else { return }
+            self.turn.followsStopAt = nil
+            self.turn.armedAt = nil
+            self.onSessionInfo(["running": false])
+            self.scheduleTurnEndRead(force: true)
+            self.scheduleFlush()
+        }
+    }
+
     private func onSessionInfo(_ p: JSONValue) {
+        applyServerQueue(from: p)
+        let previouslyLive = turn.turnLive
+        defer { if !previouslyLive && turn.turnLive && !queuedMessages.isEmpty { drainQueueHead() } }
         applyModelInfo(p)                       // MENUS (spec 1x §2.1 rule 2): before the running guard
         guard let running = p["running"]?.bool else { return }
         if running {
+            invalidateIdleProbe()
             turn.idleConfirmed = false
             if turn.interrupted {
                 if turn.stopPending { reinterrupt() }
@@ -839,7 +1022,10 @@ extension LiveChatSession {
             }
             if !turn.busy || !turn.turnLive {
                 AppLog.trace("turn", "info running on \(logIds): turn marked live (\(turn.busy ? "our send" : "a turn this phone didn't send"))")
-                if !turn.busy { turn.userAnchorId = nil; turn.anchorPromptKey = nil }      // a turn this phone didn't send
+                if !turn.busy {
+                    turn.userAnchorId = nil; turn.anchorPromptKey = nil
+                    if !mergeForeignPrompt(p) { scheduleForeignPromptRead() }
+                }
                 turn.busy = true
                 turn.turnLive = true
                 if turn.turnStartedAt == nil {
@@ -881,6 +1067,7 @@ extension LiveChatSession {
             scheduleQueueDrain(after: .zero)
             return
         }
+        terminalRevision += 1
         let wasLive = turn.turnLive
         flushDeltas()
         var survived = false
@@ -899,8 +1086,7 @@ extension LiveChatSession {
         if survived, let sid = turn.heartbeatSettledStreamId { turn.heartbeatSettledStreamId = sid }
         changes.markState()
         if wasLive && !survived { scheduleTurnEndRead(force: true) } else { scheduleTurnEndRead() }
-        // Settled by running:false before its message.complete: give that frame time to land before the next prompt.
-        scheduleQueueDrain(after: queueDrainFallback)
+        scheduleQueueDrain(after: .zero)
     }
 
     private func onError(_ p: JSONValue) {

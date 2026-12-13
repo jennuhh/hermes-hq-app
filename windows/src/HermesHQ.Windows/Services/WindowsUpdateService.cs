@@ -23,7 +23,12 @@ public enum WindowsUpdateUiState
 /// swap script so Hermes HQ restarts seamlessly on the new version.
 public static class WindowsUpdateService
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(180) };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(15),
+    })
+    { Timeout = TimeSpan.FromSeconds(180) };
     private static readonly object Gate = new();
     private static bool _backgroundStarted;
     private static Task<UpdateCheckResult>? _activeCheck;
@@ -130,29 +135,42 @@ public static class WindowsUpdateService
                 var pct = (int)Math.Round(Math.Clamp(p, 0, 1) * 100);
                 var label = p < 0.91 ? $"Downloading {release.Version.ToString(3)}… {pct}%"
                     : p < 0.95 ? "Verifying SHA-256 checksum…"
-                    : "Extracting update…";
+                    : p < 0.98 ? "Extracting update…"
+                    : "Verifying signature…";
                 SetState(WindowsUpdateUiState.Downloading, release, p, label);
             });
 
-            var staged = await WindowsAppUpdater.DownloadAndStageAsync(Http, release, UpdatesRoot, reporter);
+            var expectedPublisher = WindowsAppUpdater.TryGetVerifiedPublisherSubject();
+            var staged = await WindowsAppUpdater.DownloadAndStageAsync(
+                Http,
+                release,
+                UpdatesRoot,
+                reporter,
+                signatureVerifier: exePath => WindowsAppUpdater.VerifyAuthenticodeSignature(
+                    exePath,
+                    expectedSubject: expectedPublisher));
 
             SetState(WindowsUpdateUiState.Applying, release, 1.0, "Restarting to finish update…");
             var scriptPath = Path.Combine(staged.StagingDir, "apply-update.ps1");
-            var script = WindowsAppUpdater.BuildApplyScript(
-                waitPid: Environment.ProcessId,
-                stagedDir: staged.ContentDir,
-                installDir: installDir,
-                stagingRoot: staged.StagingDir);
+            var script = WindowsAppUpdater.BuildApplyScript();
             await File.WriteAllTextAsync(scriptPath, script, Encoding.UTF8);
 
             var psi = new ProcessStartInfo
             {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+                FileName = WindowsAppUpdater.ResolveWindowsPowerShellPath(),
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = staged.StagingDir,
             };
+            foreach (var arg in WindowsAppUpdater.BuildApplyArguments(
+                scriptPath: scriptPath,
+                waitPid: Environment.ProcessId,
+                stagedDir: staged.ContentDir,
+                installDir: installDir,
+                stagingRoot: staged.StagingDir))
+            {
+                psi.ArgumentList.Add(arg);
+            }
             Process.Start(psi);
             AppLog.Note("update", $"launched updater script for {release.Tag}; shutting down");
 

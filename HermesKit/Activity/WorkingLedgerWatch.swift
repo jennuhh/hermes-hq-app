@@ -68,8 +68,10 @@ import Foundation
     private var loop: Task<Void, Never>?
     private var pokeTimer: Task<Void, Never>?
     private var lastReadAt: Date?
-    private var idleTicks = 0
-    private var workingTicks = 0
+    private var lastRosterAt: ContinuousClock.Instant?
+    private var rosterTask: Task<Void, Never>?
+    private var reading = false
+    private var pokeOwed = false
     /// Minimum spacing between `poke()`-triggered reads so rapid `sessions.changed` bursts don't storm the gateway.
     var pokeCooldown: TimeInterval = 2.0
     private var missingSince: [String: Date] = [:]
@@ -79,6 +81,7 @@ import Foundation
     init(client: any GatewayClient) { self.client = client }
 
     isolated deinit {
+        rosterTask?.cancel()
         loop?.cancel()
         pokeTimer?.cancel()
     }
@@ -92,8 +95,10 @@ import Foundation
         loop = nil
         pokeTimer?.cancel()
         pokeTimer = nil
-        idleTicks = 0
-        workingTicks = 0
+        rosterTask?.cancel(); rosterTask = nil
+        lastRosterAt = nil
+        reading = false
+        pokeOwed = false
         guard on else { return }
         startLoop()
     }
@@ -123,8 +128,7 @@ import Foundation
     private func restartLoopNow() {
         pokeTimer?.cancel()
         pokeTimer = nil
-        idleTicks = 0
-        workingTicks = 0
+        if reading { pokeOwed = true; return }
         loop?.cancel()
         loop = nil
         startLoop()
@@ -135,18 +139,22 @@ import Foundation
             while !Task.isCancelled {
                 guard let self, self.wanted else { return }
                 let idle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
-                // Poll per-bot `subagent.roster` every 3rd tick (~15 s working / ~90 s idle) instead of every 5 s × N bots.
-                let includeRoster = idle ? (self.idleTicks % 3 == 0) : (self.workingTicks % 3 == 0)
-                await self.readOnce(includeRoster: includeRoster)
-                guard !Task.isCancelled else { return }
-                let nowIdle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
-                if nowIdle {
-                    self.idleTicks += 1
-                    self.workingTicks = 0
-                } else {
-                    self.idleTicks = 0
-                    self.workingTicks += 1
+                // Pokes can advance the ledger, but cannot restart a slow sweep.
+                let cadence = idle && self.interval >= .seconds(1) ? max(self.interval, self.idleInterval) : self.interval
+                if self.rosterTask == nil, self.lastRosterAt.map({ ContinuousClock.now - $0 >= cadence * 3 }) ?? true {
+                    self.lastRosterAt = .now
+                    self.rosterTask = Task { [weak self] in
+                        guard let self, !Task.isCancelled else { return }
+                        await self.readRoster()
+                        if !Task.isCancelled { self.rosterTask = nil }
+                    }
                 }
+                self.reading = true
+                await self.readOnce(includeRoster: false)
+                guard !Task.isCancelled else { return }
+                self.reading = false
+                if self.pokeOwed { self.pokeOwed = false; continue }
+                let nowIdle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
                 let baseWait = (nowIdle && self.interval >= .seconds(1)) ? max(self.interval, self.idleInterval) : self.interval
                 await PowerPolls.wait(baseWait, floor: .zero)
             }
@@ -166,6 +174,7 @@ import Foundation
         loop = nil
         pokeTimer?.cancel()
         pokeTimer = nil
+        rosterTask?.cancel(); rosterTask = nil
         backgroundBy = [:]
         if !storedIds.isEmpty || !backgroundIds.isEmpty || !rosterWork.isEmpty {
             storedIds = []; backgroundIds = []; rosterWork = [:]; onChange?()
@@ -178,23 +187,35 @@ import Foundation
         if let since = rosterMissingSince, now().timeIntervalSince(since) < missingRecheck { return }
         let names = Array(Set(profiles().map { $0.isEmpty ? "default" : $0 })).sorted()
         guard !names.isEmpty else { return }
-        var next = backgroundBy.filter { names.contains($0.key) }
-        for name in names {
-            let params: JSONValue = name == "default" ? .object([:]) : .object(["profile": .string(name)])
-            do {
-                let answer = try await client.call("subagent.roster", params, timeout: .seconds(10))
-                rosterMissingSince = nil
-                next[name] = Self.rosterCounts(answer)
-            } catch let error as RPCError where error.code == -32601 {
-                AppLog.trace("sessions", "working ledger: this gateway has no subagent.roster, asked again later")
-                rosterMissingSince = now()
-                next = [:]
-                break
-            } catch {
-                continue
+        let current = Set(names)
+        var next = backgroundBy.filter { current.contains($0.key) }
+        let client = self.client
+        var unsupported = false
+        await withChildTasks(of: (String, [String: RosterWork]?, Bool).self) { group in
+            var remaining = names.makeIterator()
+            func add(_ name: String) {
+                group.addTask {
+                    let params: JSONValue = name == "default" ? .object([:]) : .object(["profile": .string(name)])
+                    do {
+                        let answer = try await client.call("subagent.roster", params, timeout: .seconds(10))
+                        return (name, Self.rosterCounts(answer), false)
+                    } catch { return (name, nil, (error as? RPCError)?.code == -32601) }
+                }
             }
-            guard !Task.isCancelled else { return }
+            for _ in 0..<min(2, names.count) { if let name = remaining.next() { add(name) } }
+            while let (name, answer, missing) = await group.next() {
+                if Task.isCancelled || missing {
+                    unsupported = missing
+                    group.cancelAll()
+                    break
+                }
+                if let answer { next[name] = answer }
+                if let name = remaining.next() { add(name) }
+            }
         }
+        guard !Task.isCancelled else { return }
+        rosterMissingSince = unsupported ? now() : nil
+        if unsupported { next.removeAll() }
         backgroundBy = next
         var merged: [String: RosterWork] = [:]
         for perProfile in next.values {

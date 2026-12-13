@@ -16,11 +16,23 @@ extension ChatViewController {
         }
     }
 
-    /// A held page card's menu: Open, Pin, Share…, Copy Path. Any other `#media:` link keeps the message's menu.
+    /// A held page card's or video card's menu: Open, Pin, Share…, Save As…, Copy Path. Any other `#media:` link keeps
+    /// the message's menu.
     func pageCardMenu(_ ref: MediaRef, url: URL) -> UIMenu? {
-        guard let path = ref.attachment.gatewayPath, HTMLPageSheet.opens(name: path) else { return nil }
-        let open = UIAction(title: "Open", image: UIImage(systemName: "safari")) { [weak self] _ in self?.chatCellOpen(url: url) }
-        open.accessibilityIdentifier = "page.open"
+        guard let path = ref.attachment.gatewayPath else { return nil }
+        let isPage = HTMLPageSheet.opens(name: path)
+        let isVideo = ref.kind == .video
+        guard isPage || isVideo else { return nil }
+        let open: UIAction
+        if isVideo {
+            open = UIAction(title: "Open in Player", image: UIImage(systemName: "play.rectangle")) { [weak self] _ in
+                self?.chatCellOpenVideo(url: nil, ref: ref, startTime: nil)
+            }
+            open.accessibilityIdentifier = "video.open"
+        } else {
+            open = UIAction(title: "Open", image: UIImage(systemName: "safari")) { [weak self] _ in self?.chatCellOpen(url: url) }
+            open.accessibilityIdentifier = "page.open"
+        }
         let share = UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self, let context = self.mediaContext else { return }
             FilePreviewPresenter.shared.shareFile(path: path, name: ref.attachment.name, context: context, from: self, row: nil)

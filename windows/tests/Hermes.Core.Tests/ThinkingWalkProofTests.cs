@@ -213,7 +213,7 @@ public sealed class ThinkingWalkProofTests
     {
         var inspector = Read("src", "HermesHQ.Windows", "Features", "Transcript", "ChatInspector.cs");
         Assert.Contains($"private const string TabKey = \"{Proof.InspectorTabKey}\";", inspector);
-        Assert.Contains("private static readonly string[] Titles = [\"Info\", \"Steps\", \"Files\", \"Helpers\", \"Chats\"];", inspector);
+        Assert.Contains("private static readonly string[] Titles = [\"Info\", \"Steps\", \"Files\", \"Helpers\", \"Chats\", \"Browser\", \"Terminal\", \"Review\"];", inspector);
         Assert.Contains("Text = steps.Count == 1 ? \"1 step\"", inspector);
     }
 

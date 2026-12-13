@@ -45,6 +45,7 @@ struct ThreadPlacement: Equatable {
 
 extension ChatViewController {
     func threadsHostChanged() {
+        threadLayout = nil
         threadsHost?.onChange = { [weak self] in self?.threadsChanged() }
         if isViewLoaded, threadsHost != nil { threadsChanged() }
     }
@@ -52,36 +53,39 @@ extension ChatViewController {
     /// The row builder's threads: each under the message it hangs under, open or folded (plus empty-chat threads).
     func addThreads(to input: inout ChatRowBuilder.Input) {
         guard let host = threadsHost else { return }
-        let threads = host.threads()
-        guard !threads.isEmpty else { return }
-        let messages = input.messages
-        for (index, hung) in ThreadRules.byAnchor(threads, in: messages) {
-            input.threads[messages[index].id] = hung.map {
-                ThreadRowInput(thread: $0, open: ThreadRules.isOpen($0, anchor: index, in: messages))
-            }
-        }
-        let unanchored = ThreadRules.unanchored(threads, in: messages)
-        if !unanchored.isEmpty {
-            input.threads[ThreadRows.emptyAnchorId] = unanchored.map { ThreadRowInput(thread: $0, open: true) }
-        }
+        prepareThreadLayout(in: input.messages)
+        input.threads = threadLayout?.rows ?? [:]
         input.threadTint = host.tint
     }
 
-    private func threadPlacements() -> [String: ThreadPlacement] {
-        guard let host = threadsHost else { return [:] }
+    private func prepareThreadLayout(in messages: [ChatMessage]) {
+        guard threadLayout == nil, let host = threadsHost else { return }
         let threads = host.threads()
-        guard !threads.isEmpty else { return [:] }
-        let messages = session.messages
-        var out: [String: ThreadPlacement] = [:]
-        for (index, hung) in ThreadRules.byAnchor(threads, in: messages) {
-            for thread in hung {
-                out[thread.id] = ThreadPlacement(anchor: messages[index].id, open: ThreadRules.isOpen(thread, anchor: index, in: messages))
+        var rows: [String: [ThreadRowInput]] = [:]
+        var placements: [String: ThreadPlacement] = [:]
+        if !threads.isEmpty {
+            let lastAnswer = messages.lastIndex {
+                $0.role == .assistant && $0.sender == nil && !$0.isStreaming && !ChatTranscript.blocks($0).isEmpty
+            } ?? -1
+            for (index, hung) in ThreadRules.byAnchor(threads, in: messages) {
+                let anchor = messages[index].id
+                rows[anchor] = hung.map { thread in
+                    let open = thread.running || thread.problem != nil || index >= lastAnswer
+                    placements[thread.id] = ThreadPlacement(anchor: anchor, open: open)
+                    return ThreadRowInput(thread: thread, open: open)
+                }
+            }
+            for thread in ThreadRules.unanchored(threads, in: messages) {
+                rows[ThreadRows.emptyAnchorId, default: []].append(ThreadRowInput(thread: thread, open: true))
+                placements[thread.id] = ThreadPlacement(anchor: ThreadRows.emptyAnchorId, open: true)
             }
         }
-        for thread in ThreadRules.unanchored(threads, in: messages) {
-            out[thread.id] = ThreadPlacement(anchor: ThreadRows.emptyAnchorId, open: true)
-        }
-        return out
+        threadLayout = (rows, placements)
+    }
+
+    private func threadPlacements() -> [String: ThreadPlacement] {
+        prepareThreadLayout(in: session.messages)
+        return threadLayout?.placements ?? [:]
     }
 
     /// The chat changed: a thread that moved or folded because of it (the main reply finished under an open thread)
@@ -102,6 +106,7 @@ extension ChatViewController {
 
     /// A thread changed by itself: the messages it hangs under (now and before) are rebuilt in place.
     func threadsChanged() {
+        threadLayout = nil
         guard isViewLoaded, threadsHost != nil else { return }
         updateBusyThreadBanner()
         let before = threadsDrawn

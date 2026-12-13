@@ -4,6 +4,12 @@ import UIKit
 @MainActor enum PhoneBotChats {
     static func present(from screen: ChatViewController, app: AppModel) {
         guard !DeviceWord.isMac, screen.presentedViewController == nil else { return }
+        #if !targetEnvironment(macCatalyst)
+        if app.account?.isOpenClaw == false, let drawer = screen.botChatsDrawer {
+            drawer.showChats(profile: screen.session.profile.isEmpty ? "default" : screen.session.profile)
+            return
+        }
+        #endif
         screen.stowKeys()
         let list = PhoneBotChatsController(screen: screen, app: app)
         let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
@@ -163,3 +169,41 @@ private final class PhoneBotChatsController: UIViewController, UITableViewDataSo
         }
     }
 }
+
+#if !targetEnvironment(macCatalyst)
+extension PhoneBotChats {
+    /// An explicit Chats command works even if the owner assigned the edge to another tool.
+    static func present(from host: UIViewController, app: AppModel, profile: String?) {
+        guard app.account?.isOpenClaw == false, host.presentedViewController == nil else { return }
+        if let screen = host as? ChatViewController, let drawer = screen.botChatsDrawer {
+            drawer.showChats(profile: profile)
+            return
+        }
+        let launcher = DrawerLauncher()
+        launcher.modalPresentationStyle = .overFullScreen
+        launcher.origin = host
+        host.view.endEditing(true)
+        host.present(launcher, animated: false) { [weak launcher, weak app] in
+            guard let launcher, let app else { return }
+            launcher.drawer = PhoneBotChatsDrawer(launcher: launcher, app: app)
+            launcher.drawer?.showChats(profile: profile)
+        }
+    }
+}
+
+/// Presents the drawer over the tab bar without creating a chat or disturbing a draft.
+final class DrawerLauncher: UIViewController {
+    weak var origin: UIViewController?
+    var drawer: PhoneBotChatsDrawer?
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed, let origin { HQToast.moveRecovery(from: self, to: origin) }
+    }
+
+    override func loadView() {
+        view = UIView()
+        view.backgroundColor = .clear
+    }
+}
+#endif

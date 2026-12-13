@@ -158,6 +158,12 @@ final class GatewayConfigStore {
         schedule()
     }
 
+    /// Sets `key` and flushes immediately (used when a field commits on disappear/bot switch so ephemeral stores never lose edits).
+    func setAndFlush(_ key: String, _ value: JSONValue) {
+        set(key, value)
+        flush()
+    }
+
     /// Back to the gateway's default for this key.
     func reset(_ key: String) {
         guard let value = defaults.flatMap({ ConfigPath.get($0, key) }) else { return }
@@ -175,9 +181,11 @@ final class GatewayConfigStore {
     private func schedule() {
         pending?.cancel()
         let delay = debounce
-        pending = Task { [weak self] in
+        // Retain `self` strongly until the debounce finishes so an ephemeral per-bot store whose field committed on
+        // disappear (after `SettingsBotScope.select` already called `flush()`) never drops its edit before saving.
+        pending = Task {
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
             self.pending = nil
             self.enqueueSave()
         }

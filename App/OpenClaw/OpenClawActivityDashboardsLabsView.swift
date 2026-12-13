@@ -13,7 +13,7 @@ import UIKit
 enum OpenClawActivityScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawActivityModel(client: client, account: account)
-        let page = MorePageController(title: "Activity", identifier: "openclaw.activity.page", OpenClawActivityView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.activity, identifier: "openclaw.activity.page", OpenClawActivityView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -79,7 +79,7 @@ final class OpenClawActivityModel {
     }
 
     struct SessionFeedRow: Identifiable, Hashable {
-        var id: String { key }
+        var id: String { "\(agentId):\(key)" }
         var key: String
         var title: String
         var agentId: String
@@ -103,7 +103,7 @@ final class OpenClawActivityModel {
         /// Whether the gateway says the session made pictures (nil: it does not say).
         var hasImages: Bool?
 
-        var isRunning: Bool { hasActiveRun || status == "running" }
+        var isRunning: Bool { status != "queued" && (hasActiveRun || status == "running") }
     }
 
     struct LiveToolEvent: Identifiable, Hashable {
@@ -129,6 +129,7 @@ final class OpenClawActivityModel {
     var feedSessions: [SessionFeedRow] = []
     var pulseCounts: [Int] = []
     var feedPeople: [(id: String, label: String)] = []
+    @ObservationIgnored private var feedScope: (query: String, person: String, range: FeedRange)?
     var feedPeopleFilter = "__all__"
     var feedQuery = ""
     var feedRange: FeedRange = .week
@@ -154,6 +155,7 @@ final class OpenClawActivityModel {
 
     // Audit Activity
     var events: [AuditEvent] = []
+    @ObservationIgnored private var auditScope: (kind: String, status: String)?
     var auditKindFilter = "all" // all | agent_run | tool_action | message
     var auditStatusFilter = "all"
     var auditNextCursor: String?
@@ -166,6 +168,7 @@ final class OpenClawActivityModel {
     // Artifacts (strictly requires sessionKey or runId!)
     var artifactSessions: [(key: String, label: String, agentId: String)] = []
     var selectedArtifactSessionKey = ""
+    @ObservationIgnored private var artifactScope: (session: String, run: String, images: Bool)?
     var artifactRunIdFilter = ""
     var artifactImagesOnly = false
     var artifacts: [ArtifactRow] = []
@@ -176,7 +179,33 @@ final class OpenClawActivityModel {
     // Inspector
     var inspectorModel: OpenClawRunInspectorModel?
 
-    var loading = false
+    // A slow audit request must not keep the feed loading or replace its error.
+    private var reads: [Tab: UUID] = [:]
+    private(set) var readErrors: [Tab: String] = [:]
+
+    func isLoading(_ tab: Tab) -> Bool { reads[tab] != nil }
+
+    private func beginRead(_ tab: Tab) -> UUID {
+        let id = UUID()
+        reads[tab] = id
+        readErrors[tab] = nil
+        return id
+    }
+
+    private func endRead(_ tab: Tab, _ id: UUID) {
+        if reads[tab] == id { reads[tab] = nil }
+    }
+
+    func retry(_ tab: Tab) async {
+        switch tab {
+        case .feed: await loadSessionsFeed()
+        case .live: await loadActiveSessions()
+        case .audit: await loadAudit(append: false)
+        case .suggestions: await loadSuggestions()
+        case .artifacts: await loadArtifacts()
+        }
+    }
+
     var busy = false
     var banner: String?
     var errorMessage: String?
@@ -277,7 +306,6 @@ final class OpenClawActivityModel {
         }
     }
 
-    /// The pulse's bucket edges: an hour each for the last day, a day each otherwise, the last one ending now.
     /// Sessions last active in each bucket between `edges` (ms), counted on the phone.
     static func localPulse(_ rows: [SessionFeedRow], edges: [Double]) -> [Int] {
         guard edges.count >= 2 else { return [] }
@@ -285,26 +313,26 @@ final class OpenClawActivityModel {
         for row in rows where row.updatedAtMs >= edges[0] {
             if let index = (0..<(edges.count - 1)).first(where: { row.updatedAtMs >= edges[$0] && row.updatedAtMs < edges[$0 + 1] }) {
                 counts[index] += 1
-            } else if row.updatedAtMs >= edges[edges.count - 1] {
-                counts[counts.count - 1] += 1
             }
         }
         return counts
     }
 
-    private func pulseEdges(nowMs: Double) -> [Double] {
-        let hourMs = 3_600_000.0
-        if feedRange == .day {
-            return (0...24).map { nowMs - Double(24 - $0) * hourMs }
+    /// OpenClaw includes both partial buckets at the ends of a rolling interval.
+    /// All time shows a year of monthly bars alongside the lifetime session total.
+    static func pulseEdges(_ range: FeedRange, now: Date, calendar: Calendar = .current) -> [Double] {
+        let component: Calendar.Component
+        let count: Int
+        switch range {
+        case .day: (component, count) = (.hour, 25)
+        case .week: (component, count) = (.day, 8)
+        case .month: (component, count) = (.day, 31)
+        case .all: (component, count) = (.month, 12)
         }
-        let days = feedRange == .week ? 7 : 30
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: nowMs / 1000))
-        var edges: [Double] = (0..<days).compactMap { index in
-            calendar.date(byAdding: .day, value: -(days - 1 - index), to: today).map { $0.timeIntervalSince1970 * 1000 }
+        let current = calendar.dateInterval(of: component, for: now)?.start ?? now
+        return ((1 - count)...1).compactMap { offset in
+            calendar.date(byAdding: component, value: offset, to: current).map { $0.timeIntervalSince1970 * 1000 }
         }
-        edges.append(nowMs)
-        return edges
     }
 
     func openSession(_ key: String, agentId: String? = nil) {
@@ -319,26 +347,27 @@ final class OpenClawActivityModel {
     // MARK: Load All Tabs
 
     func load() async {
-        loading = true
         errorMessage = nil
-        defer { loading = false }
-
+        async let active: Void = loadActiveSessions()
+        async let audit: Void = loadAudit(append: false)
+        async let tasks: Void = loadSuggestions()
         await loadSessionsFeed()
-        await loadActiveSessions()
-        await loadAudit(append: false)
-        await loadSuggestions()
-        await loadArtifacts()
+        if !isLoading(.artifacts) { await loadArtifacts() }
+        _ = await (active, audit, tasks)
     }
 
     func loadSessionsFeed() async {
-        let nowMs = Date().timeIntervalSince1970 * 1000
-        let boundaries = pulseEdges(nowMs: nowMs)
+        let id = beginRead(.feed)
+        defer { endRead(.feed, id) }
+        let boundaries = Self.pulseEdges(feedRange, now: Date())
         var params: [String: JSONValue] = [
+            "rowMode": "compact", "archived": "all", "includeGlobal": true, "includeUnknown": true,
+            "includeDerivedTitles": true, "includeLastMessage": true, "excludeSubagents": true,
             "includeActivitySummary": .bool(true),
             "activityPulseBoundaries": .array(boundaries.map(JSONValue.number)),
             "sortBy": .string("activity"),
             "includePeople": .bool(true),
-            "limit": .number(40),
+            "limit": .number(100),
         ]
         if feedPeopleFilter == "__me__" {
             params["involvingMe"] = .bool(true)
@@ -349,11 +378,25 @@ final class OpenClawActivityModel {
         let query = feedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { params["search"] = .string(query) }
 
+        if feedScope?.query != query || feedScope?.person != feedPeopleFilter || feedScope?.range != feedRange {
+            feedSessions = []
+            pulseCounts = []
+            feedScope = (query, feedPeopleFilter, feedRange)
+        }
         do {
             let res = try await client.openClawNativeRequest("sessions.list", params: .object(params), timeout: .seconds(15))
-            let rows = (res["sessions"]?.array ?? []).compactMap(parseSessionFeedRow)
+            guard reads[.feed] == id, !Task.isCancelled else { return }
+            guard let sessions = res["sessions"]?.array else {
+                throw MenusError("OpenClaw didn’t return a session feed. Try refreshing.")
+            }
+            let rows = sessions.compactMap(parseSessionFeedRow)
             feedSessions = rows
+            // Narrowing the feed should not hide the selected artifact session.
+            let selection = artifactSessions.first { $0.key == selectedArtifactSessionKey }
             artifactSessions = rows.map { ($0.key, $0.title, $0.agentId) }
+            if let selection, !artifactSessions.contains(where: { $0.key == selection.key }) {
+                artifactSessions.insert(selection, at: 0)
+            }
             if selectedArtifactSessionKey.isEmpty, let first = rows.first {
                 selectedArtifactSessionKey = first.key
             }
@@ -370,21 +413,20 @@ final class OpenClawActivityModel {
             let pulse = res["activityPulse"]
             pulseStats = PulseStats(sessions: pulse?["sessions"]?.int, started: pulse?["started"]?.int,
                                     people: pulse?["people"]?.int, running: pulse?["running"]?.int)
-            feedPeople = (res["people"]?.array ?? []).compactMap { p in
-                guard let id = RosterText.trimmed(p["profileId"]) ?? RosterText.trimmed(p["id"]) else { return nil }
-                return (id: id, label: RosterText.trimmed(p["displayName"]) ?? RosterText.trimmed(p["label"]) ?? id)
-            }
+            feedPeople = OpenClawActivitySupport.sessionPeople(res)
 
             // Ensure durable summaries in a single small batch (<= 20) for rows lacking one
-            let missing = rows.filter { $0.summaryHeadline == nil && $0.summaryText == nil }.prefix(20)
+            let missing = rows.filter { $0.canEnsureRecap && $0.summaryHeadline == nil && $0.summaryText == nil }.prefix(20)
             if !missing.isEmpty, canWrite, handshake?.supportsMethod("sessions.activitySummary.ensure") != false {
                 let batch: [JSONValue] = missing.map { .object(["key": .string($0.key), "agentId": .string($0.agentId)]) }
                 if let ensured = try? await client.openClawNativeRequest("sessions.activitySummary.ensure", params: .object(["sessions": .array(batch)]), timeout: .seconds(15)) {
+                    guard reads[.feed] == id, !Task.isCancelled else { return }
                     applyEnsuredSummaries(ensured)
                 }
             }
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            guard reads[.feed] == id, !Task.isCancelled else { return }
+            readErrors[.feed] = OpenClawErrors.message(for: error)
         }
     }
 
@@ -409,9 +451,9 @@ final class OpenClawActivityModel {
 
     /// "Retry recap": asks the gateway to write this one session's recap again.
     func retryRecap(_ row: SessionFeedRow) async {
-        guard canRetryRecap, !recapBusy.contains(row.key) else { return }
-        recapBusy.insert(row.key)
-        defer { recapBusy.remove(row.key) }
+        guard canRetryRecap, !recapBusy.contains(row.id) else { return }
+        recapBusy.insert(row.id)
+        defer { recapBusy.remove(row.id) }
         let batch: [JSONValue] = [.object(["key": .string(row.key), "agentId": .string(row.agentId)])]
         do {
             let ensured = try await client.openClawNativeRequest("sessions.activitySummary.ensure", params: .object(["sessions": .array(batch)]), timeout: .seconds(20))
@@ -423,44 +465,71 @@ final class OpenClawActivityModel {
 
     /// "Older images": the next (up to four) pictures the session made, oldest last.
     func loadOlderImages(_ row: SessionFeedRow) async {
-        guard !feedImagesBusy.contains(row.key), !feedImagesDone.contains(row.key) else { return }
+        guard !feedImagesBusy.contains(row.id), !feedImagesDone.contains(row.id) else { return }
         guard let params = OpenClawActivitySupport.buildArtifactsListParams(
-            sessionKey: row.key, runId: nil, agentId: row.agentId, imagesOnly: true, limit: 4, cursor: feedImageCursor[row.key]
+            sessionKey: row.key, runId: nil, agentId: row.agentId, imagesOnly: true, limit: 4, cursor: feedImageCursor[row.id]
         ) else { return }
-        feedImagesBusy.insert(row.key)
-        defer { feedImagesBusy.remove(row.key) }
+        feedImagesBusy.insert(row.id)
+        errorMessage = nil
+        defer { feedImagesBusy.remove(row.id) }
         do {
             let res = try await client.openClawNativeRequest("artifacts.list", params: params, timeout: .seconds(15))
-            let found = (res["artifacts"]?.array ?? []).compactMap {
-                OpenClawActivitySupport.parseArtifact($0, fallbackSessionKey: row.key)
+            guard let raw = res["artifacts"]?.array else {
+                throw MenusError("OpenClaw didn’t return the image list. Try again.")
             }
-            let seen = Set((feedImages[row.key] ?? []).map(\.id))
-            feedImages[row.key, default: []].append(contentsOf: found.filter { !seen.contains($0.id) })
+            let found = raw.compactMap {
+                OpenClawActivitySupport.parseArtifact($0, fallbackSessionKey: row.key, fallbackAgentId: row.agentId)
+            }
+            let seen = Set((feedImages[row.id] ?? []).map(\.id))
+            feedImages[row.id, default: []].append(contentsOf: found.filter { !seen.contains($0.id) })
             if let next = RosterText.trimmed(res["nextCursor"]), !found.isEmpty {
-                feedImageCursor[row.key] = next
+                feedImageCursor[row.id] = next
             } else {
-                feedImagesDone.insert(row.key)
+                feedImagesDone.insert(row.id)
             }
         } catch {
-            feedImagesDone.insert(row.key)
-            if !OpenClawErrors.isUnknownMethod(error) {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
+            // A failed page says nothing about whether the session has pictures.
+            // Keep the cursor and the retry action until a successful final page.
+            guard !Task.isCancelled else { return }
+            errorMessage = OpenClawErrors.isUnknownMethod(error)
+                ? "This gateway doesn’t support artifacts."
+                : OpenClawErrors.message(for: error)
         }
     }
 
     func loadActiveSessions() async {
-        if let res = try? await client.openClawNativeRequest("sessions.list", params: .object([
-            "activeOnly": .bool(true),
-            "limit": .number(30),
-        ]), timeout: .seconds(12)) {
-            activeSessions = (res["sessions"]?.array ?? []).compactMap(parseSessionFeedRow)
+        let id = beginRead(.live)
+        defer { endRead(.live, id) }
+        do {
+            let res = try await client.openClawNativeRequest("sessions.list", params: .object([
+                "rowMode": "compact", "archived": "all", "includeGlobal": true, "includeUnknown": true,
+                "includeDerivedTitles": true, "activeOnly": true, "limit": 100,
+            ]), timeout: .seconds(12))
+            guard reads[.live] == id, !Task.isCancelled else { return }
+            guard let sessions = res["sessions"]?.array else {
+                throw MenusError("OpenClaw didn’t return active sessions. Try refreshing.")
+            }
+            activeSessions = sessions.compactMap(parseSessionFeedRow)
+        } catch {
+            guard reads[.live] == id, !Task.isCancelled else { return }
+            readErrors[.live] = OpenClawErrors.message(for: error)
         }
     }
 
     func loadAudit(append: Bool) async {
-        if append { loadingMoreAudit = true }
-        defer { loadingMoreAudit = false }
+        if append && (isLoading(.audit) || auditNextCursor == nil) { return }
+        if auditScope?.kind != auditKindFilter || auditScope?.status != auditStatusFilter {
+            guard !append else { return }
+            auditNextCursor = nil
+            events = []
+            auditScope = (auditKindFilter, auditStatusFilter)
+        }
+        let id = beginRead(.audit)
+        loadingMoreAudit = append
+        defer {
+            if reads[.audit] == id { loadingMoreAudit = false }
+            endRead(.audit, id)
+        }
 
         var params: [String: JSONValue] = ["limit": .number(60)]
         if auditKindFilter != "all" { params["kind"] = .string(auditKindFilter) }
@@ -476,6 +545,7 @@ final class OpenClawActivityModel {
                 if legacy["kind"]?.string == "message" { legacy.removeValue(forKey: "kind") }
                 res = try await client.openClawNativeRequest("audit.list", params: .object(legacy), timeout: .seconds(15))
             }
+            guard reads[.audit] == id, !Task.isCancelled else { return }
             let raw = res["events"]?.array ?? res["items"]?.array ?? []
             let parsed = raw.enumerated().map { OpenClawActivitySupport.parseAuditEvent($0.element, fallbackIndex: events.count + $0.offset) }
             if append {
@@ -486,18 +556,25 @@ final class OpenClawActivityModel {
             }
             auditNextCursor = RosterText.trimmed(res["nextCursor"])
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            guard reads[.audit] == id, !Task.isCancelled else { return }
+            readErrors[.audit] = OpenClawErrors.message(for: error)
         }
     }
 
     func loadSuggestions() async {
+        let id = beginRead(.suggestions)
+        defer { endRead(.suggestions, id) }
         do {
             let sug = try await client.openClawNativeRequest("taskSuggestions.list", params: .object([:]), timeout: .seconds(12))
+            guard reads[.suggestions] == id, !Task.isCancelled else { return }
             let raw = sug["suggestions"]?.array ?? []
             suggestions = raw.compactMap(OpenClawActivitySupport.parseTaskSuggestion)
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            errorMessage = OpenClawErrors.message(for: err)
-        } catch {}
+        } catch {
+            guard reads[.suggestions] == id, !Task.isCancelled else { return }
+            readErrors[.suggestions] = OpenClawErrors.isUnknownMethod(error)
+                ? "This gateway doesn’t support task suggestions."
+                : OpenClawErrors.message(for: error)
+        }
     }
 
     func actOnSuggestion(_ suggestion: TaskSuggestion, accept: Bool) async {
@@ -535,9 +612,19 @@ final class OpenClawActivityModel {
     }
 
     func loadArtifacts() async {
+        let id = beginRead(.artifacts)
+        defer { endRead(.artifacts, id) }
+        let session = selectedArtifactSessionKey
+        let run = artifactRunIdFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let agent = artifactSessions.first { $0.key == session }?.agentId
+        if artifactScope?.session != session || artifactScope?.run != run || artifactScope?.images != artifactImagesOnly {
+            artifacts = []
+            artifactScope = (session, run, artifactImagesOnly)
+        }
         guard let params = OpenClawActivitySupport.buildArtifactsListParams(
-            sessionKey: selectedArtifactSessionKey,
-            runId: artifactRunIdFilter,
+            sessionKey: session,
+            runId: run,
+            agentId: agent,
             imagesOnly: artifactImagesOnly,
             limit: artifactImagesOnly ? 4 : nil
         ) else {
@@ -546,27 +633,37 @@ final class OpenClawActivityModel {
         }
         do {
             let res = try await client.openClawNativeRequest("artifacts.list", params: params, timeout: .seconds(15))
-            artifacts = (res["artifacts"]?.array ?? []).compactMap {
+            guard reads[.artifacts] == id, !Task.isCancelled else { return }
+            guard let raw = res["artifacts"]?.array else {
+                throw MenusError("OpenClaw didn’t return the artifact list. Try again.")
+            }
+            artifacts = raw.compactMap {
                 OpenClawActivitySupport.parseArtifact(
                     $0,
-                    fallbackSessionKey: selectedArtifactSessionKey.isEmpty ? nil : selectedArtifactSessionKey,
-                    fallbackRunId: artifactRunIdFilter.isEmpty ? nil : artifactRunIdFilter
+                    fallbackSessionKey: session.isEmpty ? nil : session,
+                    fallbackRunId: run.isEmpty ? nil : run,
+                    fallbackAgentId: agent
                 )
             }
         } catch {
-            artifacts = []
-            if !OpenClawErrors.isUnknownMethod(error) {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
+            guard reads[.artifacts] == id, !Task.isCancelled else { return }
+            readErrors[.artifacts] = OpenClawErrors.isUnknownMethod(error)
+                ? "This gateway doesn’t support artifacts."
+                : OpenClawErrors.message(for: error)
         }
     }
 
     func downloadArtifact(_ art: ArtifactRow) async {
-        var params: [String: JSONValue] = ["artifactId": .string(art.id)]
-        if let sk = art.sessionKey, !sk.isEmpty { params["sessionKey"] = .string(sk) }
-        else if !selectedArtifactSessionKey.isEmpty { params["sessionKey"] = .string(selectedArtifactSessionKey) }
-        if let rid = art.runId, !rid.isEmpty { params["runId"] = .string(rid) }
-        else if !artifactRunIdFilter.isEmpty { params["runId"] = .string(artifactRunIdFilter) }
+        // Pictures on the feed carry their own scope. Filters on the Artifacts tab
+        // may point to an unrelated run or another agent.
+        guard art.downloadMode != "unsupported",
+              var params = OpenClawActivitySupport.buildArtifactsListParams(
+                  sessionKey: art.sessionKey, runId: art.runId, agentId: art.agentId
+              )?.object else {
+            errorMessage = "This artifact isn’t available for download."
+            return
+        }
+        params["artifactId"] = .string(art.id)
 
         busy = true
         errorMessage = nil
@@ -584,13 +681,15 @@ final class OpenClawActivityModel {
                     OpenClawShareHelper.share(data: data, filename: filename)
                 }
             } else if let rawUrl = RosterText.trimmed(res["url"]),
-                      let resolved = URL(string: rawUrl, relativeTo: account.baseURL)?.absoluteURL {
+                      let resolved = URL(string: rawUrl, relativeTo: account.baseURL)?.absoluteURL,
+                      let scheme = resolved.scheme?.lowercased(), scheme == "https" || scheme == "http" {
                 var req = URLRequest(url: resolved)
                 req.timeoutInterval = 25
-                if OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL) {
+                let isSameOrigin = OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL)
+                if isSameOrigin {
                     for (k, v) in client.openClawHTTPHeaders { req.setValue(v, forHTTPHeaderField: k) }
                 }
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await OpenClawWebSurfacePolicy.noRedirectSession.data(for: req)
                 if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     errorMessage = "Artifact download failed (HTTP \(http.statusCode))."
                     return
@@ -617,24 +716,33 @@ final class OpenClawActivityModel {
             await loadActiveSessions()
         case "agent", "session.tool":
             let p = ev.payload
-            let sk = RosterText.trimmed(p["sessionKey"]) ?? ""
+            let data = p["data"] ?? p
             let rid = RosterText.trimmed(p["runId"])
-            let stream = p["stream"]?.string ?? ev.name
-            let toolName = RosterText.trimmed(p["data"]?["name"]) ?? RosterText.trimmed(p["toolName"]) ?? stream
-            let phase = (p["data"]?["phase"]?.string ?? p["phase"]?.string ?? p["status"]?.string ?? "").lowercased()
-            let mappedStatus: String
-            if phase.contains("err") || phase.contains("fail") { mappedStatus = "error" }
-            else if phase.contains("end") || phase.contains("done") || phase.contains("result") { mappedStatus = "done" }
-            else { mappedStatus = "running" }
-            let detail = RosterText.trimmed(p["data"]?["summary"]) ?? RosterText.trimmed(p["data"]?["error"]) ?? phase
+            let stream = p["stream"]?.string
+            let candidate = stream == "item" && data["kind"]?.string == "answer_candidate"
+            guard stream == "tool" || candidate || (stream == nil && ev.name == "session.tool") else { return }
+            let phase = (data["phase"]?.string ?? p["phase"]?.string ?? p["status"]?.string ?? "").lowercased()
+            let status: String
+            if candidate {
+                guard let state = data["status"]?.string, ["candidate", "superseded", "selected"].contains(state) else { return }
+                status = state == "candidate" ? "running" : "done"
+            } else {
+                status = Self.toolStatus(data, phase: phase)
+            }
+            // A result replaces the start/update row for that invocation. The same
+            // invocation can arrive on either the agent or the session.tool stream.
+            let call = RosterText.trimmed(data[candidate ? "itemId" : "toolCallId"])
+            let id: String
+            if let rid, let call { id = "\(rid):\(candidate ? "answer" : "tool"):\(call)" }
+            else { id = UUID().uuidString }
+            let previous = liveEvents.firstIndex { $0.id == id }.map { liveEvents.remove(at: $0) }
+            let name = RosterText.trimmed(data["name"]) ?? RosterText.trimmed(p["toolName"]) ?? previous?.toolName
+            let detail = RosterText.trimmed(data["summary"]) ?? RosterText.trimmed(data["error"])
+                ?? RosterText.trimmed(data["status"]) ?? phase
             let item = LiveToolEvent(
-                id: "\(ev.seq ?? 0)-\(UUID().uuidString.prefix(6))",
-                sessionKey: sk,
-                runId: rid,
-                toolName: toolName,
-                status: mappedStatus,
-                detail: detail,
-                receivedAt: ev.receivedAt
+                id: id, sessionKey: RosterText.trimmed(p["sessionKey"]) ?? previous?.sessionKey ?? "", runId: rid,
+                toolName: candidate ? "Answer candidate" : name ?? "Tool",
+                status: status, detail: detail, receivedAt: ev.receivedAt
             )
             liveEvents.insert(item, at: 0)
             if liveEvents.count > 120 { liveEvents.removeLast(liveEvents.count - 120) }
@@ -643,23 +751,35 @@ final class OpenClawActivityModel {
         }
     }
 
+    private static func toolStatus(_ data: JSONValue, phase: String) -> String {
+        if phase.contains("err") || phase.contains("fail") { return "error" }
+        guard ["result", "end", "done", "completed"].contains(phase) else { return "running" }
+        let result = data["result"]
+        let status = (data["status"]?.string ?? result?["status"]?.string ?? "").lowercased()
+        let exitCode = result?["exitCode"]?.int ?? data["exitCode"]?.int ?? 0
+        if data["isError"]?.bool == true || data["is_error"]?.bool == true ||
+            result?["isError"]?.bool == true || result?["is_error"]?.bool == true ||
+            status.contains("error") || status.contains("fail") || exitCode != 0 { return "error" }
+        return "done"
+    }
+
     private func parseSessionFeedRow(_ s: JSONValue) -> SessionFeedRow? {
         guard let key = RosterText.trimmed(s["key"]) ?? RosterText.trimmed(s["sessionKey"]) else { return nil }
         let summary = s["activitySummary"]
         return SessionFeedRow(
             key: key,
-            title: RosterText.trimmed(s["label"]) ?? RosterText.trimmed(s["derivedTitle"]) ?? key,
-            agentId: RosterText.trimmed(s["agentId"]) ?? "main",
-            status: s["status"]?.string ?? "idle",
+            title: OpenClawActivitySupport.sessionTitle(s, key: key),
+            agentId: RosterText.trimmed(s["agentId"]) ?? OpenClawTranslation.agentId(fromSessionKey: key),
+            status: RosterText.trimmed(s["status"])?.lowercased() ?? "idle",
             summaryHeadline: RosterText.trimmed(summary?["headline"]),
             summaryText: RosterText.trimmed(summary?["summary"]) ?? RosterText.trimmed(summary?["text"]),
-            updatedAtMs: s["updatedAt"]?.double ?? s["lastActivityAt"]?.double ?? 0,
+            updatedAtMs: OpenClawActivitySupport.activityTimeMs(s),
             branch: RosterText.trimmed(s["gitBranch"]) ?? RosterText.trimmed(s["branch"]),
             channel: RosterText.trimmed(s["channel"]) ?? RosterText.trimmed(s["lastChannel"])
                 ?? RosterText.trimmed(s["deliveryContext"]?["channel"]) ?? RosterText.trimmed(s["origin"]?["provider"]),
             isAutomation: s["hasAutomation"]?.bool == true || s["createdVia"]?.string == "cron" || s["kind"]?.string == "cron"
                 || key.contains(":cron:"),
-            hasActiveRun: s["hasActiveRun"]?.bool == true,
+            hasActiveRun: OpenClawTranslation.isRunningRow(s),
             runId: RosterText.trimmed(s["observerDigest"]?["runId"]),
             recapState: RosterText.trimmed(summary?["state"]),
             recapUpdatedAtMs: summary?["updatedAt"]?.double,
@@ -740,6 +860,7 @@ private struct OpenClawActivityLink: View {
                 .foregroundStyle(Color.hqLabel2)
                 .frame(minHeight: dp(24))
                 .contentShape(Rectangle())
+                .ocTapRoom(drawn: dp(24))
         }
         .buttonStyle(.plain)
     }
@@ -786,7 +907,7 @@ struct OpenClawActivityView: View {
 
     private func page(wide: Bool) -> some View {
         ScrollViewReader { proxy in
-            OCPage("Activity", subtitle: "Recent sessions across people using this gateway.") {
+            OCPage(subtitle: "Sessions and activity across this gateway.") {
                 if let banner = model.banner {
                     OCNotice(banner, tone: .ok)
                 }
@@ -795,7 +916,13 @@ struct OpenClawActivityView: View {
                 }
                 OCTabs(OpenClawActivityModel.Tab.allCases, selection: $model.selectedTab,
                        identifier: "openclaw.activity.tabs") { $0.rawValue }
-                switch model.selectedTab {
+                let tab = model.selectedTab
+                if let error = model.readErrors[tab] {
+                    OCNotice(error, tone: .bad) {
+                        Button("Try again") { Task { await model.retry(tab) } }.ocButton()
+                    }
+                }
+                switch tab {
                 case .feed: OpenClawActivitySessionsTab(model: model, wide: wide)
                 case .live: OpenClawActivityLiveTab(model: model, wide: wide, topID: Self.liveTop)
                 case .audit: OpenClawActivityAuditTab(model: model, wide: wide)
@@ -856,12 +983,23 @@ private struct OpenClawActivitySessionsTab: View {
             OpenClawActivityPulseCard(model: model, wide: wide)
         }
         if model.feedSessions.isEmpty {
-            if model.loading {
-                OCEmpty("Loading activity feed…")
-            } else if model.feedFiltersAreDefault {
-                OCEmpty("No recent session activity.", systemImage: "waveform.path.ecg")
-            } else {
-                OCEmpty("No sessions match these filters.", systemImage: "magnifyingglass")
+            if model.isLoading(.feed) {
+                HQDelayedProgressView(label: "Loading sessions…")
+            } else if model.readErrors[.feed] == nil {
+                if !model.feedFiltersAreDefault {
+                    OCEmpty("No matching sessions", systemImage: "magnifyingglass") {
+                        Button("Clear filters") {
+                            model.feedQuery = ""
+                            model.feedPeopleFilter = "__all__"
+                        }.ocButton()
+                    }
+                } else if model.feedRange != .all {
+                    OCEmpty("No sessions in this period", systemImage: "calendar") {
+                        Button("Show all time") { model.feedRange = .all }.ocButton()
+                    }
+                } else {
+                    OCEmpty("No session activity yet", systemImage: "waveform.path.ecg")
+                }
             }
         } else {
             ForEach(model.feedDayGroups) { group in
@@ -876,7 +1014,7 @@ private struct OpenClawActivitySessionsTab: View {
         switch model.feedPeopleFilter {
         case "__all__": return "Everyone"
         case "__me__": return "Involving me"
-        default: return model.feedPeople.first(where: { $0.id == model.feedPeopleFilter })?.label ?? "Everyone"
+        default: return model.feedPeople.first(where: { $0.id == model.feedPeopleFilter })?.label ?? model.feedPeopleFilter
         }
     }
 
@@ -1015,6 +1153,7 @@ private struct OpenClawActivityPulseCard: View {
         guard index >= 0, index < model.pulseBoundaries.count else { return "" }
         let date = Date(timeIntervalSince1970: model.pulseBoundaries[index] / 1000)
         if model.feedRange == .day { return date.formatted(date: .omitted, time: .shortened) }
+        if model.feedRange == .all { return date.formatted(.dateTime.month(.abbreviated).year()) }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
@@ -1085,7 +1224,7 @@ private struct OpenClawActivitySessionCard: View {
 
     /// The recap's state in the web page's words, when there is something to say.
     private var recapNote: String? {
-        if model.recapBusy.contains(row.key) { return "Updating recap…" }
+        if model.recapBusy.contains(row.id) { return "Updating recap…" }
         switch row.recapState {
         case "unavailable": return hasRecap ? "Couldn’t refresh recap" : "Recap unavailable"
         case "stale": return hasRecap ? "New activity since this recap" : "No recap yet"
@@ -1099,12 +1238,12 @@ private struct OpenClawActivitySessionCard: View {
 
     /// "Older images" as a link only on a session the gateway says made pictures (a link on every card read as noise);
     /// on the others it waits in the card's menu.
-    private var canLoadImages: Bool { model.canListImages && !model.feedImagesDone.contains(row.key) }
-    private var showsImagesLink: Bool { canLoadImages && (row.hasImages == true || model.feedImagesBusy.contains(row.key)) }
+    private var canLoadImages: Bool { model.canListImages && !model.feedImagesDone.contains(row.id) }
+    private var showsImagesLink: Bool { canLoadImages && (row.hasImages == true || model.feedImagesBusy.contains(row.id)) }
 
     private var canRetry: Bool {
         (row.recapState == "unavailable" || row.recapState == "stale") && row.canEnsureRecap && model.canRetryRecap
-            && !model.recapBusy.contains(row.key)
+            && !model.recapBusy.contains(row.id)
     }
 
     var body: some View {
@@ -1204,7 +1343,7 @@ private struct OpenClawActivitySessionCard: View {
     }
 
     @ViewBuilder private var pictures: some View {
-        let images = model.feedImages[row.key] ?? []
+        let images = model.feedImages[row.id] ?? []
         if !images.isEmpty {
             OCFlowLayout(spacing: dp(6)) {
                 ForEach(images) { image in
@@ -1218,7 +1357,7 @@ private struct OpenClawActivitySessionCard: View {
                     .accessibilityHint("Opens the image")
                 }
             }
-        } else if model.feedImagesDone.contains(row.key) {
+        } else if model.feedImagesDone.contains(row.id) {
             Text("No images")
                 .font(Font.hq(.caption))
                 .foregroundStyle(Color.hqLabel2)
@@ -1240,7 +1379,7 @@ private struct OpenClawActivitySessionCard: View {
                 }
             }
             if showsImagesLink {
-                OpenClawActivityLink(title: model.feedImagesBusy.contains(row.key) ? "Loading images…" : "Older images") {
+                OpenClawActivityLink(title: model.feedImagesBusy.contains(row.id) ? "Loading images…" : "Older images") {
                     Task { await model.loadOlderImages(row) }
                 }
             }
@@ -1356,7 +1495,11 @@ private struct OpenClawActivityLiveTab: View {
         OCSection("Active sessions", count: model.activeSessions.count) {
             OCRows {
                 if model.activeSessions.isEmpty {
-                    OCRow("No active sessions.", titleTone: .neutral)
+                    if model.isLoading(.live) {
+                        HQDelayedProgressView(label: "Checking active sessions…").padding(dp(12))
+                    } else if model.readErrors[.live] == nil {
+                        OCRow("No active sessions.", titleTone: .neutral)
+                    }
                 } else {
                     ForEach(model.activeSessions) { row in
                         Button {
@@ -1365,7 +1508,8 @@ private struct OpenClawActivityLiveTab: View {
                             OCRow(row.title, subtitle: row.agentId, leading: {
                                 OpenClawInitialFace(name: row.agentId, bot: true)
                             }, trailing: {
-                                OCChip("Running", tone: .ok, dot: true)
+                                if row.status == "queued" { OCChip("Queued", tone: .warn) }
+                                else { OCChip("Running", tone: .ok, dot: true) }
                             })
                         }
                         .ocPress()
@@ -1379,9 +1523,17 @@ private struct OpenClawActivityLiveTab: View {
         filters
         let shown = model.filteredLiveEvents
         if shown.isEmpty {
-            OpenClawActivityLine(model.liveEvents.isEmpty
-                ? "No activity yet. Only activity received while this view is open appears here."
-                : "No activity matches these filters.")
+            if model.liveEvents.isEmpty {
+                OpenClawActivityLine("New activity appears here while this view is open.")
+            } else {
+                OCEmpty("No matching activity", systemImage: "magnifyingglass") {
+                    Button("Clear filters") {
+                        model.liveFilterText = ""
+                        model.liveStatusFilter = "all"
+                        model.liveToolFilter = "all"
+                    }.ocButton()
+                }
+            }
         } else {
             OCRows {
                 ForEach(shown) { event in
@@ -1432,8 +1584,9 @@ private struct OpenClawActivityLiveTab: View {
     }
 
     private var clearButton: some View {
-        Button("Clear") {
+        Button("Clear log") {
             model.liveEvents.removeAll()
+            model.liveToolFilter = "all"
         }
         .ocButton()
         .disabled(model.liveEvents.isEmpty)
@@ -1442,7 +1595,7 @@ private struct OpenClawActivityLiveTab: View {
 
     private var head: some View {
         HStack(spacing: dp(8)) {
-            OCLabel("Agent activity entries", count: model.liveEvents.count)
+            OCLabel("Activity entries", count: model.filteredLiveEvents.count)
             Spacer(minLength: 0)
             if wide {
                 followToggle
@@ -1470,6 +1623,7 @@ private struct OpenClawActivityLiveTab: View {
             OCMenuLabel(text: model.liveToolFilter == "all" ? "All tools" : model.liveToolFilter)
         }
         .accessibilityLabel("Filter by tool")
+        .accessibilityValue(model.liveToolFilter == "all" ? "All tools" : model.liveToolFilter)
     }
 
     private var statusMenu: some View {
@@ -1484,6 +1638,7 @@ private struct OpenClawActivityLiveTab: View {
             OCMenuLabel(text: statusTitle)
         }
         .accessibilityLabel("Filter by status")
+        .accessibilityValue(statusTitle)
     }
 
     @ViewBuilder private var filters: some View {
@@ -1501,12 +1656,12 @@ private struct OpenClawActivityLiveTab: View {
                 toolMenu
                 statusMenu
                 Spacer(minLength: 0)
-                clearButton
             }
             HStack(spacing: dp(8)) {
                 followToggle
                 Spacer(minLength: 0)
                 expandButton
+                clearButton
             }
         }
     }
@@ -1549,6 +1704,7 @@ private struct OpenClawActivityAuditTab: View {
                 OCMenuLabel(text: kindTitle)
             }
             .accessibilityLabel("Filter by kind")
+            .accessibilityValue(kindTitle)
             Menu {
                 Picker("Status", selection: $model.auditStatusFilter) {
                     Text("All statuses").tag("all")
@@ -1560,21 +1716,34 @@ private struct OpenClawActivityAuditTab: View {
                 OCMenuLabel(text: statusTitle)
             }
             .accessibilityLabel("Filter by status")
+            .accessibilityValue(statusTitle)
             Spacer(minLength: 0)
-            Button {
-                model.openInspector()
-            } label: {
-                if wide { Label("Run inspector", systemImage: "magnifyingglass") } else { Text("Run inspector") }
-            }
-            .ocButton()
+            if wide { inspectorButton }
         }
         .onChange(of: model.auditKindFilter) { _, _ in Task { await model.loadAudit(append: false) } }
         .onChange(of: model.auditStatusFilter) { _, _ in Task { await model.loadAudit(append: false) } }
 
-        OCLabel("Audit events", count: model.events.count)
-            .padding(.top, dp(4))
+        HStack(spacing: dp(8)) {
+            OCLabel("Audit events", count: model.events.count)
+            Spacer(minLength: 0)
+            if !wide { inspectorButton }
+        }
+        .padding(.top, dp(4))
         if model.events.isEmpty {
-            OpenClawActivityLine(model.loading ? "Loading audit events…" : "No audit activity matches these filters.")
+            if model.isLoading(.audit) {
+                HQDelayedProgressView(label: "Loading audit events…")
+            } else if model.readErrors[.audit] == nil {
+                if model.auditKindFilter == "all" && model.auditStatusFilter == "all" {
+                    OCEmpty("No audit events yet", systemImage: "list.bullet.rectangle")
+                } else {
+                    OCEmpty("No matching audit events", systemImage: "magnifyingglass") {
+                        Button("Clear filters") {
+                            model.auditKindFilter = "all"
+                            model.auditStatusFilter = "all"
+                        }.ocButton()
+                    }
+                }
+            }
         } else {
             OCRows {
                 ForEach(model.events) { event in
@@ -1586,9 +1755,16 @@ private struct OpenClawActivityAuditTab: View {
                     Task { await model.loadAudit(append: true) }
                 }
                 .ocButton(fullWidth: true)
-                .disabled(model.loadingMoreAudit)
+                .disabled(model.isLoading(.audit))
             }
         }
+    }
+
+    private var inspectorButton: some View {
+        Button { model.openInspector() } label: {
+            Label("Run inspector", systemImage: "magnifyingglass")
+        }
+        .ocButton()
     }
 
     private func time(_ event: OpenClawActivityModel.AuditEvent) -> String {
@@ -1666,7 +1842,11 @@ private struct OpenClawActivityTasksTab: View {
     var body: some View {
         OCLabel("Task suggestions", count: model.suggestions.count)
         if model.suggestions.isEmpty {
-            OCEmpty("No pending task suggestions.", systemImage: "checklist")
+            if model.isLoading(.suggestions) {
+                HQDelayedProgressView(label: "Loading suggestions…")
+            } else if model.readErrors[.suggestions] == nil {
+                OCEmpty("No pending task suggestions", systemImage: "checklist")
+            }
         } else {
             ForEach(model.suggestions) { suggestion in
                 card(suggestion)
@@ -1785,12 +1965,11 @@ private struct OpenClawActivityArtifactsTab: View {
                 runField
             }
             OCToggleRow("Images only (max 4)", isOn: $model.artifactImagesOnly)
-            Button("Query artifacts") {
+            Button(model.isLoading(.artifacts) ? "Finding artifacts…" : "Find artifacts") {
                 Task { await model.loadArtifacts() }
             }
             .ocButton(.primary)
-            .disabled(!hasScope)
-            OCHint("Pick a session or enter a run id. One of the two is required.")
+            .disabled(!hasScope || model.isLoading(.artifacts))
         }
         .onChange(of: model.selectedArtifactSessionKey) { _, _ in Task { await model.loadArtifacts() } }
         .onChange(of: model.artifactImagesOnly) { _, _ in Task { await model.loadArtifacts() } }
@@ -1798,9 +1977,13 @@ private struct OpenClawActivityArtifactsTab: View {
         OCLabel("Artifacts", count: model.artifacts.count)
             .padding(.top, dp(4))
         if model.artifacts.isEmpty {
-            OpenClawActivityLine(hasScope
-                ? "No artifacts found for this session/run."
-                : "Select a session or enter a Run ID to browse generated artifacts.")
+            if model.isLoading(.artifacts) || (!hasScope && model.isLoading(.feed)) {
+                HQDelayedProgressView(label: "Loading artifacts…")
+            } else if model.readErrors[.artifacts] == nil {
+                OpenClawActivityLine(hasScope
+                    ? "No artifacts found for this selection."
+                    : "Select a session or enter a run ID to browse generated artifacts.")
+            }
         } else {
             OCGrid(minimum: 180) {
                 ForEach(model.artifacts) { artifact in
@@ -1894,7 +2077,7 @@ extension OpenClawRunInspectorModel: Identifiable {
 enum OpenClawLabsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawLabsModel(client: client, account: account)
-        let page = MorePageController(title: "Labs", identifier: "openclaw.labs.page", OpenClawLabsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.labs, identifier: "openclaw.labs.page", OpenClawLabsView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -1957,9 +2140,9 @@ final class OpenClawLabsModel {
     }
 
     func load() async {
+        guard !loading else { return }
         loading = true
         errorMessage = nil
-        loaded = false
         defer { loading = false }
         do {
             // Reads `sourceConfig ?? resolved ?? config` via `OpenClawConfigPatcher` (never swallows errors!).
@@ -1970,11 +2153,8 @@ final class OpenClawLabsModel {
             loaded = true
             recomputeDerivedState()
         } catch {
-            effectiveConfig = .object([:])
+            // Keep the last confirmed switch values visible, but block writes until a fresh read.
             baseHash = nil
-            configValid = false
-            loaded = false
-            recomputeDerivedState()
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
@@ -2045,9 +2225,7 @@ struct OpenClawLabsView: View {
     var body: some View {
         let wide = sizeClass == .regular
         OCPage {
-            // The head's line ends in "Learn more", inline as on the web page (OpenClawGatewayHead).
-            OpenClawGatewayHead(
-                title: "Labs",
+            OCPageHead(
                 subtitle: Self.subtitle,
                 learnMore: URL(string: "https://docs.openclaw.ai/concepts/experimental-features")
             ) {
@@ -2059,28 +2237,35 @@ struct OpenClawLabsView: View {
                 }
             }
             notices
-            VStack(alignment: .leading, spacing: dp(4)) {
-                OCLabel("Experimental features")
-                OCHint("Changes save without restarting the Gateway. Code Mode and Tool Search apply to future agent runs.")
-            }
-            OCRows {
-                ForEach(OpenClawLabsEngine.FeatureID.allCases) { feature in
-                    OpenClawLabsFeatureRow(model: model, feature: feature)
-                    // The web keeps the executor row in view even with Code Mode off (models can override it).
-                    if feature == .codeMode {
-                        OpenClawLabsExecutorRow(model: model, wide: wide)
-                    }
-                }
+            if model.loaded {
+                features(wide: wide)
+            } else if model.loading {
+                HQDelayedProgressView(label: "Loading experimental features…")
             }
         }
         .refreshable { await model.load() }
-        // Inline links (Learn more, Documentation) open in the app's own browser sheet, as the buttons did.
         .environment(\.openURL, OpenURLAction { url in
             model.openDocs(url.absoluteString)
             return .handled
         })
         .onOpenClawEvents(client: model.client, matching: ["config.changed"]) { _ in
             await model.load()
+        }
+    }
+
+    @ViewBuilder private func features(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            OCLabel("Experimental features")
+            OCHint("Changes save without restarting the Gateway. Code Mode and Tool Search apply to future agent runs.")
+        }
+        OCRows {
+            ForEach(OpenClawLabsEngine.FeatureID.allCases) { feature in
+                OpenClawLabsFeatureRow(model: model, feature: feature)
+                // The web keeps the executor row in view even with Code Mode off (models can override it).
+                if feature == .codeMode {
+                    OpenClawLabsExecutorRow(model: model, wide: wide)
+                }
+            }
         }
     }
 
@@ -2092,7 +2277,11 @@ struct OpenClawLabsView: View {
             OCNotice(banner, tone: .ok)
         }
         if let err = model.errorMessage {
-            OCNotice(err, tone: .bad)
+            OCNotice(err, tone: .bad) {
+                if !model.loaded || model.baseHash == nil {
+                    Button("Try again") { Task { await model.load() } }.ocButton()
+                }
+            }
         }
         if model.loaded && !model.configValid {
             OCNotice("The gateway config has errors. Fix them in Config before changing Labs switches.", tone: .warn)

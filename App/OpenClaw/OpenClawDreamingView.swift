@@ -14,7 +14,7 @@ enum OpenClawDreamingScreen {
         initialAgentId: String? = nil
     ) -> UIViewController {
         let model = OpenClawDreamingModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
-        let page = MorePageController(title: "Dreaming", identifier: "openclaw.dreaming.page", OpenClawDreamingView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.dreaming, identifier: "openclaw.dreaming.page", OpenClawDreamingView(model: model))
         model.host = page
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
@@ -63,6 +63,8 @@ final class OpenClawDreamingModel {
     var selectedAgentId: String
 
     var loading = false
+    var diaryLoading = false
+    var diaryError: String?
     var probing = false
     var busy = false
     var banner: String?
@@ -290,6 +292,7 @@ final class OpenClawDreamingModel {
 
         do {
             let rawStatus = try await client.openClawNativeRequest("doctor.memory.status", params: .object(statusParams), timeout: .seconds(probeEmbeddings ? 35 : 20))
+            guard statusParams["agentId"]?.string == selectedAgentId, !Task.isCancelled else { return }
             let parsed = OpenClawMemoryStatus.parse(rawStatus, fallbackAgentId: selectedAgentId)
             status = parsed
             if case .builtIn(let b) = parsed, let d = b.dreaming {
@@ -305,8 +308,13 @@ final class OpenClawDreamingModel {
 
     func loadDiary(params: JSONValue? = nil) async {
         let p = params ?? .object(["agentId": .string(selectedAgentId)])
+        guard p["agentId"]?.string == selectedAgentId else { return }
+        diaryLoading = true
+        diaryError = nil
+        defer { if p["agentId"]?.string == selectedAgentId { diaryLoading = false } }
         do {
             let diary = try await client.openClawNativeRequest("doctor.memory.dreamDiary", params: p, timeout: .seconds(15))
+            guard p["agentId"]?.string == selectedAgentId, !Task.isCancelled else { return }
             diaryPath = diary["path"]?.string ?? "DREAMS.md"
             diaryFound = diary["found"]?.bool ?? false
             diaryRaw = diary["content"]?.string ?? ""
@@ -316,10 +324,8 @@ final class OpenClawDreamingModel {
                 selectedDiaryEntryId = diaryEntries.first?.id
             }
         } catch {
-            // Keep diary errors non-fatal if status succeeded, unless diary tab is active.
-            if subTab == .diary {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
+            guard p["agentId"]?.string == selectedAgentId, !Task.isCancelled else { return }
+            diaryError = OpenClawErrors.message(for: error)
         }
     }
 
@@ -620,13 +626,19 @@ struct OpenClawDreamingView: View {
 
     var body: some View {
         OCPage(
-            wide ? "Dreaming" : nil,
             subtitle: wide ? "How the bots tidy their memory overnight." : nil,
             actions: { if wide { headControls } },
             content: { pageContent }
         )
         .refreshable { await model.load() }
         .onChange(of: model.selectedAgentId) { _, _ in
+            model.status = nil
+            model.diaryEntries = []
+            model.diaryRaw = ""
+            model.diaryFound = false
+            model.diaryUpdatedAtMs = nil
+            model.selectedDiaryEntryId = nil
+            model.diaryError = nil
             Task { await model.load() }
         }
         .onOpenClawEvents(client: model.client, matching: ["config.changed", "plugins.changed", "cron"]) { _ in
@@ -653,7 +665,7 @@ struct OpenClawDreamingView: View {
                 }
             }
         } message: {
-            Text("Dreaming is a global setting; it is not scoped to this agent. It is set on the gateway's memory engine, so changing it applies to every agent that shares this memory plugin.")
+            Text("This change applies to every agent that uses the gateway’s memory engine.")
         }
         .alert(
             model.pendingDoctorAction?.title ?? "Confirm Action",
@@ -827,7 +839,7 @@ struct OpenClawDreamingView: View {
         Button {
             model.openMemoryOverview()
         } label: {
-            OCRow("Schedule, activity, engine health", subtitle: "Shown once, on Memory Wiki › Overview", chevron: true, leading: {
+            OCRow("Memory overview", subtitle: "Schedule, activity and engine health", chevron: true, leading: {
                 OCRowIcon(systemName: "book.closed")
             })
         }
@@ -860,8 +872,17 @@ struct OpenClawDreamingView: View {
 
     @ViewBuilder private var diaryTab: some View {
         diaryHead
+        if let error = model.diaryError {
+            OCNotice(error, tone: .bad) {
+                Button("Try again") { Task { await model.loadDiary() } }.ocButton()
+            }
+        }
         if diaryIsEmpty {
-            diaryEmpty
+            if model.diaryLoading || model.loading {
+                HQDelayedProgressView(label: "Loading dream diary…")
+            } else if model.diaryError == nil {
+                diaryEmpty
+            }
         } else if model.diaryEntries.isEmpty {
             OCCode(model.diaryRaw)
         } else if wide {
@@ -895,7 +916,7 @@ struct OpenClawDreamingView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            OCHint("This is the raw dream diary the system writes while replaying and consolidating memory; use it to inspect what the memory system is noticing, and where it still looks noisy or thin.")
+            OCHint("Review the patterns OpenClaw noticed while consolidating this agent’s memories.")
         }
     }
 

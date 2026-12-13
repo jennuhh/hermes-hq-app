@@ -7,6 +7,33 @@
 import SwiftUI
 import UIKit
 
+/// A pull owns its reads and any delayed gesture release. No minimum display time.
+nonisolated struct SessionsPull {
+    private(set) var generation = 0
+    private var reads = 0
+    private var waitingForRelease = false
+
+    mutating func start(includingArchived: Bool) -> Int {
+        generation += 1
+        reads = includingArchived ? 2 : 1
+        waitingForRelease = false
+        return generation
+    }
+
+    mutating func finish(_ id: Int, dragging: Bool, timedOut: Bool = false) -> Bool {
+        guard id == generation, reads > 0 else { return false }
+        reads = timedOut ? 0 : reads - 1
+        guard reads == 0 else { return false }
+        waitingForRelease = dragging
+        return !dragging
+    }
+
+    mutating func release() -> Bool {
+        defer { waitingForRelease = false }
+        return waitingForRelease
+    }
+}
+
 final class SessionsViewController: UIViewController, UICollectionViewDelegate, UISearchResultsUpdating {
     /// [portal] The row's words follow the chosen state (`RowSelectedTrait`). Read through the cell's traits: asking
     /// `traitOverrides` for a trait it has no override for raises.
@@ -51,6 +78,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// The roster by profile, rebuilt once per reload: rows draw their owner's name and head from it.
     private(set) var owners: [String: Bot] = [:]
     private(set) var groups: [SessionGroup] = []
+    private(set) var isProjectDirectory = false
+    private var lastProjectPage: String?
     /// [drag-to-project] The project group a dragged chat is held over: its header lights up as the place it would go.
     var dropTargetGroup: String? {
         didSet { if dropTargetGroup != oldValue { refreshVisibleHeaders() } }
@@ -59,11 +88,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// The rows wearing the working ring, whose hairlines the list hides.
     private var ringedKeys: Set<String> = []
     private var didRequestFirstLoad = false
-    private var refreshStarted: Date?
+    private var pull = SessionsPull()
     /// Try Again under "Couldn’t Load Chats" is waiting on its read: the list says Loading meanwhile.
     private var retryingLoad = false
-    /// Which pull the 8 s fallback belongs to (a second pull must not be ended by the first pull's timer).
-    private var refreshGeneration = 0
     /// A pull that failed while chats are shown says so for a moment (the Jobs page's line).
     private lazy var notices = PageNoticeHost(in: view)
     private var reloadPending = false
@@ -86,6 +113,16 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// The search field's text (trimmed) and the gateway's hits for it.
     private(set) var query = ""
     private var searchHits: [SessionSearchHit] = []
+    private var pendingSearch: (() -> Void)?
+    private var rawSnippets: [String: String] = [:]
+    // Cleared on every query or scope change. Only cells UIKit requests pay for formatting.
+    private var snippetCache: [String: String] = [:]
+    private var fallbackTitles: [String: String] = [:]
+    private static let projectMatchPrefix = "\u{1F}project-result\u{1F}"
+    private var matchingProjects: [String: SessionProjectEntry] = [:]
+    private var directoryOffset: CGFloat?
+    private var searchReturn: (text: String, global: Bool, state: SessionFilterState, chip: SessionStatusChip?, offset: CGFloat)?
+    private var previousSearchScope: SessionSearchScope?
     private var searchDetails: [String: SessionSummary] = [:]
     private var searchesAllChats = true
     private var searchTask: Task<Void, Never>?
@@ -158,6 +195,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         var badge: Int?
         var mark: SessionProjectState?
         var tally: Int?
+        var caption: String?
         var firstProject: Bool
         var firstOwnGroup: Bool
         var quietTime: String?
@@ -168,6 +206,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         var hasRename: Bool
         var hasDelete: Bool
         var hasEditCaption: Bool
+        var hasCreateProject: Bool
         var hasFoldCaption: Bool
         var seeAllTotal: Int?
         var seeAllExpanded: Bool
@@ -198,6 +237,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         var summaryNeeds: Int
         var summaryBusy: Int
         var summaryReady: Int
+        var summaryPreview: String?
+        var summarySuffix: String?
         var summaryDigestSubtitle: String?
         var summaryDigestBotName: String?
         var summaryDigestKey: String?
@@ -272,7 +313,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// grows out of the button and covers the page's title.
     var composeAnchor: (bar: UIView, rect: CGRect)? {
         guard viewIfLoaded?.window != nil, navigationController?.topViewController === self,
-              tabBarController?.selectedViewController === navigationController, barCapsule?.composeItem != nil,
+              tabBarController?.selectedViewController === navigationController, barCapsule?.composeItem?.isHidden == false,
               let bar = navigationController?.navigationBar, !bar.isHidden else { return nil }
         return (bar, bar.hqTrailingButtonRect)
     }
@@ -287,6 +328,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         self.services = services
         self.makeChat = makeChat
         super.init(nibName: nil, bundle: nil)
+        services.onSessionsChange = { [weak self] in
+            if let self, self.isViewLoaded, self.store == nil { self.finishPull(self.pull.generation) }
+            self?.onDataChange?()
+            self?.setNeedsReload()
+        }
         title = services.account?.isOpenClaw == true ? "Chats" : "Sessions"
         // Inline: the large title sits on the bar row beside its buttons (owner: the separate title row put the list too low).
         navigationItem.largeTitleDisplayMode = .inline
@@ -319,6 +365,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // stays folded away until the magnifier opens it.
             let search = UISearchController(searchResultsController: nil)
             search.searchResultsUpdater = self
+            search.searchBar.searchTextField.addAction(UIAction { [weak self, weak search] _ in
+                guard let self, let search else { return }
+                self.updateSearchResults(for: search)
+                self.pendingSearch?()
+            }, for: .primaryActionTriggered)
             search.scopeBarActivation = .onSearchActivation
             search.obscuresBackgroundDuringPresentation = false
             search.searchBar.placeholder = SessionsSearchWords.placeholder(botName: nil)
@@ -347,7 +398,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // only long-press turn drag off (`-HQDebugNoDrag YES`), as on Bots.
             collectionView.dragDelegate = self
             collectionView.dropDelegate = self
+            #if DEBUG
             collectionView.dragInteractionEnabled = !UserDefaults.standard.bool(forKey: "HQDebugNoDrag")
+            #else
+            collectionView.dragInteractionEnabled = true
+            #endif
         }
         view.addSubview(collectionView)
         #if !targetEnvironment(macCatalyst)
@@ -377,10 +432,6 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         refresh.addAction(UIAction { [weak self] _ in self?.pulledToRefresh() }, for: .valueChanged)
         collectionView.hqInstallRefresh(refresh)
         configureDataSource()
-        services.onSessionsChange = { [weak self] in
-            self?.onDataChange?()
-            self?.setNeedsReload()
-        }
         // Midnight (and clock or zone changes): row times and groups move on. Posted on main; a block observer anyway.
         timeObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -668,7 +719,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     private func configureDataSource() {
         let rowRegistration = UICollectionView.CellRegistration<SessionListCell, String> { [weak self] cell, _, id in
-            guard let self, let session = self.sessionsByID[id] else { return }
+            guard let self, let source = self.sessionsByID[id] else { return }
+            let session = self.withSearchSnippet(source)
             let owner = self.owner(of: session)
             let busy = self.busy.contains(Self.realKey(id))
             let coding = self.codingProjectPage
@@ -711,15 +763,17 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let showOwnerInline = self.store?.botFilter == nil && (!isOpenClaw || self.chipBots.count > 1)
             let projectLabel: String? = {
                 guard !self.isProjectPage, !nested, let store = self.store else { return nil }
-                let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.projectsByProfile)
+                let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.displayProjectsByProfile)
                 guard key != SessionProjects.homeKey else { return nil }
                 return self.projectLabelsByKey[key]
             }()
+            let onProjectPage = self.isProjectPage
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
-                               recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
+                               recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, onProjectPage: onProjectPage,
+                               branchLead: branchLead,
                                nested: nested, nestedLast: nestedLast, pinnedPile: pinnedPile,
                                showOwnerInline: showOwnerInline, projectLabel: projectLabel, onPR: onPR, onMore: onMore)
             }.hqMargins()
@@ -786,23 +840,63 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let pageRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, _ in
             guard let self, let group = self.groups.first(where: { $0.id == SessionListPipeline.pageId }), let key = group.pageKey else { return }
             let bots = group.profiles.map { self.owners[$0]?.name ?? Self.readableProfileName($0) }
-            // [project-default-bot] The ⋯: which bot Compose starts a chat with here, and a chat with another.
+            guard let store = self.store else { return }
             let choices = self.organizer?.projectBotChoices(key: key) ?? []
-            let menu: ProjectPageHeader.BotMenu? = choices.count < 2 ? nil : ProjectPageHeader.BotMenu(
-                bots: choices, usual: self.organizer?.projectDefaultBot(key: key),
+            let usual = self.organizer?.projectDefaultBot(key: key)
+            let active = self.pickedBot ?? usual ?? (choices.count == 1 ? choices.first?.id : nil)
+            let home = key == SessionProjects.homeKey
+            let archived = store.archivedProjects.contains(key)
+            let favorite = store.favoriteProjects.contains(key)
+            let online = store.client.connectionState == .ready && !store.client.isShutDown
+            let menu = ProjectPageHeader.BotMenu(
+                bots: choices, usual: usual,
+                canStart: self.canStartProjectChat(key, hasBots: !choices.isEmpty),
                 onPick: { [weak self] choice in
                     Haptics.play(.selection)
                     self?.store?.setProjectBotChoice(key, choice)
                     self?.reload(animated: false)
                 },
-                onNewChatWith: { [weak self] in self?.organizer?.newChat(inProject: key, profile: nil, asks: true) })
+                onChooseBot: { [weak self] in self?.chooseBotForProjectChat(key) })
             let prCounts = self.projectPRCounts(key)
             let pipelineCounts = self.projectPipelineCounts(key)
             let codingHealth = self.projectCodingHealth(key)
-            // [project-header-repo] The folder its Repository… page points at, when one is linked.
-            let place = ProjectPageHeader.place(key: key, linked: self.store?.prRepo(forProject: key)?.path, branch: group.branch)
+            let place = ProjectPageHeader.place(key: key, linked: store.prRepo(forProject: key)?.path, branch: group.branch)
+            let linked = place.folder == key ? nil : place.folder
+            let filesProfile = self.projectFilesProfile(key: key, preferred: active, choices: choices.map(\.id))
+            let canEdit = !home && online && !store.readOnlyGateway && self.organizer != nil
+            let projectName = group.latestTitle ?? key
+            let actions = ProjectPageHeader.Actions(
+                favorite: favorite,
+                onFavorite: home || archived ? nil : { [weak self] in self?.setFavoriteProject(key, !favorite) },
+                onRestore: archived ? { [weak self] in
+                    self?.store?.setArchivedProject(key, false)
+                    self?.reload(animated: true)
+                } : nil,
+                onArchive: home || archived ? nil : { [weak self] in
+                    guard let self, let store = self.store else { return }
+                    self.leaveProjectPage()
+                    store.setArchivedProject(key, true)
+                    self.reload(animated: false)
+                },
+                onRename: canEdit ? { [weak self] in self?.organizer?.renameProject(key: key, title: projectName) } : nil,
+                onRemove: canEdit && store.canDeleteProject(key: key) ? { [weak self] in
+                    self?.organizer?.deleteProject(key: key, title: projectName)
+                } : nil,
+                scope: self.pickedBot.map { self.projectBotName($0) },
+                onClearScope: { [weak self] in
+                    self?.homePageBot = nil
+                    self?.pickBot(nil)
+                },
+                onFolder: { [weak self] in
+                    self?.presentProjectDetails(key, name: group.latestTitle ?? key, linked: linked, usual: usual, bots: bots)
+                },
+                onFiles: filesProfile.map { profile in
+                    { [weak self] in self?.presentProjectFiles(key, profile: profile) }
+                },
+                online: online)
+            let homeEntry = SessionProjectEntry(key: SessionProjects.homeKey, label: SessionProjects.homeLabel)
             let header = ProjectPageHeader(
-                name: group.latestTitle ?? key, folder: place.folder, branch: place.branch, bots: bots,
+                name: group.latestTitle ?? key, folder: key, branch: place.branch, bots: bots,
                 needs: group.needs, ready: group.ready, working: group.busy, total: group.total,
                 onJump: { [weak self] count in self?.pickPageCount(count) },
                 lit: self.store?.statusChip.map { chip -> Set<String> in
@@ -866,10 +960,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                         break
                     }
                 },
-                switcherProjects: self.store?.pillProjects(order: self.chipBots.map(\.id)) ?? [],
-                onSwitchProject: { [weak self] nextKey in
-                    self?.pickProject(nextKey)
-                })
+                switcherProjects: self.headerModel.projects + [SessionProjectPill(entry: homeEntry)],
+                onSwitchProject: { [weak self] nextKey in self?.pickProject(nextKey) },
+                linkedRepository: linked, verifiedEmpty: group.verifiedEmpty, actions: actions)
             cell.contentConfiguration = UIHostingConfiguration { header }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.projectPage"
             cell.backgroundConfiguration = .clear()
@@ -942,13 +1035,38 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 cell.backgroundConfiguration = background
             }
         }
+        let matchRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+            guard let entry = self?.matchingProjects[id] else { return }
+            let look = self?.store?.projectLook(entry.key) ?? ProjectLook()
+            let path = entry.pathSuffix ?? (entry.key.hasPrefix("/") ? entry.key : nil)
+            let kind = self?.store?.archivedProjects.contains(entry.key) == true ? "Archived project" : "Project"
+            let subtitle = path.map { "\(kind) · \($0)" } ?? kind
+            cell.contentConfiguration = UIHostingConfiguration {
+                HStack(spacing: dp(12)) {
+                    ProjectFolderTile(key: entry.key, look: look, projectName: entry.label)
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        Text(entry.label).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
+                        Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    }.lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel3)
+                }.padding(.vertical, dp(6))
+            }.hqMargins()
+            cell.backgroundConfiguration = .clear()
+            cell.accessibilityIdentifier = "sessions.search.project.\(entry.key)"
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = "\(entry.label), \(subtitle)"
+            cell.accessibilityTraits = .button
+        }
         let headerRegistration = UICollectionView.SupplementaryRegistration<SessionHeaderCell>(
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, indexPath in
             self?.configureHeader(header, section: indexPath.section)
         }
         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
             let cell: UICollectionViewCell
-            if id == Self.otherAppsKey {
+            if id.hasPrefix(Self.projectMatchPrefix) {
+                cell = collectionView.dequeueConfiguredReusableCell(using: matchRegistration, for: indexPath, item: id)
+            } else if id == Self.otherAppsKey {
                 cell = collectionView.dequeueConfiguredReusableCell(using: appsRegistration, for: indexPath, item: id)
             } else if id == Self.pageKey {
                 cell = collectionView.dequeueConfiguredReusableCell(using: pageRegistration, for: indexPath, item: id)
@@ -1017,7 +1135,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let dropTarget = id == dropTargetGroup
         let digestBotName: String? = group.digestProfile.map { owners[$0]?.name ?? Self.readableProfileName($0) }
         let onQuickNewChat: (() -> Void)? = key.flatMap { key in
-            guard organizer != nil else { return nil }
+            guard organizer != nil, order?.archived != true, store?.readOnlyGateway != true else { return nil }
             if key == SessionProjects.homeKey {
                 return { [weak self] in self?.organizer?.compose(profile: self?.pickedBot) }
             }
@@ -1037,9 +1155,13 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // [sessions-layout] A project's header is its compact 2-line live-digest row (`2A`).
         // [openclaw-chats] One of an OpenClaw gateway's own groups is the same row and card (no look, page or + of its own).
         let ownGroup = !searching && SessionListPipeline.isOpenClawGroup(id)
+        let directory = projectLayout && store?.projectRowsOpenPages == true && !ownGroup
+        let showsTime = !directory || store?.view.rowDetail.contains(.time) != false
         let summary: SessionProjectSummary? = !searching && SessionListPipeline.isCard(id)
             ? SessionProjectSummary(bots: projectBots(group), total: group.total, unread: group.unread,
-                                    latestTitle: group.latestTitle, time: ListTime.string(group.newest), collapsed: group.collapsed,
+                                    latestTitle: group.latestTitle,
+                                    time: showsTime ? ListTime.string(group.digestDate ?? group.newest) : "",
+                                    collapsed: group.collapsed,
                                     working: group.working, whole: group.whole, home: key == SessionProjects.homeKey,
                                     afterCard: section > 0 && SessionListPipeline.isCard(groups[section - 1].id)
                                         && !groups[section - 1].collapsed,
@@ -1048,9 +1170,13 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                     look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook(),
                                     key: key ?? "", ownGroup: ownGroup,
                                     needs: group.needs, busy: group.busy, ready: group.ready,
-                                    digestSubtitle: group.digestSubtitle, digestBotName: digestBotName,
+                                    digestSubtitle: directory ? group.digestTitle ?? group.digestSubtitle : group.digestSubtitle,
+                                    digestBotName: digestBotName,
                                     digestState: group.digestState,
-                                    onQuickNewChat: onQuickNewChat, onPickBotNewChat: onPickBotNewChat)
+                                    onQuickNewChat: onQuickNewChat, onPickBotNewChat: onPickBotNewChat,
+                                    pathSuffix: group.pathSuffix, inFavoritesSection: directory && group.favorite,
+                                    showPreview: store?.view.rowDetail.contains(.preview) ?? true,
+                                    verifiedEmpty: group.verifiedEmpty)
             : nil
         // [sessions-layout] New for You says how many it holds.
         let badge = !searching && id == SessionListPipeline.newId ? group.total : nil
@@ -1058,15 +1184,21 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // [openclaw-chats] "Your groups" over the first of the gateway's own groups, with Edit (the Session Groups sheet).
         let firstOwnGroup = ownGroup && (section == 0 || !SessionListPipeline.isOpenClawGroup(groups[section - 1].id))
         let firstProject = summary != nil && !ownGroup && (section == 0 || !SessionListPipeline.isProject(groups[section - 1].id))
-        // The caption over the first row of a run of cards: "Projects", or "Your groups".
-        let captioned = firstProject || firstOwnGroup
+        let afterFavorites = directory && summary != nil && !group.favorite && section > 0 && groups[section - 1].favorite
+        let favorites = firstProject && directory && group.favorite
+        let caption: String? = firstOwnGroup ? SessionListPipeline.openClawYourGroupsTitle
+            : favorites ? "Favorites" : afterFavorites ? "Other Projects" : firstProject ? SessionListPipeline.projectsTitle : nil
+        let captioned = caption != nil
+        let onCreate: (() -> Void)? = firstProject && directory && organizer != nil && store?.readOnlyGateway != true ? { [weak self] in
+            self?.organizer?.createAndOpenProject(profile: self?.pickedBot)
+        } : nil
         // [sessions-fresh] Group By Recent's "Projects" says See All (its rows' hold menu keeps Reorder Projects…).
         let onEdit: (() -> Void)? = firstOwnGroup
             ? (organizer == nil ? nil : { [weak self] in self?.organizer?.openOpenClawGroupsManager() })
             : firstProject && !freshLayout ? order?.onReorder : nil
         // [sessions-collapse] "Projects" closes every project to one closed header (a status or project filter shows
         // them all, as it opens every group). "Your groups" closes the gateway's groups the same way.
-        let foldsProjects = captioned && store != nil && !searching && !listFiltered
+        let foldsProjects = captioned && !favorites && !afterFavorites && store != nil && !searching && !listFiltered
         let captionFoldId = firstOwnGroup ? SessionListPipeline.openClawYourGroupsId : SessionListPipeline.projectsId
         let onFoldCaption: (() -> Void)? = foldsProjects ? { [weak self] in self?.toggleGroup(captionFoldId) } : nil
         let seeAll: SessionSeeAll?
@@ -1085,7 +1217,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         headerCardPads[ObjectIdentifier(header)] = summary.map { ProjectCardHeader.topPad(open: !$0.collapsed) }
         // [project-sections] A project page's section: its state's mark and its count.
         let pageSection = !searching && SessionListPipeline.isPageSection(id)
-        let projectsCount: Int? = firstProject
+        let projectsCount: Int? = favorites || afterFavorites ? nil : firstProject
             ? (group.projectsTotal ?? groups.filter { SessionListPipeline.isProject($0.id) }.count)
             : firstOwnGroup ? groups.filter { SessionListPipeline.isOpenClawGroup($0.id) }.count
             : nil
@@ -1102,6 +1234,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             badge: badge,
             mark: mark,
             tally: tally,
+            caption: caption,
             firstProject: firstProject,
             firstOwnGroup: firstOwnGroup,
             quietTime: quiet?.time,
@@ -1112,6 +1245,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             hasRename: onRename != nil,
             hasDelete: onDelete != nil,
             hasEditCaption: onEdit != nil,
+            hasCreateProject: onCreate != nil,
             hasFoldCaption: onFoldCaption != nil,
             seeAllTotal: seeAll?.total,
             seeAllExpanded: seeAll?.expanded ?? false,
@@ -1142,6 +1276,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             summaryNeeds: summary?.needs ?? 0,
             summaryBusy: summary?.busy ?? 0,
             summaryReady: summary?.ready ?? 0,
+            summaryPreview: summary?.preview,
+            summarySuffix: summary?.pathSuffix,
             summaryDigestSubtitle: summary?.digestSubtitle,
             summaryDigestBotName: summary?.digestBotName,
             summaryDigestKey: group.digestKey,
@@ -1162,9 +1298,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                          // [project-by-status] By Status's sections do.
                                          mark: mark,
                                          tally: tally,
-                                         caption: firstOwnGroup ? SessionListPipeline.openClawYourGroupsTitle
-                                             : firstProject ? SessionListPipeline.projectsTitle : nil,
-                                         captionCount: projectsCount, onEditCaption: onEdit,
+                                         caption: caption, captionCount: projectsCount, onEditCaption: onEdit,
+                                         onCreateProject: onCreate,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
                                          captionKind: firstOwnGroup ? .groups : .projects, quiet: quiet,
                                          first: section == 0, motion: motion)
@@ -1870,7 +2005,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     func isBusy(_ key: String) -> Bool { busy.contains(key) }
 
-    static func readableProfileName(_ profile: String) -> String {
+    nonisolated static func readableProfileName(_ profile: String) -> String {
         let name = profile.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty || name == "default" { return "Hermes" }
         return name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
@@ -1978,12 +2113,25 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         let isOpenClaw = services.account?.isOpenClaw == true
         let sessions: [SessionSummary]
+        var projectHits: [String] = []
+        matchingProjects.removeAll(keepingCapacity: true)
         if searching {
             let scope = searchScope()
             let includeArchived = searchesAllChats || scope.showsArchived
             let pool = includeArchived && !showArchived ? base + (store?.archivedSessions ?? []) : base
             sessions = searchResults(in: pool.filter { seen.insert(Self.key($0)).inserted }, scope: scope)
             groups = sessions.isEmpty ? [] : [SessionGroup(id: "results", title: "", sessions: sessions)]
+            // Match the project itself independently of chat titles, including saved, empty folders.
+            if !isOpenClaw, let store, store.effectiveProjects.isEmpty, scope.projects.isEmpty,
+               scope.chip == nil, scope.statuses.isEmpty {
+                for entry in store.projectEntries(order: chipBots.map(\.id), bot: scope.bot)
+                    where entry.key != SessionProjects.homeKey && entry.matches(query) {
+                    let id = Self.projectMatchPrefix + entry.key
+                    projectHits.append(id)
+                    matchingProjects[id] = entry
+                }
+                if !projectHits.isEmpty { groups.insert(SessionGroup(id: "project-matches", title: "", sessions: []), at: 0) }
+            }
         } else if let store {
             // [sessions-m9] One pipeline: pool, filter, pinned, sort, group (`SessionListPipeline`).
             // [manual-order] Group By Bot's headers name each bot as its rows do.
@@ -1997,7 +2145,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             sessions = groups.flatMap(\.sessions)
             // [openclaw-chats] The Mac's way into the sessions table: the list's last row (the iPhone's is in Filter).
             if isOpenClaw, DeviceWord.isMac, store.statusChip == nil, !sessions.isEmpty || groups.contains(where: \.collapsed),
-               OpenClawManageSessions.isAvailable {
+               organizer != nil {
                 groups.append(SessionGroup(id: Self.manageGroupId, title: "", sessions: []))
             }
         } else if isOpenClaw {
@@ -2013,7 +2161,16 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             groups = (pinned.isEmpty ? [] : [SessionGroup(id: "pinned", title: "Pinned", sessions: pinned)])
                 + SessionGrouping.groups(sessions.filter { !$0.pinned })
         }
-        if DeviceWord.isMac { syncMacRightBarItems(onPage: isProjectPage) }
+        // A split view needs to know when the list changes roles, even if both lists have rows.
+        let directory = !searching && !isOpenClaw && projectLayout && !isProjectPage
+            && (DeviceWord.isMac || store?.projectRowsOpenPages == true)
+        let page = projectPageKey
+        if isProjectDirectory != directory || lastProjectPage != page {
+            isProjectDirectory = directory
+            lastProjectPage = page
+            NotificationCenter.default.post(name: DetailPlaceholderViewController.listStateChanged, object: self)
+        }
+        if DeviceWord.isMac { syncMacRightBarItems() }
         syncProjectPageNavigationChrome()
         if headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; view.setNeedsLayout() }
         // [sessions-m9] A section gains or loses its header: the layout is read again.
@@ -2080,6 +2237,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 nestedProjectIDs.insert(group.id)
             }
             snapshot.appendItems(items, toSection: section)
+            if group.id == "project-matches" { snapshot.appendItems(projectHits, toSection: section) }
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
             if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
             if group.id == Self.manageGroupId { snapshot.appendItems([Self.manageKey], toSection: section) }
@@ -2101,7 +2259,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     [SessionPRStatus.State.none, .draft, .open, .merged, .closed, .unknown].map { "\(counts[$0, default: 0])" }.joined(separator: ",") + ":" +
                     CodingPipelineBucket.allCases.map { "\(pipe[$0, default: 0])" }.joined(separator: ",") + ":\(health)"
             } ?? ""
-            let sign = [page.pageKey ?? "", page.latestTitle ?? "", page.branch ?? "", page.profiles.joined(separator: ","), usual,
+            let favorite = page.pageKey.map { store?.favoriteProjects.contains($0) == true } ?? false
+            let sign = [String(headerModel.projects.hashValue), String(favorite), String(page.verifiedEmpty), pickedBot ?? "", page.pageKey ?? "", page.latestTitle ?? "", page.branch ?? "", page.profiles.joined(separator: ","), usual,
                         "\(page.needs)|\(page.ready)|\(page.busy)|\(page.total)|\(Theme.isDesktop)|\(store?.statusChip?.rawValue ?? "")", prSign,
                         "\(page.pageKey.map { store?.isProjectPinsLocal($0) ?? false } ?? false)",
                         page.pageKey.map { store?.projectSort($0).rawValue ?? "" } ?? "",                          // [project-pins]
@@ -2120,10 +2279,19 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let branchRows = branchRowsPage   // [project-branch-rows]
         let showOwnerInline = store?.botFilter == nil && (!isOpenClaw || chipBots.count > 1)
         var next: [String: Int] = [:]
+        for (id, match) in matchingProjects {
+            var hasher = Hasher()
+            hasher.combine(match)
+            hasher.combine(store?.projectLook(match.key))
+            hasher.combine(store?.archivedProjects.contains(match.key))
+            hasher.combine(Theme.shared.generation)
+            next[id] = hasher.finalize()
+        }
         for id in snapshot.itemIdentifiers {
             guard let session = sessionsByID[id] else { continue }
             var hasher = Hasher()
             hasher.combine(session)
+            if searching { hasher.combine(query); hasher.combine(rawSnippets[SessionStore.writeKey(id: session.id, profile: session.profile)]) }
             hasher.combine(ListTime.string(session.lastActive))
             let owner = owner(of: session)
             hasher.combine(owner.name)
@@ -2144,8 +2312,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             hasher.combine(yesterdayKeys.contains(id))                      // [mac-pane] the hour under Yesterday
             hasher.combine(store?.view.botFaces)                            // [sessions-fresh] Show › Bot Faces
             hasher.combine(showOwnerInline)
+            hasher.combine(isProjectPage)
             if !isProjectPage, let store {
-                let pKey = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.projectsByProfile)
+                let pKey = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.displayProjectsByProfile)
                 hasher.combine(projectLabelsByKey[pKey])
             }
             next[id] = hasher.finalize()
@@ -2194,7 +2363,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         // The Other Apps row holds no sessions of its own, but it is a row: nothing empty is drawn behind it. A closed
         // group draws no rows but its header is there: every group closed is not "No Chats Yet" (owner, 2026-10-29).
-        let listEmpty = sessions.isEmpty && !groups.contains {
+        let listEmpty = sessions.isEmpty && matchingProjects.isEmpty && !groups.contains {
             $0.id == SessionListPipeline.otherAppsId || ($0.id == SessionListPipeline.pageId && store?.statusChip != .working) || $0.collapsed
                 || $0.id == Self.manageGroupId
         }
@@ -2255,6 +2424,22 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 empty.button = button
                 empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.pickStatus(nil) }
                 showEmptyState(empty)
+            } else if projectLayout, !isProjectPage, !isOpenClaw, !listFiltered, pickedBot == nil, let store, organizer != nil {
+                var empty = UIContentUnavailableConfiguration.empty().hqScaled()
+                empty.image = UIImage(systemName: "folder")
+                empty.text = store.archivedProjects.isEmpty ? "No Projects Yet" : "No Active Projects"
+                empty.secondaryText = store.archivedProjects.isEmpty
+                    ? "Create a project to keep related chats and files together."
+                    : "Search for an archived project by name or folder to restore it."
+                if !store.readOnlyGateway {
+                    var button = UIButton.Configuration.hqPush()
+                    button.title = "New Project"
+                    empty.button = button
+                    empty.buttonProperties.primaryAction = UIAction { [weak self] _ in
+                        self?.organizer?.createAndOpenProject(profile: self?.pickedBot)
+                    }
+                }
+                showEmptyState(empty)
             } else if let state = filterStateNow(), SessionFilterWords.filtersActive(state) {
                 // [sessions-m9] The filters (or a chip) leave nothing (§6.3). A chip alone names its bot and offers New
                 // Chat with it (no filter was set).
@@ -2289,10 +2474,6 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             schedulePeek()
         }
         slowClock.update(loading: listEmpty && !searching && loadEmptyState == .loading)   // UX study #206
-        if let started = refreshStarted {
-            let wait = max(0, 0.6 - Date().timeIntervalSince(started))
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.endRefreshing() }
-        }
         scheduleRollover()
     }
 
@@ -2346,23 +2527,23 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func pulledToRefresh() {
-        refreshStarted = Date()
-        refreshGeneration += 1
-        let generation = refreshGeneration
-        if showArchived || isProjectPage, let store {   // [three-piles] a project's page: its Done pile too
+        let archived = (showArchived || isProjectPage) && store != nil
+        let generation = pull.start(includingArchived: archived)
+        if archived, let store {
             Task { [weak self] in
                 let failed = await store.loadArchived()
-                self?.endRefreshing()
+                self?.finishPull(generation)
                 // UX study #205: a failed read that kept the archived rows says so, as the main list's pull does.
-                guard let self, failed, self.refreshGeneration == generation, self.showArchived else { return }
+                guard let self, failed, self.pull.generation == generation, self.showArchived else { return }
                 self.notices.show("Couldn’t refresh. Showing what was saved.")
             }
         }
         if let store {
             Task { [weak self] in
                 await store.refresh()
+                self?.finishPull(generation)
                 // The list stays as saved; without a word the pull looked like it worked.
-                guard let self, self.refreshGeneration == generation,
+                guard let self, self.pull.generation == generation,
                       case .failed = store.loadState, store.holdsRows else { return }
                 self.notices.show("Couldn’t refresh. Showing what was saved.")
             }
@@ -2371,13 +2552,20 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         // Never spin forever if the list doesn't answer.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self, self.refreshGeneration == generation else { return }
-            self.endRefreshing()
+            guard let self, self.pull.generation == generation else { return }
+            self.finishPull(generation, timedOut: true)
         }
     }
 
+    private func finishPull(_ generation: Int, timedOut: Bool = false) {
+        if pull.finish(generation, dragging: collectionView.isDragging, timedOut: timedOut) { endRefreshing() }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if scrollView === collectionView, pull.release() { endRefreshing() }
+    }
+
     private func endRefreshing() {
-        refreshStarted = nil
         if collectionView.refreshControl?.isRefreshing == true { collectionView.refreshControl?.endRefreshing() }
     }
 
@@ -2496,8 +2684,38 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// (profile twins, fix161 D18/D22), so the id alone would drop the second row.
     static func key(_ session: SessionSummary) -> String { session.profile + "\u{1F}" + session.id }
 
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        guard let store, !searching else { return }
+        let keys = (collectionView.indexPathsForVisibleItems + [indexPath]).compactMap { path -> String? in
+            guard let key = dataSource.itemIdentifier(for: path), let row = sessionsByID[key] else { return nil }
+            return SessionStore.writeKey(id: row.id, profile: row.profile)
+        }
+        store.prioritizeLatest(Set(keys))
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
+        if let entry = matchingProjects[id], let state = filterStateNow() {
+            collectionView.deselectItem(at: indexPath, animated: false)
+            searchReturn = (query, searchesAllChats, state, store?.statusChip, collectionView.contentOffset.y)
+            let controller = barCapsule?.searchController
+            barCapsule?.clearSearch()
+            if let controller { updateSearchResults(for: controller) }
+            var page = state
+            page.prefs.groupBy = .project
+            if SessionListPipeline.isFlat(page.prefs) { page.prefs.sortBy = .updated }
+            page.prefs.projectFilter = [entry.key]
+            if searchReturn?.global == true {
+                page.botFilter = nil
+                page.prefs.statusFilter = []
+                page.prefs.showArchived = false
+                store?.statusChip = nil
+            }
+            projectPageReturn = nil
+            directoryOffset = nil
+            slide(.intoProject, resetTop: true) { self.apply(page, animated: false) }
+            return
+        }
         if id == Self.otherAppsKey {
             openOtherApps()
             return
@@ -2554,6 +2772,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// Option 1A Mac Sidebar 1-click navigation: switches directly to `All Chats` (`key == nil`) or a specific project page.
     func openProjectFromSidebar(_ key: String?) {
         guard var state = filterStateNow() else { return }
+        directoryOffset = nil
+        projectPageReturn = nil
+        searchReturn = nil
         Haptics.play(.selection)
         store?.projectPRFilter = nil
         store?.projectPipelineFilter = nil
@@ -2645,8 +2866,8 @@ extension SessionsViewController {
         }
         return SessionSearchScope(bot: pickedBot, projects: projects, statuses: store.view.statusFilter,
                                   chip: store.statusChip, onProjectPage: projectPage, keepNew: store.keepNew, pullRequest: pr,
-                                  pipelineBucket: bucket?.bucket, autoDone: bucket.flatMap { store.projectAutoDoneRules[$0.key] },
-                                  projectPins: bucket.flatMap { store.projectPinKeys[$0.key] } ?? [],
+                                  pipelineBucket: bucket?.bucket, autoDone: projectPage ? projects.first.flatMap { store.projectAutoDoneRules[$0] } : nil,
+                                  projectPins: projectPage ? projects.first.flatMap { store.projectPinKeys[$0] } ?? [] : [],
                                   showsArchived: projectPage || (showArchived && store.statusChip == nil),
                                   archivedProjects: showArchived ? [] : store.archivedProjects, keptProjects: store.keptProjects)
     }
@@ -2657,7 +2878,11 @@ extension SessionsViewController {
         guard text != query else { return }
         let wasSearching = searching
         query = text
+        pendingSearch = nil
         searchHits = []
+        rawSnippets = [:]
+        snippetCache = [:]
+        fallbackTitles = [:]
         searchDetails = [:]
         searchFailed = false
         searchTask?.cancel()
@@ -2670,31 +2895,42 @@ extension SessionsViewController {
                     self?.reload(animated: false)
                 }
             }
-            // The gateway's full-text search, once typing pauses; the loaded rows match at once.
-            // [sessions-m9] With a chip picked the hits come from that bot only (§7.4).
-            let scope = searchScope()
-            let profiles = scope.bot.map { [$0] } ?? Array(Set(services.bots.map(\.id) + store.sessions.map(\.profile)))
+            // Return consumes the same pending request as the typing timer, never a second read.
+            pendingSearch = { [weak self] in self?.startFullTextSearch() }
             searchTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                let result = await store.searchReporting(text, profiles: profiles)
-                guard !Task.isCancelled, let self, self.query == text else { return }
-                self.searchHits = result.hits
-                self.searchFailed = result.failed
-                if scope.isScoped {
-                    self.reload(animated: false)
-                    let known = Set((store.liveRows + store.archivedSessions).map { SessionStore.writeKey(id: $0.id, profile: $0.profile) })
-                    let extra = await store.searchDetails(for: result.hits, excluding: known)
-                    guard !Task.isCancelled, self.query == text else { return }
-                    self.searchDetails = extra.rows
-                    self.searchFailed = result.failed || extra.failed
-                }
-                self.searchTask = nil
-                self.reload(animated: false)
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                self?.pendingSearch?()
             }
         }
         if wasSearching != searching { collectionView.collectionViewLayout.invalidateLayout() }
         reload(animated: false)
+    }
+
+    private func startFullTextSearch() {
+        guard pendingSearch != nil, searching, let store else { return }
+        pendingSearch = nil
+        searchTask?.cancel()
+        let text = query
+        let scope = searchScope()
+        let profiles = scope.bot.map { [$0] } ?? Array(Set(services.bots.map(\.id) + store.sessions.map(\.profile)))
+        let known: Set<String>? = scope.isScoped ? Set((store.liveRows + store.archivedSessions).map {
+            SessionStore.writeKey(id: $0.id, profile: $0.profile)
+        }) : nil
+        let accountID = services.account?.id
+        searchTask = Task { [weak self] in
+            let receive: @MainActor (SessionStore.SearchBatch) -> Void = { [weak self] batch in
+                guard !Task.isCancelled, let self, self.query == text, self.store === store,
+                      self.services.account?.id == accountID else { return }
+                self.searchHits = batch.hits
+                self.searchDetails = batch.details
+                self.searchFailed = batch.failed
+                self.reload(animated: false)
+            }
+            let final = await store.progressiveSearch(text, profiles: profiles, known: known, publish: receive)
+            guard !Task.isCancelled else { return }
+            self?.searchTask = nil
+            receive(final)
+        }
     }
 
     /// [sessions-m9] The chip changed under a typed query: the gateway is asked again, for that bot.
@@ -2715,44 +2951,50 @@ extension SessionsViewController {
 
     /// The loaded rows that match (with the gateway's snippet when it found them too), then its other hits.
     private func searchResults(in listed: [SessionSummary], scope: SessionSearchScope) -> [SessionSummary] {
-        let hits = Dictionary(searchHits.map { (SessionStore.writeKey(id: $0.sessionId, profile: $0.profile), $0) },
-                              uniquingKeysWith: { first, _ in first })
+        rawSnippets = Dictionary(searchHits.map { (SessionStore.writeKey(id: $0.sessionId, profile: $0.profile), $0.snippet) },
+                                 uniquingKeysWith: { first, _ in first })
         var known = Dictionary(((store?.sessions ?? []) + (store?.archivedSessions ?? []) + listed).map { (SessionStore.writeKey(id: $0.id, profile: $0.profile), $0) },
                                uniquingKeysWith: { first, _ in first })
         known.merge(searchDetails) { current, _ in current }
-        let projects = store?.projectsByProfile ?? [:]
+        let projects = store?.displayProjectsByProfile ?? [:]
         func included(_ session: SessionSummary) -> Bool {
             !scope.isScoped || scope.matches(session, projectsByProfile: projects)
-        }
-        func withSnippet(_ session: SessionSummary, _ hit: SessionSearchHit?) -> SessionSummary {
-            guard let hit else { return session }
-            let snippet = SessionSearch.matchSnippet(hit.snippet, query: query)
-            let shown = SessionSearch.plain(snippet)
-            var copy = session
-            // The snippet is left out only when the row already says those words: with Row Detail's Preview off the
-            // row shows the metadata ("main · hermes-4 · 2 messages"), so a match only in the preview showed no reason.
-            let lineShown = SessionRowWords.detailText(session, detail: rowDetail)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !shown.isEmpty, shown != session.title, shown != lineShown { copy.searchSnippet = snippet }
-            return copy
         }
         let local = listed.filter { session in
             guard included(session) else { return false }
             let row = store?.storedRow(session)
             return SessionSearch.matches(session, query: query, cwd: row?.cwd, lineageRoot: row?.lineageRootId)
-        }.map { withSnippet($0, hits[SessionStore.writeKey(id: $0.id, profile: $0.profile)]) }
+        }
         let server = searchHits.compactMap { hit -> SessionSummary? in
             if let loaded = known[SessionStore.writeKey(id: hit.sessionId, profile: hit.profile)] {
-                return included(loaded) ? withSnippet(loaded, hit) : nil
+                return included(loaded) ? loaded : nil
             }
             guard !scope.isScoped else { return nil }
-            let cleaned = SessionSearch.cleanSnippet(hit.snippet.replacingOccurrences(of: ">>>", with: "").replacingOccurrences(of: "<<<", with: ""))
-            let name = SessionSearch.resultName(title: hit.title, firstMessage: hit.firstMessage, source: hit.source)
+            let name = SessionSearch.resultName(title: hit.title, firstMessage: hit.firstMessage, source: hit.source) ?? {
+                if let cached = fallbackTitles[hit.snippet] { return cached }
+                let cleaned = SessionSearch.cleanSnippet(hit.snippet.replacingOccurrences(of: ">>>", with: "").replacingOccurrences(of: "<<<", with: ""))
+                let title = cleaned.isEmpty ? "Untitled Chat" : cleaned
+                fallbackTitles[hit.snippet] = title
+                return title
+            }()
             let when = (hit.lastActive ?? hit.started).map { Date(timeIntervalSince1970: $0) }
-            let made = SessionSummary(id: hit.sessionId, profile: hit.profile, title: name ?? (cleaned.isEmpty ? "Untitled Chat" : cleaned),
+            let made = SessionSummary(id: hit.sessionId, profile: hit.profile, title: name,
                                       preview: nil, lastActive: when, source: hit.source, unread: false, isRunning: false)
-            return withSnippet(made, hit)
+            return made
         }
         return SessionSearch.order(local: local, server: server, id: Self.key)
+    }
+
+    private func withSearchSnippet(_ session: SessionSummary) -> SessionSummary {
+        guard searching, let raw = rawSnippets[SessionStore.writeKey(id: session.id, profile: session.profile)] else { return session }
+        let snippet = snippetCache[raw] ?? SessionSearch.matchSnippet(raw, query: query)
+        snippetCache[raw] = snippet
+        let shown = SessionSearch.plain(snippet)
+        let line = SessionRowWords.detailText(session, detail: rowDetail)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !shown.isEmpty, shown != session.title, shown != line else { return session }
+        var copy = session
+        copy.searchSnippet = snippet
+        return copy
     }
 
     // MARK: Filter and Sort [sessions-m9] (docs/spec/3x-sessions.md §5, §6, §7)
@@ -2793,7 +3035,7 @@ extension SessionsViewController {
             state.projects = []
             if state.prefs.groupBy == .project { state.prefs.groupBy = .date }
             // [openclaw-chats] The iPhone's way into the sessions table (the Mac has the list's last row).
-            state.manageSessions = !DeviceWord.isMac && OpenClawManageSessions.isAvailable
+            state.manageSessions = !DeviceWord.isMac && organizer != nil
         }
         return state
     }
@@ -2817,7 +3059,22 @@ extension SessionsViewController {
         let elements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(state, end: menuEnd)) { [weak self] action, item in
             self?.perform(action, item)
         }
-        return elements
+        // In Projects the filter menu owns bot selection. Replace the two-way All Bots
+        // toggle in place, keeping both the individual choices and All Bots in the same menu.
+        guard DeviceWord.isMac || headerModel.mobileProjects, !state.openClaw,
+              state.prefs.pills == .projects, headerModel.bots.count > 1 else { return elements }
+        return elements.map { section in
+            guard let menu = section as? UIMenu, menu.identifier.rawValue == "sessions.filter.filters" else { return section }
+            return menu.replacingChildren(menu.children.map { child in
+                guard (child as? UIAction)?.identifier.rawValue == "sessions.filter.allbots" else { return child }
+                let choices = headerModel.botMenuElements(dark: traitCollection.userInterfaceStyle == .dark,
+                                                          scale: max(traitCollection.displayScale, 2))
+                let bots = UIMenu(title: "Bot", image: UIImage(systemName: "person.2"),
+                                  identifier: UIMenu.Identifier("sessions.filter.bot"), children: choices)
+                bots.accessibilityIdentifier = "sessions.filter.bot"
+                return bots
+            })
+        }
     }
 
     /// A pick in the menu, the strip's tap, a chip, or the empty state's button.
@@ -2946,6 +3203,8 @@ extension SessionsViewController {
         SessionFilterApply.apply(.group(group), to: &state, homeBot: homeBot)
         // [project-page-return] Back from a project's page opened on the Bots side: the bot picked there again (while it
         // is still on the rail), and the list where it was.
+        directoryOffset = nil
+        searchReturn = nil
         let back = pills == .bots ? projectPageReturn : nil
         projectPageReturn = nil
         // [sessions-motion] Owner 2026-11-17 ("when you change the toggle … everything on the screen just abruptly
@@ -2955,12 +3214,7 @@ extension SessionsViewController {
         let motion: SessionsSlide = pills == .projects ? .toProjects : fromPage ? .outOfProject : .toBots
         guard let back else { slide(motion) { self.apply(state, animated: false) }; return }
         if let bot = back.bot, chipBots.contains(where: { $0.id == bot }) { state.botFilter = bot }
-        func restore() {
-            collectionView.layoutIfNeeded()
-            let inset = collectionView.adjustedContentInset
-            let most = max(-inset.top, collectionView.contentSize.height + inset.bottom - collectionView.bounds.height)
-            collectionView.setContentOffset(CGPoint(x: 0, y: min(max(back.offset, -inset.top), most)), animated: false)
-        }
+        func restore() { restoreListOffset(back.offset) }
         slide(motion) {
             self.apply(state, animated: false)
             restore()
@@ -2980,6 +3234,7 @@ extension SessionsViewController {
     func openProjectPage(_ key: String) {
         guard var state = filterStateNow() else { return }
         Haptics.play(.selection)
+        if state.prefs.pills == .projects && !isProjectPage { directoryOffset = collectionView.contentOffset.y }
         if state.prefs.pills != .projects {
             groupBeforeProjects = state.prefs.groupBy
             // [project-page-return] What the switch's Bots side brings back. The page shows the whole project, every
@@ -3028,6 +3283,9 @@ extension SessionsViewController {
         // in from the right, back out to the list it slides away to the right; one page to another slides the way the
         // pills go (owner 2026-11-22: the smooth move everywhere it is needed; it faded before).
         let wasPage = isProjectPage
+        if !wasPage, key != nil { directoryOffset = collectionView.contentOffset.y }
+        let restoreOffset = key == nil ? directoryOffset : nil
+        if key == nil { directoryOffset = nil; searchReturn = nil }
         let motion: SessionsSlide?
         if let key {
             motion = wasPage ? Self.pageToPage(from: projectPageKey, to: key, pills: headerModel.shownProjects.map(\.key)) : .intoProject
@@ -3035,7 +3293,16 @@ extension SessionsViewController {
             motion = wasPage ? .outOfProject : nil
         }
         if let motion {
-            slide(motion, resetTop: true) { self.apply(state, animated: false) }
+            slide(motion, resetTop: restoreOffset == nil) {
+                self.apply(state, animated: false)
+                if let restoreOffset { self.restoreListOffset(restoreOffset) }
+            }
+            if let restoreOffset {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.isProjectPage && !self.searching else { return }
+                    self.restoreListOffset(restoreOffset)
+                }
+            }
         } else {
             crossfade {
                 self.apply(state, animated: false)
@@ -3073,12 +3340,35 @@ extension SessionsViewController {
     func debugScopeMenu(dark: Bool) -> [UIMenuElement] { headerModel.scopeMenuElements(dark: dark, scale: 2) }
     #endif
 
+    private func restoreListOffset(_ y: CGFloat) {
+        collectionView.layoutIfNeeded()
+        let inset = collectionView.adjustedContentInset
+        let most = max(-inset.top, collectionView.contentSize.height + inset.bottom - collectionView.bounds.height)
+        collectionView.setContentOffset(CGPoint(x: 0, y: min(max(y, -inset.top), most)), animated: false)
+    }
+
+    private var projectBackTitle: String { searchReturn != nil ? "Results" : projectPageReturn != nil ? "Chats" : "Projects" }
+
     /// [project-edge-swipe] Back from a project's page, the way it was come into: opened from the Bots side, the Bots
     /// side again (its bot and place, `projectPageReturn`); opened on the Projects side, every project.
     func leaveProjectPage() {
         guard isProjectPage else { return }
         AppLog.note("sessions", "project page: back by swipe")
-        if projectPageReturn != nil { pickPills(.bots) } else { pickProject(nil) }
+        if let back = searchReturn {
+            searchReturn = nil
+            store?.statusChip = back.chip
+            var state = back.state
+            // Preserve view choices made in the project, such as showing previews.
+            if let prefs = store?.view { state.prefs.rowDetail = prefs.rowDetail }
+            apply(state, animated: false)
+            searchesAllChats = back.global
+            refreshChrome()
+            search(back.text)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.query == back.text else { return }
+                self.restoreListOffset(back.offset)
+            }
+        } else if projectPageReturn != nil { pickPills(.bots) } else { pickProject(nil) }
     }
 
     /// [project-edge-swipe] Owner 2026-11-17: "Swiping from the left edge when in a project should go back a page when
@@ -3302,6 +3592,8 @@ extension SessionsViewController {
         state.botFilter = nil
         if projects { state.prefs.projectFilter = [] }
         projectPageReturn = nil
+        searchReturn = nil
+        directoryOffset = nil
         homePageBot = nil
         let changes = store.statusChip != nil || current.botFilter != nil || (projects && !current.prefs.projectFilter.isEmpty)
         let top = { self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false) }
@@ -3402,17 +3694,24 @@ extension SessionsViewController {
         if headerModel.macUnreadCount != unreadCount { headerModel.macUnreadCount = unreadCount }
         let perBot = store.botChipCounts
         if headerModel.botCounts != perBot { headerModel.botCounts = perBot; headerChanged = true }
-        if headerModel.status != store.statusChip { headerModel.status = store.statusChip; headerChanged = true }
-        // [project-pills] The projects as the pills (Group By › Project).
-        let pills = state.prefs.pills   // [mac-switch] the Mac's bar switch reads it too (the rail is the iPhone's)
+        let pills = state.prefs.pills
         if headerModel.pills != pills { headerModel.pills = pills; headerChanged = true }
+        let mobileProjects = !DeviceWord.isMac && !state.openClaw && store.projectRowsOpenPages && projectLayout
+        let projectSearch = mobileProjects && searching
+        if headerModel.mobileProjects != mobileProjects { headerModel.mobileProjects = mobileProjects; headerChanged = true }
+        if headerModel.projectSearch != projectSearch { headerModel.projectSearch = projectSearch; headerChanged = true }
+        // Broadening the search suspends the project's filters without clearing the saved selection.
+        let allChats = projectSearch && searchesAllChats
+        let status = allChats ? nil : store.statusChip
+        if headerModel.status != status { headerModel.status = status; headerChanged = true }
         let pillProjects = pills == .projects ? store.pillProjects(order: bots.map(\.id)) : []
         if headerModel.projects != pillProjects { headerModel.projects = pillProjects; headerChanged = true }
         let looks = pills == .projects ? store.projectLooks : [:]   // [project-look] the pills' own emoji and colour
         if headerModel.projectLooks != looks { headerModel.projectLooks = looks; headerChanged = true }
         let pickedProjects = SessionFilterWords.effectiveProjects(state)
         if headerModel.pickedProjects != pickedProjects { headerModel.pickedProjects = pickedProjects; headerChanged = true }
-        if headerModel.botPicked != (state.botFilter != nil) { headerModel.botPicked = state.botFilter != nil; headerChanged = true }
+        let botPicked = !allChats && state.botFilter != nil
+        if headerModel.botPicked != botPicked { headerModel.botPicked = botPicked; headerChanged = true }
         // [projects-switch] The Bots | Projects switch, once there are projects to show (or while they are shown).
         // [openclaw-chats] On an OpenClaw gateway the iPhone's switch is Active | Archived instead (the Mac has its Done
         // pill for the archived chats).
@@ -3422,30 +3721,43 @@ extension SessionsViewController {
         if headerModel.archiveSwitch != archiveSwitch { headerModel.archiveSwitch = archiveSwitch; headerChanged = true }
         if headerModel.showsSwitch != showsSwitch { headerModel.showsSwitch = showsSwitch; headerChanged = true }
         let scope = searchScope(respectingChoice: false)
+        if !searching, previousSearchScope != scope {
+            previousSearchScope = scope
+            searchesAllChats = !scope.isScoped
+        }
+        barCapsule?.defaultSearchScope = scope.isScoped ? 1 : 0
         let botName = scope.bot.map { owners[$0]?.name ?? Self.readableProfileName($0) }
         let words = scope.fieldWords(botName: botName)
         if let bar = barCapsule?.searchController?.searchBar {
             let titles = scope.isScoped ? ["All chats", words.scope] : nil
-            if (bar.scopeButtonTitles ?? []) != (titles ?? []) {
-                bar.scopeButtonTitles = titles
-                if scope.isScoped { bar.selectedScopeButtonIndex = searchesAllChats ? 0 : 1 }
-            }
-            let placeholder = scope.isScoped && !searchesAllChats ? words.placeholder :
+            if (bar.scopeButtonTitles ?? []) != (titles ?? []) { bar.scopeButtonTitles = titles }
+            let index = searchesAllChats ? 0 : 1
+            if scope.isScoped && bar.selectedScopeButtonIndex != index { bar.selectedScopeButtonIndex = index }
+            let placeholder = !state.openClaw && projectLayout && !scope.isScoped ? "Search projects and chats" :
+                scope.isScoped && !searchesAllChats ? words.placeholder :
                 (searchesAllChats ? "Search all chats" : SessionsSearchWords.placeholder(botName: nil))
             if bar.placeholder != placeholder {
                 bar.placeholder = placeholder
                 DesktopSearch.fitPlaceholder(bar)
             }
-            if DeviceWord.isMac { barCapsule?.searchItem?.accessibilityLabel = placeholder }
+            if DeviceWord.isMac || scope.onProjectPage { barCapsule?.searchItem?.accessibilityLabel = placeholder }
+            else { barCapsule?.searchItem?.accessibilityLabel = "Search" }
         }
         let strip = searching && searchesAllChats ? nil : SessionFilterWords.stripText(state)
         if headerModel.strip != strip { headerModel.strip = strip; headerChanged = true }
         // [sessions-ux] Compose says where its chat starts while one project is picked (it is that page's New Chat).
-        let composeIn = pickedProjects.count == 1 ? state.projects.first { pickedProjects.contains($0.key) && $0.key != SessionProjects.homeKey }?.label : nil
+        let composeKey = pickedProjects.count == 1 ? pickedProjects.first : nil
+        if !state.openClaw, let key = composeKey {
+            let hasBots = organizer?.projectBotChoices(key: key).isEmpty == false
+            barCapsule?.composeItem?.isEnabled = canStartProjectChat(key, hasBots: hasBots)
+        } else {
+            barCapsule?.composeItem?.isEnabled = true
+        }
+        let composeIn = composeKey.flatMap { key in state.projects.first { $0.key == key && key != SessionProjects.homeKey }?.label }
         // [project-default-bot] And with which bot, when the project has a default one (no bot's pill picked).
         let composeBot = composeIn == nil || state.botFilter != nil ? nil
-            : pickedProjects.first.flatMap { organizer?.projectDefaultBot(key: $0) }.flatMap { id in bots.first { $0.id == id }?.name }
-        if DeviceWord.isMac { syncMacRightBarItems(onPage: isProjectPage) }
+            : composeKey.flatMap { organizer?.projectDefaultBot(key: $0) }.flatMap { id in bots.first { $0.id == id }?.name }
+        if DeviceWord.isMac { syncMacRightBarItems() }
         if headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; headerChanged = true }
         if DeviceWord.isMac {
             // Option 1A: always show the dedicated 1-row triage bar below the Sessions title bar off a Project Page.
@@ -3482,15 +3794,15 @@ extension SessionsViewController {
                 if navigationItem.leftBarButtonItem?.accessibilityIdentifier != "sessions.projectPage.back" {
                     let button = UIButton(type: .system).hqPad()
                     var config = UIButton.Configuration.plain()
-                    config.title = "All Chats"
+                    config.title = projectBackTitle
                     config.image = UIImage(systemName: "chevron.left",
                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(13), weight: .semibold))
                     config.imagePadding = dp(4)
                     config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: 0, bottom: dp(4), trailing: dp(8))
                     button.configuration = config
-                    button.addAction(UIAction { [weak self] _ in self?.openProjectFromSidebar(nil) }, for: .touchUpInside)
+                    button.addAction(UIAction { [weak self] _ in self?.leaveProjectPage() }, for: .touchUpInside)
                     let item = UIBarButtonItem(customView: button)
-                    item.accessibilityLabel = "Back to All Chats"
+                    item.accessibilityLabel = "Back to \(projectBackTitle)"
                     item.accessibilityIdentifier = "sessions.projectPage.back"
                     navigationItem.leftBarButtonItem = item
                 }
@@ -3516,7 +3828,7 @@ extension SessionsViewController {
             if navigationItem.leftBarButtonItem?.accessibilityIdentifier != "sessions.projectPage.back" {
                 let button = UIButton(type: .system)
                 var config = UIButton.Configuration.plain()
-                config.title = projectPageReturn != nil ? "Chats" : "Projects"
+                config.title = projectBackTitle
                 config.image = UIImage(systemName: "chevron.left",
                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(15), weight: .semibold))
                 config.imagePadding = dp(4)
@@ -3524,7 +3836,7 @@ extension SessionsViewController {
                 button.configuration = config
                 button.addAction(UIAction { [weak self] _ in self?.leaveProjectPage() }, for: .touchUpInside)
                 let item = UIBarButtonItem(customView: button)
-                item.accessibilityLabel = projectPageReturn != nil ? "Back to Chats" : "Back to Projects"
+                item.accessibilityLabel = "Back to \(projectBackTitle)"
                 item.accessibilityIdentifier = "sessions.projectPage.back"
                 navigationItem.leftBarButtonItem = item
             }
@@ -3536,10 +3848,9 @@ extension SessionsViewController {
         }
     }
 
-    /// Option 1A: Keep `[Filter] [Search] [Compose]` permanently visible in the Mac Sessions bar in identical order everywhere.
-    private func syncMacRightBarItems(onPage: Bool) {
+    /// Keep New Chat at the trailing edge of the Mac list, including inside a project.
+    private func syncMacRightBarItems() {
         guard DeviceWord.isMac, let barCapsule else { return }
-        barCapsule.composeItem?.isHidden = false
         let base: [UIBarButtonItem] = [barCapsule.composeItem, barCapsule.searchItem, barCapsule.filterItem].compactMap { $0 }
         let baseIDs = Set(base.map(ObjectIdentifier.init))
         let extras = (navigationItem.rightBarButtonItems ?? []).filter { !baseIDs.contains(ObjectIdentifier($0)) }

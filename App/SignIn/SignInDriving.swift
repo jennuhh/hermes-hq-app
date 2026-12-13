@@ -29,7 +29,8 @@ protocol SignInDriving: AnyObject {
 
     // [openclaw] OpenClaw gateway sign-in (with default stub so Hermes-only test fakes keep compiling).
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws
-    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?,
+                            label: String?, existingKey: Data?, limitedAccess: Bool) async throws
 
     // [ssh] A Hermes reached through an SSH tunnel (docs/spec/3x-onboarding.md §20), also with defaults.
     /// This device's SSH key as the line for `~/.ssh/authorized_keys`; nil when it can't be read right now.
@@ -51,8 +52,12 @@ extension SignInDriving {
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
         throw SignInError("gateway-error", detail: "OpenClaw sign-in is not available.")
     }
-    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
-        try await signInWithOpenClaw(address: address, token: token ?? bootstrapToken, password: password, label: label, existingKey: existingKey)
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?,
+                            label: String?, existingKey: Data?, limitedAccess: Bool) async throws {
+        guard bootstrapToken == nil, !limitedAccess else {
+            throw SignInError("gateway-error", detail: "This connection does not support setup codes.")
+        }
+        try await signInWithOpenClaw(address: address, token: token, password: password, label: label, existingKey: existingKey)
     }
     func sshPublicKey() -> String? { nil }
     func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) {
@@ -96,7 +101,9 @@ nonisolated struct SignInError: Error, Sendable, Equatable {
     var detail: String?
     /// [openclaw] When `code == "pairing-required"`, the gateway's pairing request id to approve.
     var pairingRequestId: String? = nil
-    init(_ code: String, detail: String? = nil, pairingRequestId: String? = nil) {
+    var retryAfter: TimeInterval?
+    init(_ code: String, detail: String? = nil, pairingRequestId: String? = nil, retryAfter: TimeInterval? = nil) {
+        self.retryAfter = retryAfter
         self.code = code; self.detail = detail; self.pairingRequestId = pairingRequestId
     }
 }
@@ -211,41 +218,63 @@ nonisolated enum SignInCopy {
     enum OpenClaw {
         static let addressLabel = "OpenClaw Address"
         static var addressPlaceholder: String { DeviceWord.isMac ? "ws://127.0.0.1:18789" : "wss://my-mac.tail1234.ts.net" }
-        static let subtitle = "Scan a QR code, paste a setup code from /pair qr, or connect manually."
-        static let footnote = "Hermes HQ signs each OpenClaw connection with an Ed25519 key stored in the \(DeviceWord.system) Keychain."
-        static let howToPairTitle = "How to pair"
-        static let pairChatLead = "In your OpenClaw chat, run:"
+        static let subtitle = "Pair this \(DeviceWord.name) with your gateway to use your OpenClaw agents in HQ."
+        static let footnote = "HQ keeps your device key and sign-in details in the \(DeviceWord.system) Keychain."
+        static let howToPairTitle = "Get a setup code"
+        static let pairChatLead = "In your OpenClaw chat"
         static let pairChatCommand = "/pair qr"
-        static let pairTerminalLead = "Or in your terminal, run:"
+        static let pairTerminalLead = "Or in Terminal on the gateway computer"
         static let pairTerminalCommand = "openclaw qr"
-        static var pairHint: String { "Then scan the QR code or paste the setup code to connect this \(DeviceWord.name)." }
+        static let pairHint = "Keep the code private. You can paste the entire pairing message."
         static let scanQRButton = "Scan QR Code"
         static let chooseQRImageButton = "Choose QR Image"
         static let pasteCodeButton = "Paste Code"
-        static let pasteFromClipboard = "Paste"
         static let pasteCodeTitle = "Paste Setup Code"
-        static let pasteCodePlaceholder = "Paste setup code from /pair qr, openclaw qr, or wss:// URL"
+        static let pasteCodePlaceholder = "Setup code, pairing message or gateway URL"
         static let connectWithCodeButton = "Connect with Setup Code"
         static let manualSetupButton = "Manual Setup"
         static let nearbyTitle = "Nearby OpenClaw Gateways"
         static let tokenLabel = "Gateway Token"
-        static let tokenPlaceholder = "Optional on loopback or paired hosts"
+        static let tokenPlaceholder = "Token if required"
         static let passwordLabel = "Gateway Password"
         static let passwordPlaceholder = "Gateway password"
         static let connectButton = "Connect"
         static let connecting = "Connecting…"
         static let detectedNote = "OpenClaw gateway detected."
-        static let authRejected = "OpenClaw didn’t accept those credentials. Scan a fresh /pair qr code or update the token or password."
-        static let bootstrapTokenInvalid = "That setup code expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code."
-        static var pairingTitle: String { "Pairing Approval" }
-        static var pairingBody: String { "Approve this \(DeviceWord.name) on your OpenClaw gateway using either command:" }
-        static let pairingChatCommand = "/pair approve"
-        static let pairingAutoNote = "Hermes HQ checks automatically when you return to the app."
+        static let sessionEnded = "Your OpenClaw session ended. Reconnect with a new setup code or your gateway credentials."
+        static let authRejected = "OpenClaw didn’t accept those credentials. Check the gateway token or password, or use a fresh setup code."
+        static let bootstrapTokenInvalid = "That setup code expired or was already used. Get a new code with /pair qr or openclaw qr."
+        static let pairingTitle = "Waiting for approval"
+        static let pairingBody = "Check that this request is for HQ on your \(DeviceWord.name), then approve it in OpenClaw chat or Terminal."
+        static let pairingAutoNote = "HQ checks for approval every few seconds while this screen is open and when you return."
         static let pairingConfirm = "Resume After Approval"
-        static let scanAgain = "Scan QR Code Again"
+        static let scanAgain = DeviceWord.isMac ? "Choose QR Image" : "Scan Again"
+        static func pairingChatCommand(requestId: String?) -> String {
+            if let id = OpenClawErrorPayload.safePairingRequestId(requestId) { return "/pair approve \(id)" }
+            return "/pair approve"
+        }
         static func approveCommand(requestId: String?) -> String {
-            if let requestId, !requestId.isEmpty { return "openclaw devices approve \(requestId)" }
-            return "openclaw devices approve"
+            if let id = OpenClawErrorPayload.safePairingRequestId(requestId) { return "openclaw devices approve \(id)" }
+            return "openclaw devices list"
+        }
+
+        static func message(for code: String) -> String {
+            switch code {
+            case "auth-rejected": authRejected
+            case "session-ended", "signed-out": sessionEnded
+            case "bootstrap-token-invalid": bootstrapTokenInvalid
+            case "invalid-url", "missing-fields": "Enter a gateway address such as \(addressPlaceholder)."
+            case "insecure-url", "tailscale-ip": "Use wss:// for a public gateway. An unencrypted ws:// address only works on a private network."
+            case "unreachable", "timeout", "unavailable": "Can’t reach OpenClaw. Check that the gateway is running and that the address and port match your setup."
+            case "network": "You’re offline. Connect to a network and try again."
+            case "tls": "This \(DeviceWord.name) couldn’t verify the gateway’s certificate. Check that the address matches its secure hostname."
+            case "tailscale-off": "Turn on Tailscale to reach your OpenClaw gateway, then try again."
+            case "blocked": "A proxy or firewall blocked the connection. If the gateway uses Cloudflare Access, enter its service token."
+            case "rate-limited": "OpenClaw is limiting connection attempts. Wait a minute, then try again."
+            case "keychain-locked", "keychain-unavailable", "keychain-unreadable", "not-openclaw":
+                SignInCopy.messages[code] ?? "Couldn’t connect to OpenClaw."
+            default: "Couldn’t connect to OpenClaw. Check your gateway address and authentication settings."
+            }
         }
     }
 
@@ -310,6 +339,11 @@ nonisolated enum SignInCopy {
 /// The address as typed → what is probed and signed in to (`W:src/connection-startup.ts:96-121`): a scheme typed in
 /// any case is lowered; with none, `http://` for local and Tailscale hosts, else `https://`.
 nonisolated enum SignInAddress {
+    static func isWebSocket(_ raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return text.hasPrefix("ws://") || text.hasPrefix("wss://")
+    }
+
     static func normalize(_ raw: String) -> String {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { return value }
@@ -330,6 +364,8 @@ nonisolated enum SignInAddress {
     static func pasted(_ raw: String) -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: \.isWhitespace) else { return text }
+        // A pairing message can also contain the public URL. Preserve the setup token for the structured parser.
+        if OpenClawSetupCode.structuredResult(text) != nil { return text }
         for pattern in ["[A-Za-z][A-Za-z0-9+.-]*://[^\\s<>\"“”]+", "[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.ts\\.net(:[0-9]+)?"] {
             guard let range = text.range(of: pattern, options: .regularExpression) else { continue }
             var found = String(text[range])

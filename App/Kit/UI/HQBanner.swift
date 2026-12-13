@@ -30,11 +30,13 @@ struct HQBanner: View {
     var route: String? = nil
     var recordError: Bool = true
     var actionTitle: String? = nil
+    var actionRole: HQButtonRole = .secondary
     var actionIdentifier: String? = nil
     var onAction: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
 
     @State private var recorded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var scrubbedDetail: String? {
         detail.map { PageStates.scrubbed($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -52,7 +54,7 @@ struct HQBanner: View {
     var body: some View {
         let _ = Theme.touch()
         ViewThatFits(in: .horizontal) {
-            horizontalLayout
+            if !typeSize.isAccessibilitySize { horizontalLayout }
             verticalLayout
         }
         .padding(dp(HQSpace.s12))
@@ -74,7 +76,7 @@ struct HQBanner: View {
     private var verticalLayout: some View {
         VStack(alignment: .leading, spacing: dp(HQSpace.s8)) {
             HStack(alignment: .top, spacing: dp(HQSpace.s12)) {
-                leadingIcon
+                if !typeSize.isAccessibilitySize { leadingIcon }
                 copyBlock
                 if let onDismiss {
                     Spacer(minLength: dp(HQSpace.s4))
@@ -106,9 +108,9 @@ struct HQBanner: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let code = referenceCode, let scrubbed = scrubbedDetail {
+            if let code = referenceCode {
                 Button {
-                    UIPasteboard.general.string = "\(code)\n\(title)\n\(scrubbed)"
+                    UIPasteboard.general.string = code
                     Haptics.play(.selection)
                     HQToast.copied()
                 } label: {
@@ -120,7 +122,8 @@ struct HQBanner: View {
                             .font(Font.hqMono(.caption2))
                     }
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.top, dp(HQSpace.s2))
+                    .frame(minWidth: target, minHeight: target)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Copy error reference \(code)")
@@ -141,11 +144,15 @@ struct HQBanner: View {
 
     private func actionButton(_ title: String, fullWidth: Bool, action: @escaping () -> Void) -> some View {
         Button(title) {
-            Haptics.play(.selection)
+            Haptics.play(actionRole.defaultHaptic)
             action()
         }
-        .buttonStyle(HQButtonStyle(tone == .danger ? .destructive : .secondary, size: .small, fullWidth: fullWidth))
+        .buttonStyle(HQButtonStyle(actionRole, size: .small, fullWidth: fullWidth))
         .accessibilityIdentifier(actionIdentifier ?? "")
+    }
+
+    private var target: CGFloat {
+        DeviceWord.isMac ? MacCanvas.accessoryTargetSize : HQButtonMetrics.touchHeight
     }
 
     private func dismissButton(_ action: @escaping () -> Void) -> some View {
@@ -156,8 +163,8 @@ struct HQBanner: View {
             Image(systemName: "xmark")
                 .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(minWidth: DeviceWord.isMac ? dp(HQSpace.s24) : HQButtonMetrics.touchHeight,
-                       minHeight: DeviceWord.isMac ? dp(HQSpace.s24) : HQButtonMetrics.touchHeight)
+                .frame(minWidth: target,
+                       minHeight: target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -40,6 +40,40 @@ import UIKit
         #expect(ThemeContrast.skinGridNote(state(look: true), increaseContrast: true) == nil)
     }
 
+    /// Check the resolved colours on the surfaces where they appear, including selected rows and the attachment menu.
+    /// The two Native system palettes retain their shipped values. Portal has its own measured checks below.
+    @Test func detailsAndGlyphsReadAcrossBothThemeCatalogs() {
+        for side in ThemeSide.allCases {
+            for skin in side.skins {
+                for (look, strong) in [(false, false), (true, false), (true, true)] {
+                    let state = ThemeState(skinID: skin.id, desktopLook: look, highContrast: strong, side: side)
+                    let set = ThemeResolver.resolve(state)
+                    for dark in [false, true] {
+                        let t = set.tokens(dark: dark)
+                        let tag = "\(skin.id) dark=\(dark) look=\(look) highContrast=\(strong)"
+                        let page = t.page.over(.white), grouped = t.grouped.over(.white)
+                        #expect(Self.reads(t.meTime, on: t.meBubble.over(page)) >= (look ? 4.5 : 3), "\(tag) attachment details")
+                        guard !set.groupedPageIsSystem, !set.isPortalDesktop else { continue }
+                        let surfaces = [page, grouped, t.groupedCard.over(grouped), t.cellPressed.over(page), t.elevated.over(page), t.editor.over(page),
+                                        t.botBubble.over(page), t.promptCard.over(page), t.decisionCard.over(page), t.sidebar.over(page)]
+                        func check(_ role: String, _ ink: RGBA, minimum: Double = 4.5) {
+                            let weakest = surfaces.map { Self.reads(ink, on: $0) }.min() ?? 0
+                            #expect(weakest >= minimum, "\(tag) \(role) at \(weakest)")
+                        }
+                        check("label", t.label)
+                        check("detail", t.label2)
+                        check("glyph", t.label3, minimum: strong ? 4.5 : 3)
+                        check("muted", t.muted)
+                        check("link", t.tintText)
+                        check("red", t.red)
+                        check("orange", t.orange)
+                        check("green", t.green)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: [portal] The Hermes Look as the redesigned desktop app: its real colours, measured
 
     /// Nous and Hermes Portal in the Hermes Look, light and dark, with High Contrast off and on: eight states.
@@ -63,8 +97,7 @@ import UIKit
                 ("the window canvas", ThemeResolver.portalCanvas(dark: dark))]
     }
 
-    /// Every word colour at 4.5:1 on every surface it is written on. The audit's own hundredth of slack is kept: the
-    /// desktop's light pending orange (#A95500) is 4.497:1 on a chat card (#EDEDED).
+    /// Every word colour at 4.5:1 on every surface it is written on, including the light pending orange.
     @Test func portalWordsReadOnEverySurfaceTheyAreWrittenOn() {
         #expect(Self.portalLooks.count == 8)
         for look in Self.portalLooks {
@@ -75,7 +108,7 @@ import UIKit
             for surface in Self.surfaces(t, dark: look.dark) {
                 for (name, ink) in words {
                     let ratio = Self.reads(ink, on: surface.colour)
-                    #expect(ratio >= 4.5 - 0.01, "\(look.name): \(name) on \(surface.name) is \(ratio)")
+                    #expect(ratio >= 4.5, "\(look.name): \(name) on \(surface.name) is \(ratio)")
                 }
             }
             // Your message's words and its time, on its box; a chosen row's title and its lines.
@@ -204,6 +237,35 @@ import UIKit
                 #expect(same(rgba(MacGlassShell.canvasBorderColor, traits), tokens.strokeSecondary), "its card's seam")
             }
         }
+    }
+
+    @Test func macGlassShellClearsWindowAppearanceInSystemMode() {
+        #expect(MacGlassShell.nsAppearanceName(for: .unspecified) == nil)
+        #expect(MacGlassShell.nsAppearanceName(for: .light) == "NSAppearanceNameAqua")
+        #expect(MacGlassShell.nsAppearanceName(for: .dark) == "NSAppearanceNameDarkAqua")
+    }
+
+    @MainActor @Test func macNavigationBarPinFollowsAppearanceChanges() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        let root = UIViewController()
+        let nav = UINavigationController(rootViewController: root)
+        window.rootViewController = nav
+        window.overrideUserInterfaceStyle = .dark
+        window.makeKeyAndVisible()
+        window.updateTraitsIfNeeded()
+        nav.view.layoutIfNeeded()
+        nav.navigationBar.hqPinOwnStyle()
+        #expect(nav.navigationBar.overrideUserInterfaceStyle == .dark)
+
+        window.overrideUserInterfaceStyle = .light
+        window.updateTraitsIfNeeded()
+        UINavigationBar.hqSyncPinnedStyles(in: window)
+        #expect(nav.navigationBar.overrideUserInterfaceStyle == .light)
+
+        window.overrideUserInterfaceStyle = .dark
+        window.updateTraitsIfNeeded()
+        UINavigationBar.hqSyncPinnedStyles(in: window)
+        #expect(nav.navigationBar.overrideUserInterfaceStyle == .dark)
     }
     #endif
 }

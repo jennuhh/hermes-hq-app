@@ -273,6 +273,7 @@ nonisolated struct HQReminderQuery: EntityQuery {
 @AppIntent(schema: .reminders.createReminder)
 struct CreateHQReminderIntent {
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     var title: String
     var list: HQReminderList?

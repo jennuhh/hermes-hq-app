@@ -11,10 +11,7 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace HermesHQ.Features.Threads;
 
-/// [threads] Session Threads feature (ready for 1-line `ThreadsFeature.Register()` in `FeatureRegistry.cs`):
-/// wires `ThreadStore` per signed-in account, renders inline thread cards in `ctx.TranscriptFooter`,
-/// displays the proactive busy-thread banner in `ctx.Shelf`, intercepts proactive busy sends, and adds
-/// "Reply in Thread" to the chat's ⋯ menu.
+/// Inline thread cards and explicit Reply in Thread. Ordinary sends always go through the chat composer.
 public static class ThreadsFeature
 {
     private static bool _registered;
@@ -76,12 +73,6 @@ public static class ThreadsFeature
         session.Observing = true;
         store.WireParent(session);
 
-        var bannerHost = new ContentControl
-        {
-            IsTabStop = false,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Visibility = Visibility.Collapsed,
-        };
         var noticeBar = new Border
         {
             Padding = new Thickness(10, 6, 10, 6),
@@ -103,7 +94,6 @@ public static class ThreadsFeature
         AutomationProperties.SetAutomationId(cardsHost, "chat.threads.footer");
 
         ctx.Shelf.Children.Insert(0, noticeBar);
-        ctx.Shelf.Children.Insert(0, bannerHost);
         ctx.TranscriptFooter.Children.Add(cardsHost);
 
         CancellationTokenSource? noticeCts = null;
@@ -141,22 +131,6 @@ public static class ThreadsFeature
 
         void RefreshUi()
         {
-            // Banner
-            var banner = store.BusyBanner(session, session.EffectiveBotName);
-            if (banner != null)
-            {
-                bannerHost.Content = ThreadWindow.BuildBusyBanner(
-                    banner,
-                    onUseMain: () => store.OptOutBusyRouting(session),
-                    onOpenThread: OpenThreadKey);
-                bannerHost.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                bannerHost.Content = null;
-                bannerHost.Visibility = Visibility.Collapsed;
-            }
-
             // Inline thread cards
             UiTree.ClearPanel(cardsHost);
             var canonical = ListsHub.Current?.Bots.Bot(session.Profile)?.OpenId;
@@ -186,16 +160,6 @@ public static class ThreadsFeature
         }
 
         void OnSessionChanged() => ui.TryEnqueue(RefreshUi);
-
-        // Proactive busy-chat send routing through `SendHandlers`.
-        bool HandleProactiveBusySend(string text)
-        {
-            var trimmed = text.Trim();
-            if (trimmed.Length == 0 || !store.ShouldRouteToBusyThread(session)) return false;
-            _ = session.SendWithThreadRoutingAsync(trimmed);
-            return true;
-        }
-        ctx.SendHandlers.Add(HandleProactiveBusySend);
 
         // "Reply in Thread" in the chat's ⋯ menu.
         var startItem = new MenuFlyoutItem
@@ -242,9 +206,7 @@ public static class ThreadsFeature
             session.Changed -= OnSessionChanged;
             session.OnNotice = null;
             session.Observing = false;
-            ctx.SendHandlers.Remove(HandleProactiveBusySend);
             ctx.MoreMenu.Items.Remove(startItem);
-            ctx.Shelf.Children.Remove(bannerHost);
             ctx.Shelf.Children.Remove(noticeBar);
             UiTree.ClearPanel(cardsHost);
             ctx.TranscriptFooter.Children.Remove(cardsHost);

@@ -87,6 +87,7 @@ import Testing
         #expect(ReminderTaskBody.repeatRule("hourly", interval: 1, weekdays: []) == nil)
     }
 
+    #if !targetEnvironment(macCatalyst)
     @Test func calendarRecurrenceMapsToTheListsRepeat() {
         guard #available(iOS 27.0, *) else { return }
         #expect(CreateHQReminderIntent.repeatRule(nil) == nil)
@@ -112,4 +113,5 @@ import Testing
         #expect(reminder.creationDate != nil && reminder.completionDate != nil)
         #expect(reminder.list.id == HQReminderList.tasks.id)
     }
+    #endif
 }

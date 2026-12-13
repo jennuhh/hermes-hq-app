@@ -182,7 +182,8 @@ public class PageCardsWalkProofTests
     public void AReplysWordsDrawTheirPageCardsAndTheStandInHandsAPageOverTwice()
     {
         var view = Source("src", "HermesHQ.Windows", "Controls", "MessageView.cs");
-        Assert.Contains("page: (item.Owner, m.Id));   // [page-cards]", view);
+        Assert.Contains("page: (item.Owner, m.Id)", view);
+        Assert.Contains("phoneChat: item.Role == Role.Assistant && !m.IsStreaming && m.Sender == null ? item.Owner?.Session : null", view);
         var words = Source("src", "HermesHQ.Windows", "Features", "Transcript", "LinkChipView.cs");
         Assert.Contains("new PageCardView(card, chat.Owner, chat.MessageId, building: !settled)", words);
         var card = Source("src", "HermesHQ.Windows", "Features", "Transcript", "PageCardView.cs");

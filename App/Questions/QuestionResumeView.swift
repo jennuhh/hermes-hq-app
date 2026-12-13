@@ -1,8 +1,7 @@
 import UIKit
 
-/// A minimized question still owns the dock slot, but leaves the transcript room to read. This is presentation
-/// only: the agent keeps waiting, and only Send or Skip resolves the request. Matches the composer's row placement.
-final class QuestionResumeView: UIView, ComposerRowDock {
+/// A minimized question sits above the message field. Only an explicit answer or skip resolves the request.
+final class QuestionResumeView: UIView {
     private let button = UIButton(type: .system).hqPad()
     private var count = 1
     var onTap: (() -> Void)?

@@ -92,6 +92,51 @@ private func defaults() -> UserDefaults {
         #expect(SkinCatalog.resolved("oc-tide").id == "oc-tide")
     }
 
+    @Test func lookPreviewsMatchTheSwitchWithoutChangingEitherSelection() {
+        let store = ThemeStore(defaults: defaults())
+        for side in ThemeSide.allCases {
+            store.setSide(side)
+            for skin in side.skins {
+                store.pick(skin: skin.id)
+                let native = store.load()
+                let look = ThemeStore.previewLook(true, from: native, skinBeforeLook: nil)
+                #expect(store.load() == native)
+                store.setDesktopLook(true)
+                #expect(look == store.load(), "\(skin.id) look")
+                let previous = store.defaults.string(forKey: ThemeStore.Key.skinBeforeLook)
+                #expect(ThemeStore.previewLook(false, from: look, skinBeforeLook: previous) == native)
+                #expect(store.load() == look)
+                store.setDesktopLook(false)
+                #expect(store.load() == native, "\(skin.id) native")
+            }
+        }
+    }
+
+    @Test func onlyAnExplicitHermesChoiceReplacesTheTemporaryNousSelection() {
+        let store = ThemeStore(defaults: defaults())
+        store.pick(skin: "ios")
+        store.setSide(.openClaw)
+        store.setDesktopLook(true)
+        store.pick(skin: "oc-miami")
+        store.pick(skin: "oc-unknown")
+        #expect(store.load().skinID == "oc-miami")
+        store.setSide(.hermes)
+        func nativePreview() -> String {
+            let previous = store.defaults.string(forKey: ThemeStore.Key.skinBeforeLook)
+            return ThemeStore.previewLook(false, from: store.load(), skinBeforeLook: previous).skinID
+        }
+        #expect(nativePreview() == "ios")
+        store.pick(skin: "nous")
+        #expect(nativePreview() == "nous")
+        store.pick(skin: "midnight")
+        store.pick(skin: "nous")
+        #expect(nativePreview() == "nous")
+        store.setDesktopLook(false)
+        #expect(store.load().skinID == "nous")
+        store.setSide(.openClaw)
+        #expect(store.load().skinID == "oc-miami")
+    }
+
     @Test func theLookIsNamedForTheSide() {
         #expect(ThemeSide.hermes.lookName == "Hermes Look" && ThemeSide.hermes.lookShortName == "Hermes")
         #expect(ThemeSide.openClaw.lookName == "OpenClaw Look" && ThemeSide.openClaw.lookShortName == "OpenClaw")
@@ -122,8 +167,12 @@ private func defaults() -> UserDefaults {
         }
         #expect(SettingsSearch.results("nous portal", in: index).isEmpty)
         #expect(SettingsSearch.results("theme", in: index).contains { $0.id == "app:theme" })
+        #expect(SettingsSearch.results("gateway theme sync", in: index).contains { $0.id == "app:theme" })
+        let lookIndex = SettingsSearch.openClawIndex(connected: false, openClawLook: true)
+        #expect(SettingsSearch.results("contour lines", in: lookIndex).map(\.id) == ["app:chat-background"])
         // The Hermes side still finds its themes by name.
         let hermes = SettingsSearch.index(side: .hermes)
         #expect(SettingsSearch.results("hermes portal", in: hermes).contains { $0.id == "app:theme" })
+        #expect(!SettingsSearch.results("gateway theme sync", in: hermes).contains { $0.id == "app:theme" })
     }
 }

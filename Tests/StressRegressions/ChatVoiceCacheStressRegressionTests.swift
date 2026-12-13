@@ -89,6 +89,17 @@ private nonisolated final class StressWordsListener: LiveWordsListening, Sendabl
     func cancel() { cancelled.withLock { $0 = true } }
 }
 
+/// Waits for `latch` at most `timeout`; records an issue naming `what` and returns false instead of hanging the run.
+@MainActor
+private func stressAwait(_ latch: Latch, _ what: String, timeout: Duration = .seconds(10)) async -> Bool {
+    let reached = Mutex(false)
+    let waiter = Task { try? await latch.wait(); reached.withLock { $0 = true } }
+    defer { waiter.cancel() }
+    let ok = await waitUntil(timeout: timeout) { reached.withLock { $0 } }
+    if !ok { Issue.record("timed out after \(timeout) waiting for \(what)") }
+    return ok
+}
+
 private nonisolated final class StressParakeetHearing: ParakeetHearing, Sendable {
     func words(_ samples: [Float]) async -> String? { "hello" }
 }
@@ -738,16 +749,25 @@ struct VoiceAndMediaStressRegressionTests {
 
     // H20: Switching ParakeetWords off during load does not wedge .loading, and rapid off/on serializes loads.
     @Test func parakeetWordsOffToggleDoesNotWedgeAndSerializesLoads() async {
-        defer {
-            ParakeetWords.resetForTests()
-            UserDefaults.standard.removeObject(forKey: ParakeetWords.settingKey)
-        }
-        ParakeetWords.resetForTests()
-
         let gate1 = StressUncancellableGate()
         let entered1 = Latch()
         let gate2 = StressUncancellableGate()
         let entered2 = Latch()
+        // The model hears English only: `prepare` never loads when the device's first language isn't English (the
+        // loader would not run, and the test used to wait for it forever). Pin the words language for this test.
+        let priorLanguage = UserDefaults.standard.object(forKey: LiveWords.languageKey)
+        defer {
+            // A load stuck on a gate must not outlive a failed test.
+            gate1.open()
+            gate2.open()
+            ParakeetWords.resetForTests()
+            UserDefaults.standard.removeObject(forKey: ParakeetWords.settingKey)
+            if let priorLanguage { UserDefaults.standard.set(priorLanguage, forKey: LiveWords.languageKey) }
+            else { UserDefaults.standard.removeObject(forKey: LiveWords.languageKey) }
+        }
+        UserDefaults.standard.set("en-US", forKey: LiveWords.languageKey)
+        ParakeetWords.resetForTests()
+
         let activeCount = Mutex(0)
         let maxConcurrent = Mutex(0)
         let loadCalls = Mutex(0)
@@ -772,7 +792,7 @@ struct VoiceAndMediaStressRegressionTests {
 
         ParakeetWords.setOn(true)
         #expect(await waitUntil { ParakeetWords.readiness == .loading })
-        try? await entered1.wait()
+        guard await stressAwait(entered1, "load #1 to start") else { return }
 
         // Turn off while load #1 is in flight: readiness goes .unknown, and when load #1 fails it must stay .unknown.
         ParakeetWords.setOn(false)
@@ -783,7 +803,7 @@ struct VoiceAndMediaStressRegressionTests {
 
         // Rapid off -> on while load #2 is STILL blocked: load #3 must serialize behind load #2 (maxConcurrent == 1).
         ParakeetWords.setOn(true)
-        try? await entered2.wait()
+        guard await stressAwait(entered2, "load #2 to start") else { return }
         ParakeetWords.setOn(false)
         ParakeetWords.setOn(true)
         try? await Task.sleep(for: .milliseconds(50))

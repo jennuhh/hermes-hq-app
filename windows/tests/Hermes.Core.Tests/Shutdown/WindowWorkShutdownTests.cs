@@ -235,7 +235,7 @@ public class WindowWorkShutdownTests
                 Assert.Equal(0, steps); Assert.Equal(1, restored);
                 undo.SetResult();
             }
-            await end.WaitAsync(Limit); Assert.True(AppShutdown.Finished); Assert.Equal(20, steps);
+            await end.WaitAsync(Limit); Assert.True(AppShutdown.Finished); Assert.Equal(AppShutdown.Build().Order.Count, steps);
             read.TrySetResult(); // deliberately deliver even after the gateway has gone
             if (mode is "live" or "restore in flight") await work;
             else if (mode == "restore failed") Assert.Same(rollbackError, await Assert.ThrowsAsync<IOException>(() => work));

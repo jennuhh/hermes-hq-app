@@ -443,6 +443,17 @@ nonisolated final class LogoStub: URLProtocol, @unchecked Sendable {
         #expect(LogoStub.count("/api/unknown") == 0, "no composio answer is used when it can't be compared")
     }
 
+    @Test func manyRequestsShareTheSameBrandLogoRead() async {
+        LogoStub.reset { url in url.path.hasSuffix("hq-no-such-app-0") ? (200, "image/svg+xml", Self.grey) : (200, "image/png", Self.png) }
+        let store = store()
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<40 { group.addTask { await store.image(key: "demo", slugs: ["demo"], site: nil) != nil } }
+            for await loaded in group { #expect(loaded) }
+        }
+        #expect(LogoStub.count("/api/demo") == 1)
+        #expect(store.cachedImage(key: "demo") != nil)
+    }
+
     @Test func manyRowsShareOnePlaceholderRead() async {
         LogoStub.reset { url in url.path.hasSuffix("hq-no-such-app-0") ? (200, "image/svg+xml", Self.grey) : (200, "image/png", Self.png) }
         let store = store()

@@ -188,12 +188,14 @@ private struct GroupedSmallBannerView: View {
             }
             if let top = state.items.first {
                 let extra = state.totalCount - 1
+                let row = GroupedLook.displayRow(top, showPreviews: WidgetVault.showPreviews())
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(top.title)
+                    Text(row.title)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .privacySensitive()
                     Spacer(minLength: 4)
                     Text(extra > 0 ? "+\(extra) more" : top.statusWord)
                         .font(.footnote.weight(.semibold))
@@ -217,6 +219,7 @@ struct GroupedLockScreenView: View {
 
     var body: some View {
         let shown = state.visible(limit: LiveGroupedContent.lockScreenLimit, reserveOverflowRow: true)
+        let showPreviews = WidgetVault.showPreviews()
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: GroupedLook.symbol(state))
@@ -244,7 +247,7 @@ struct GroupedLockScreenView: View {
 
             VStack(alignment: .leading, spacing: 5.5) {
                 ForEach(shown.rows) { item in
-                    GroupedRowView(item: item, accent: attributes.accent)
+                    GroupedRowView(item: item, accent: attributes.accent, showPreviews: showPreviews)
                 }
                 if shown.overflow > 0 {
                     Text("+\(shown.overflow) more")
@@ -265,9 +268,10 @@ private struct GroupedExpandedBottomView: View {
 
     var body: some View {
         let shown = state.visible(limit: LiveGroupedContent.expandedLimit, reserveOverflowRow: true)
+        let showPreviews = WidgetVault.showPreviews()
         VStack(alignment: .leading, spacing: 5) {
             ForEach(shown.rows) { item in
-                GroupedRowView(item: item, accent: accent)
+                GroupedRowView(item: item, accent: accent, showPreviews: showPreviews)
             }
             if shown.overflow > 0 {
                 Text("+\(shown.overflow) more")
@@ -287,6 +291,7 @@ private struct GroupedExpandedBottomView: View {
 private struct GroupedRowView: View {
     let item: LiveGroupedItem
     let accent: [Double]?
+    var showPreviews = true
 
     var body: some View {
         if let url = item.link.flatMap(URL.init(string:)) {
@@ -298,21 +303,24 @@ private struct GroupedRowView: View {
     }
 
     private var rowBody: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let row = GroupedLook.displayRow(item, showPreviews: showPreviews)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(item.title)
+                Text(row.title)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(item.subtitleIsStep ? 1 : 0)
-                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    .privacySensitive()
+                if let subtitle = row.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.52))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(item.subtitleIsStep ? 0 : 1)
+                        .privacySensitive()
                 }
             }
             Spacer(minLength: 8)
@@ -388,6 +396,18 @@ struct GroupedCompactTrailing: View {
 }
 
 enum GroupedLook {
+    /// Returns row text honoring `NotificationPrefs.previews`: hides side-chat titles, job names, and live tool-call
+    /// step text when `showPreviews` is false, showing only generic kind and step count.
+    static func displayRow(_ item: LiveGroupedItem, showPreviews: Bool) -> (title: String, subtitle: String?) {
+        guard showPreviews else {
+            let title = item.subject.kind == .job ? "Job" : "Chat"
+            let steps = item.trail?.steps ?? 0
+            let subtitle = steps > 0 ? LiveStepTrail.count(steps) : nil
+            return (title, subtitle)
+        }
+        return (item.title, item.subtitle)
+    }
+
     static func singleAttributes(_ item: LiveGroupedItem, accent: [Double]?) -> HQLiveAttributes {
         HQLiveAttributes(subject: item.subject, botName: item.botName ?? item.title, detail: item.detail,
                          link: item.link, accent: accent)

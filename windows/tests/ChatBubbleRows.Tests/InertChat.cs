@@ -101,7 +101,7 @@ namespace HermesHQ.Features.Transcript
     {
         // Markdown/links themselves are tested elsewhere. Keep their search root, table tag,
         // pending/settled arguments and inline plain-mode time observable without loading controls.
-        public static void Render(string markdown, Panel into, string? trailing, bool settled, (ChatViewModel?, string)? page)
+        public static void Render(string markdown, Panel into, string? trailing, bool settled, (ChatViewModel?, string)? page, Session? phoneChat = null)
         {
             into.Children.Add(new RichTextBlock { Trailing = trailing, Id = settled ? "settled-words" : "streaming-words" });
             if (markdown.Contains('|')) into.Children.Add(new FrameworkElement { Tag = MarkdownRenderer.InlineTableTag, Id = "table" });

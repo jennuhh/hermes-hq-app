@@ -314,8 +314,9 @@ final class ThreadStore {
     /// A reconciliation note restored after a parent-chat send failed or fell back to a thread.
     private var restoredReconciliation: [String: String] = [:]
 
-    /// True when the app already knows `parent` is unavailable and sends should route straight into a thread (0 ms wait).
+    /// Offering manual threads never implies that a busy chat will redirect its next send.
     func shouldRouteToBusyThread(for parent: LiveChatSession, now: Date = Date()) -> Bool {
+        guard parent.shouldRouteToBusyThread != nil else { return false }
         // OpenClaw queues words sent during a run on the session itself (as its own app does), and its helpers run
         // as their own sessions, so a busy Main chat never hands the next send to an HQ thread.
         if parent.client.account.isOpenClaw { return false }
@@ -461,6 +462,7 @@ final class ThreadStore {
     func takeBusySend(_ payload: BusyThreadPayload, from parent: LiveChatSession, bot: Bot) -> Bool {
         let now = Date()
         let scope = Self.scopeKey(for: parent)
+        guard !optedOutScopes.contains(scope) else { return false }
         if let active = activeBusyEntry(for: parent, scope: scope, now: now) {
             let live: LiveChatSession?
             if let existing = active.entry.live {

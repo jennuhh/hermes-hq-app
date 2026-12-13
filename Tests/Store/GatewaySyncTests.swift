@@ -57,6 +57,46 @@ nonisolated final class SyncFakeServer: @unchecked Sendable {
 
 @MainActor
 struct GatewaySyncTests {
+    @MainActor private final class CountingDocument: GatewaySynced {
+        let syncName = "sessions"
+        var revision = 0
+        var projections = 0
+        func syncValue() -> JSONValue {
+            projections += 1
+            return .number(Double(revision))
+        }
+        func adoptSynced(_ value: JSONValue, merge: GatewaySyncMerge, base: JSONValue?) {
+            if merge == .replace { revision = value.int ?? 0 }
+        }
+    }
+
+    @Test func burstProjectsOnlyTheLastEditAndFlushesBeforeBackground() async {
+        let server = SyncFakeServer()
+        let device = Device("burst", server: server)
+        let doc = CountingDocument()
+        let sync = device.sync
+        sync.register(doc)
+        await sync.flushNow()
+        let before = doc.projections
+        let writes = server.writes
+        for n in 1...5_000 {
+            doc.revision = n
+            sync.changedSoon(doc.syncName)
+        }
+        #expect(doc.projections == before)
+        #expect(sync.hasPending)
+        await sync.flushNow()
+        #expect(doc.projections == before + 1)
+        #expect(server.writes == writes + 1)
+        #expect(!sync.hasPending)
+        #expect(server.value(GatewaySync.keyPrefix + doc.syncName)?["data"]?.int == 5_000)
+        sync.changedSoon(doc.syncName)
+        await sync.flushNow()
+        #expect(!sync.hasPending)
+        #expect(server.writes == writes + 1)
+        sync.shutdown()
+    }
+
     /// One device: its own disk state, its own documents, the shared server.
     @MainActor final class Device {
         let sync: GatewaySync

@@ -8,6 +8,7 @@ import UIKit
 
 final class LocalPhotoViewer: UIViewController, UIScrollViewDelegate {
     private let url: URL
+    private let taps = PhotoTapPair()
     private let scroll = UIScrollView()
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -62,12 +63,8 @@ final class LocalPhotoViewer: UIViewController, UIScrollViewDelegate {
         imageView.accessibilityLabel = "Photo, \(url.lastPathComponent)"
         imageView.accessibilityIdentifier = "file.photo.image"
         scroll.addSubview(imageView)
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
-        double.numberOfTapsRequired = 2
-        view.addGestureRecognizer(double)
-        let single = UITapGestureRecognizer(target: self, action: #selector(singleTapped))
-        single.require(toFail: double)
-        view.addGestureRecognizer(single)
+        taps.install(on: view, preview: { [weak self] in self?.singleTapped() },
+                     zoom: { [weak self] in self?.doubleTapped($0) })
 
         let close = PhotoViewerChrome.close(action: UIAction { [weak self] _ in self?.dismiss(animated: true) })
         close.accessibilityLabel = "Close"
@@ -138,7 +135,7 @@ final class LocalPhotoViewer: UIViewController, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
 
-    @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
+    private func doubleTapped(_ tap: UITapGestureRecognizer) {
         if scroll.zoomScale > 1.01 {
             scroll.setZoomScale(1, animated: true)
         } else {
@@ -148,8 +145,8 @@ final class LocalPhotoViewer: UIViewController, UIScrollViewDelegate {
         }
     }
 
-    @objc private func singleTapped() {
-        if PhotoViewerChrome.barsStay { return }
+    private func singleTapped() {
+        if PhotoViewerChrome.barsStay || HQAccessibility.voiceOver { return }
         let hidden = !(navigationController?.isNavigationBarHidden ?? false)
         navigationController?.setNavigationBarHidden(hidden, animated: true)
         navigationController?.setToolbarHidden(hidden, animated: true)

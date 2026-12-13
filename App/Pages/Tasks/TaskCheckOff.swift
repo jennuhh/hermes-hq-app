@@ -7,8 +7,13 @@ import UIKit
 
 /// The beats' lengths, shared by the row and the list.
 enum TaskCheckOff {
-    /// The ticked row is drawn (circle filled, name struck) before its picture is taken: a few frames.
-    static let tick: TimeInterval = 0.07
+    /// Snapshot while the original row still exists. Only presentation depends on motion;
+    /// the store serializes writes (including undo) and owns optimistic rollback.
+    @MainActor static func submit(_ id: String, store: TasksStore, reduced: Bool,
+                                  capture: () -> Void) -> Task<Bool, Never> {
+        if !reduced { capture() }
+        return Task { await store.setDone(id, true) }
+    }
     /// The dust's front crossing the row; the list closes behind it.
     static let sweep: TimeInterval = 0.45
     /// How long the last grains stay in the air after the front has passed.

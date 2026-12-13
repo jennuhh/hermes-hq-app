@@ -137,6 +137,36 @@ public sealed record HermesUpdateCommit(string Sha, string Summary, string? Auth
     }
 }
 
+/// [v1.0.2] Source update channels accepted by `POST /api/hermes/update/channel`.
+public enum HermesUpdateChannel { Stable, Canary, Main }
+
+public static class HermesUpdateChannels
+{
+    public static readonly HermesUpdateChannel[] All = [HermesUpdateChannel.Stable, HermesUpdateChannel.Canary, HermesUpdateChannel.Main];
+
+    public static string Wire(this HermesUpdateChannel channel) => channel switch
+    {
+        HermesUpdateChannel.Canary => "canary",
+        HermesUpdateChannel.Main => "main",
+        _ => "stable",
+    };
+
+    public static string Title(this HermesUpdateChannel channel) => channel switch
+    {
+        HermesUpdateChannel.Canary => "Canary",
+        HermesUpdateChannel.Main => "Main",
+        _ => "Stable",
+    };
+
+    public static HermesUpdateChannel? Parse(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    {
+        "stable" => HermesUpdateChannel.Stable,
+        "canary" => HermesUpdateChannel.Canary,
+        "main" => HermesUpdateChannel.Main,
+        _ => null,
+    };
+}
+
 /// `GET /api/hermes/update/check`.
 public sealed record HermesUpdateCheck
 {
@@ -145,11 +175,14 @@ public sealed record HermesUpdateCheck
     public bool UpdateAvailable { get; set; }
     /// Only an in-place (git) install can be updated from here; otherwise `Message` says what to do.
     public bool CanApply { get; init; }
+    /// [v1.0.2] True on git source installs that can switch channels via `POST /api/hermes/update/channel`.
+    public bool ChannelSelectable { get; init; }
     public string? Message { get; init; }
     public string? CurrentVersion { get; set; }
     public string? Command { get; init; }
     public string? InstallMethod { get; init; }
     public string? Channel { get; init; }
+    public string? Branch { get; init; }
     public string? SourceVersion { get; init; }
     public string? Held { get; init; }
     public string? RollbackTo { get; init; }
@@ -166,11 +199,13 @@ public sealed record HermesUpdateCheck
             Behind = behind,
             UpdateAvailable = json.Bool("update_available") ?? (behind ?? 0) != 0,
             CanApply = json.Bool("can_apply") ?? false,
+            ChannelSelectable = json.Bool("channel_selectable") ?? false,
             Message = NonEmpty(json.Get("message") is JsonValue mv && mv.TryGetValue(out string? m) ? m : null),
             CurrentVersion = NonEmpty(json.Str("current_version")),
             Command = NonEmpty(json.Get("update_command") is JsonValue uv && uv.TryGetValue(out string? u) ? u : null),
             InstallMethod = NonEmpty(json.Get("install_method") is JsonValue iv && iv.TryGetValue(out string? i) ? i : null),
             Channel = NonEmpty(json.Get("channel") is JsonValue chv && chv.TryGetValue(out string? ch) ? ch : null),
+            Branch = NonEmpty(json.Get("branch") is JsonValue brv && brv.TryGetValue(out string? br) ? br : null),
             SourceVersion = NonEmpty(json.Str("source_version")),
             Held = NonEmpty(held),
             RollbackTo = NonEmpty(json.Str("rollback_to")),

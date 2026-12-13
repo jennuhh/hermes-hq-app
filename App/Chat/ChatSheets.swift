@@ -2,6 +2,7 @@
 // error card's Details (spec 06 §5.6.1, M1: Copy only), and the transcript as text for ⋯ › Share Transcript. All are
 // system sheets (glass on iOS 26) with a sheet-bar ✕ (spec 06 §8.4, §8.8).
 
+import SwiftUI
 import UIKit
 
 // MARK: - Shared sheet frame
@@ -312,19 +313,21 @@ enum ChatInfoSheet {
     /// `store`: the Sessions store, for the chat's stored row (messages, folder, cost, source). `profileName`: the
     /// bot's name for a profile id.
     static func make(model: any ChatSessionModel, account: GatewayAccount?, modelName: String?, store: SessionStore? = nil,
+                     progress: (() -> ChatProgressStore?)? = nil,
                      profileName: ((String) -> String)? = nil) -> UIViewController {
-        let content = makeContent(model: model, account: account, modelName: modelName, store: store, profileName: profileName)
+        let content = makeContent(model: model, account: account, modelName: modelName, store: store, progress: progress, profileName: profileName)
         (content as? ChatInfoList)?.inSheet = true
         return ChatSheet.wrap(content, title: "Chat Info")
     }
 
     /// [mac-layout] The rows alone, for the Mac's inspector (no sheet, no Done).
     static func makeContent(model: any ChatSessionModel, account: GatewayAccount?, modelName: String?, store: SessionStore? = nil,
+                            progress: (() -> ChatProgressStore?)? = nil,
                             profileName: ((String) -> String)? = nil) -> UIViewController {
         let source = SessionInfoSheetSource(model: model, account: account, modelName: modelName, store: store, profileName: profileName)
         let title = model.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return ChatInfoList(name: title.isEmpty ? "This chat" : title, head: model.head, profile: model.profile, source: source,
-                            panel: DeviceWord.isMac)
+                            panel: DeviceWord.isMac, progress: progress)
     }
 }
 
@@ -358,15 +361,25 @@ private final class ChatInfoList: UITableViewController {
     /// left out while there are none.
     private var commands: [BackgroundProcess] = []
     private var commandsTask: Task<Void, Never>?
-    private var commandSection: Int? { commands.isEmpty ? nil : 1 }
-    private var copySection: Int { commands.isEmpty ? 1 : 2 }
+    private let progressSource: (() -> ChatProgressStore?)?
+    private var progressStore: ChatProgressStore?
+    private var progressObserver: UUID?
+    private enum ProgressRow: Equatable {
+        case link(String?)
+        case inline
+    }
+    private var progressRow: ProgressRow?
+    private var infoSection: Int { progressRow == nil ? 0 : 1 }
+    private var commandSection: Int? { commands.isEmpty ? nil : infoSection + 1 }
 
-    init(name: String, head: JSONValue?, profile: String, source: SessionInfoSheetSource, panel: Bool = false) {
+    init(name: String, head: JSONValue?, profile: String, source: SessionInfoSheetSource, panel: Bool = false,
+         progress: (() -> ChatProgressStore?)? = nil) {
         self.name = name
         self.head = head
         self.profile = profile
         self.source = source
         self.panel = panel
+        self.progressSource = progress
         self.rows = source.rows()
         self.pullRequest = source.pullRequest
         super.init(style: panel ? .plain : .insetGrouped)
@@ -381,6 +394,8 @@ private final class ChatInfoList: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "copy-all")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "pull-request")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "command")
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "progress-link")
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "progress-inline")
         tableView.register(ChatInfoNoteCell.self, forCellReuseIdentifier: ChatInfoNoteCell.reuse)
         tableView.register(ChatInfoFormCell.self, forCellReuseIdentifier: ChatInfoFormCell.reuse)
         tableView.accessibilityIdentifier = "info.list"
@@ -402,6 +417,7 @@ private final class ChatInfoList: UITableViewController {
         }
         // The stored row (when the lists do not hold it) and one `session.usage` ask; the rows follow what comes back.
         source.opened { [weak self] in self?.refresh() }
+        refresh()
     }
 
     private func macHeader() -> UIView {
@@ -527,6 +543,7 @@ private final class ChatInfoList: UITableViewController {
     isolated deinit {
         ticker?.invalidate()
         commandsTask?.cancel()
+        if let progressObserver { progressStore?.removeObserver(progressObserver) }
     }
 
     private func show(commands next: [BackgroundProcess]) {
@@ -570,10 +587,34 @@ private final class ChatInfoList: UITableViewController {
         if isViewLoaded, tableView.visibleCells.contains(where: { ($0 as? ChatInfoFormCell)?.selecting == true }) { return }
         let next = source.rows()
         let pr = source.pullRequest
-        guard next != rows || pr != pullRequest else { return }
+        let progressChanged = refreshProgress()
+        guard next != rows || pr != pullRequest || progressChanged else { return }
         rows = next
         pullRequest = pr
         tableView.reloadData()
+    }
+
+    /// A saved plan or note remains reachable after the composer pill goes away. Keep the same store as the
+    /// conversation, including when the Gateway assigns a session key while the inspector is already open.
+    private func refreshProgress() -> Bool {
+        let store = progressSource?()
+        let changed = progressStore !== store
+        if changed {
+            if let progressObserver { progressStore?.removeObserver(progressObserver) }
+            progressStore = store
+            progressObserver = store?.addObserver { [weak self] in self?.refresh() }
+        }
+        let previous = progressRow
+        if let store, let card = store.savedCard {
+            if panel && !inSheet && ChatProgressPreference.isEnabled && !store.isDismissed {
+                progressRow = .inline
+            } else {
+                progressRow = .link(ChatProgressWords.count(card.steps) ?? ChatProgressWords.updated(card.updatedAtMs))
+            }
+        } else {
+            progressRow = nil
+        }
+        return changed || progressRow != previous
     }
 
     override func tableView(_ tableView: UITableView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
@@ -619,10 +660,12 @@ private final class ChatInfoList: UITableViewController {
     }
 
     /// [mac] The last section (Copy Chat Info) is the footer's button instead.
-    override func numberOfSections(in tableView: UITableView) -> Int { (commands.isEmpty ? 2 : 3) - (DeviceWord.isMac ? 1 : 0) }
+    override func numberOfSections(in tableView: UITableView) -> Int {
+        infoSection + 1 + (commands.isEmpty ? 0 : 1) + (DeviceWord.isMac ? 0 : 1)
+    }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 { return rows.count + prRows.count }
+        if section == infoSection { return rows.count + prRows.count }
         return section == commandSection ? commands.count : 1
     }
 
@@ -677,10 +720,13 @@ private final class ChatInfoList: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section < infoSection, let progressStore, let progressRow {
+            return progressCell(progressRow, store: progressStore, at: indexPath)
+        }
         if indexPath.section == commandSection, indexPath.row < commands.count {
             return commandCell(commands[indexPath.row], at: indexPath)
         }
-        guard indexPath.section == 0 else {
+        guard indexPath.section == infoSection else {
             // Copy Session Info: every row as `Label: value (note)`, with the raw ids.
             let cell = tableView.dequeueReusableCell(withIdentifier: "copy-all", for: indexPath)
             var content = UIListContentConfiguration.cell().hqScaled()
@@ -720,6 +766,35 @@ private final class ChatInfoList: UITableViewController {
             : tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         fill(cell, with: row)
         return cell
+    }
+
+    private func progressCell(_ row: ProgressRow, store: ChatProgressStore, at indexPath: IndexPath) -> UITableViewCell {
+        switch row {
+        case .inline:
+            let cell = tableView.dequeueReusableCell(withIdentifier: "progress-inline", for: indexPath)
+            cell.selectionStyle = .none
+            cell.isAccessibilityElement = false
+            cell.contentConfiguration = UIHostingConfiguration {
+                ChatProgressDetails.inline(store: store)
+            }.margins(.all, 0)
+            return cell
+        case .link(let detail):
+            let cell = tableView.dequeueReusableCell(withIdentifier: "progress-link", for: indexPath)
+            var content = UIListContentConfiguration.valueCell().hqScaled()
+            content.image = UIImage(systemName: "checklist")
+            content.imageProperties.tintColor = HQPalette.tintText
+            content.text = ChatProgressWords.title
+            content.textProperties.font = panel ? InspectorLook.textFont : HQFont.preferred(.body)
+            content.textProperties.color = ChatPalette.label
+            content.secondaryText = detail
+            content.secondaryTextProperties.font = panel ? InspectorLook.detailFont : HQFont.preferred(.subheadline)
+            content.secondaryTextProperties.color = ChatPalette.label2
+            cell.contentConfiguration = content
+            cell.accessoryType = .disclosureIndicator
+            cell.accessibilityIdentifier = "info.task-progress"
+            cell.accessibilityHint = "Shows saved steps and notes"
+            return cell
+        }
     }
 
     /// Draws a row into its cell (a new cell, or the one on screen when only its value changed).
@@ -763,7 +838,13 @@ private final class ChatInfoList: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == commandSection { return }
-        guard indexPath.section == 0 else { copyAll(); return }
+        if indexPath.section < infoSection {
+            if case .link = progressRow, let progressStore, progressStore.savedCard != nil {
+                present(ChatProgressDetails.make(store: progressStore), animated: true)
+            }
+            return
+        }
+        guard indexPath.section == infoSection else { copyAll(); return }
         if indexPath.row >= rows.count, indexPath.row - rows.count < prRows.count {
             showPullRequest(prRows[indexPath.row - rows.count].focus)
             return
@@ -824,7 +905,7 @@ private final class ChatInfoList: UITableViewController {
                 return UIMenu(children: [copy, stop])
             }
         }
-        guard indexPath.section == 0, indexPath.row < rows.count else { return nil }
+        guard indexPath.section == infoSection, indexPath.row < rows.count else { return nil }
         // Copy: the row as Copy Session Info writes it (raw ids), else `Label: value (note)`.
         let text = rows[indexPath.row].copyText
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in

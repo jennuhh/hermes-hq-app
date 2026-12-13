@@ -1,5 +1,4 @@
-// [editorial-cards] Shared Editorial Layered card system: radius tiers, shadow rules, recessed-well glyph legibility,
-// and UIKit cell styling.
+// The resting fill follows grouped rows on every skin. Sheet and state treatments remain independent.
 
 import Testing
 import UIKit
@@ -20,17 +19,25 @@ import UIKit
         #expect(ProjectPageHeader.cardRadius == EditorialCard.Tier.card.radius)
     }
 
-    @Test func contactShadowOnlyAppliesInLightNativeNormalContrast() {
-        let lightNative = EditorialCard.shadow(dark: false, desktop: false, increaseContrast: false)
-        #expect(lightNative.opacity > 0)
-        #expect(lightNative.radius > 0)
-
-        #expect(EditorialCard.shadow(dark: true, desktop: false, increaseContrast: false) == .none)
-        #expect(EditorialCard.shadow(dark: false, desktop: true, increaseContrast: false) == .none)
-        #expect(EditorialCard.shadow(dark: false, desktop: false, increaseContrast: true) == .none)
-        #expect(EditorialCard.shadow(dark: false, desktop: false, increaseContrast: false, inSheet: true) == .none)
-        #expect(EditorialCard.shadow(dark: false, desktop: false, increaseContrast: false, soft: true) == .none)
-        #expect(EditorialCard.shadow(dark: false, desktop: false, increaseContrast: false, quiet: true) == .none)
+    @Test func standaloneCardsMatchGroupedRowsAcrossLooks() {
+        for skin in SkinCatalog.all {
+            for desktop in [false, true] {
+                let state = ThemeState(skinID: skin.id, desktopLook: desktop)
+                ThemeTable.$testSet.withValue(ThemeResolver.resolve(state)) {
+                    for style in [UIUserInterfaceStyle.light, .dark] {
+                        for contrast in [UIAccessibilityContrast.normal, .high] {
+                            let traits = UITraitCollection { t in
+                                t.userInterfaceStyle = style
+                                t.accessibilityContrast = contrast
+                            }
+                            let expected = Self.rgba(HQPalette.card, traits: traits)
+                            #expect(Self.rgba(EditorialCard.surface, traits: traits) == expected,
+                                    "\(skin.id) desktop=\(desktop) style=\(style.rawValue) contrast=\(contrast.rawValue)")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test func everyQuickTileGlyphReadsOnRecessedWellInLightAndDark() {
@@ -54,14 +61,30 @@ import UIKit
         }
     }
 
-    @Test func styleCellAppliesBorderAndShadowRules() {
+    @Test func favoritesUseThePageOrSheetFillWithoutShadows() throws {
         let cell = UICollectionViewCell(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
-        EditorialCard.styleCell(cell, radius: EditorialCard.Tier.card.radius, inSheet: false, dimmed: false, softOverBackdrop: false)
-        #expect(cell.backgroundConfiguration?.cornerRadius == EditorialCard.Tier.card.radius)
-        #expect((cell.backgroundConfiguration?.strokeWidth ?? 0) > 0)
-        #expect(cell.backgroundConfiguration?.strokeColor != nil)
+        for sheet in [false, true] {
+            EditorialCard.styleCell(cell, radius: QuickTileCell.radius, inSheet: sheet, dimmed: false, softOverBackdrop: false)
+            let config = try #require(cell.backgroundConfiguration)
+            #expect(config.cornerRadius == QuickTileCell.radius)
+            #expect(config.backgroundColor === (sheet ? HQPalette.sheetCard : HQPalette.paneCard))
+            #expect(config.strokeColor === (sheet ? HQPalette.glassEdge : EditorialCard.edge))
+            #expect(cell.layer.shadowOpacity == 0)
+        }
+    }
 
-        EditorialCard.styleCell(cell, radius: EditorialCard.Tier.card.radius, inSheet: true, dimmed: false, softOverBackdrop: false)
-        #expect(cell.layer.shadowOpacity == 0)
+    @Test func dimmingReducesTheExistingOpacityEvenOnGlass() throws {
+        let cell = UICollectionViewCell()
+        EditorialCard.styleCell(cell, radius: QuickTileCell.radius, inSheet: true, dimmed: true)
+        let dimmed = try #require(cell.backgroundConfiguration?.backgroundColor)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection { t in
+                t.userInterfaceStyle = style
+                t[GlassSheetTrait.self] = true
+            }
+            let base = HQPalette.sheetCard.resolvedColor(with: traits).cgColor.alpha
+            let alpha = dimmed.resolvedColor(with: traits).cgColor.alpha
+            #expect(base < 1 && abs(alpha - base * 0.56) < 0.001)
+        }
     }
 }

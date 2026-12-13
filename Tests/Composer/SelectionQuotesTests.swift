@@ -105,7 +105,9 @@ struct SelectionQuotesTests {
             #expect(backing == ChatPalette.page.resolvedColor(with: traits))
         }
         #expect(bar.subviews.contains { ($0 as? UIVisualEffectView)?.effect is UIGlassEffect })
+        // Both the glass rim and the backing use half the 34-point minimum height.
         #expect(bar.layer.cornerRadius == 17)
+        #expect(bar.layer.cornerCurve == .continuous)
         #expect(!bar.clipsToBounds)
         #expect(bar.layer.shadowOpacity > 0)
         #expect(bar.layer.shadowRadius == 8)

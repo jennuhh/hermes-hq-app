@@ -49,7 +49,11 @@ public sealed record PhoneQuestion(
     IReadOnlyList<string> Choices,
     DateTimeOffset? AskedAt = null,
     bool Answered = false,
-    string? AnswerText = null);
+    string? AnswerText = null,
+    IReadOnlyList<string>? AlsoAsked = null)
+{
+    public IReadOnlyList<string> ToolCallIds => [ToolCallId, .. AlsoAsked ?? []];
+}
 
 public sealed record PhoneQA(string Question, string Answer)
 {
@@ -106,11 +110,15 @@ public static partial class PhoneTranscript
         // First pass: capture tool responses.
         foreach (var msg in messages)
         {
-            if (string.Equals(msg.Role, "tool", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(msg.ToolCallId))
-            {
-                var cleaned = CleanText(msg.Text);
-                if (cleaned.Length > 0) toolAnswers[msg.ToolCallId!] = cleaned;
-            }
+            if (!string.Equals(msg.Role, "tool", StringComparison.OrdinalIgnoreCase)) continue;
+            var cleaned = CleanText(msg.Text);
+            var prefix = PhoneAskOwner.AnswerPrefix + " (ref ";
+            var separator = cleaned.IndexOf("): ", StringComparison.Ordinal);
+            // The intentionally unreachable webhook's error is not a human answer.
+            if (!cleaned.StartsWith(prefix, StringComparison.Ordinal) || separator <= prefix.Length) continue;
+            var id = cleaned[prefix.Length..separator];
+            var answer = cleaned[(separator + 3)..].Trim();
+            if (answer.Length > 0) toolAnswers[id] = answer;
         }
 
         var seenQuestions = new Dictionary<string, PhoneQuestion>(StringComparer.OrdinalIgnoreCase);
@@ -139,10 +147,9 @@ public static partial class PhoneTranscript
                     {
                         seenQuestions[normKey] = parsed;
                     }
-                    else if (!parsed.Answered)
+                    else if (!existing.Answered && !parsed.Answered && parsed.ToolCallId != existing.ToolCallId)
                     {
-                        // Keep newest unanswered tool call id so replies reach the live invocation.
-                        seenQuestions[normKey] = parsed;
+                        seenQuestions[normKey] = parsed with { AlsoAsked = existing.ToolCallIds };
                     }
                 }
             }
@@ -152,7 +159,8 @@ public static partial class PhoneTranscript
 
             if (role == "system")
             {
-                const string prefix = "Owner instruction:";
+                var prefix = text.StartsWith(PhoneAskOwner.OwnerMessagePrefix, StringComparison.OrdinalIgnoreCase)
+                    ? PhoneAskOwner.OwnerMessagePrefix : "Owner instruction:";
                 if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     var body = text[prefix.Length..].Trim();
@@ -205,6 +213,7 @@ public static partial class PhoneTranscript
 
     private static PhoneQuestion? ParseAskOwner(samplehostToolCall tc, DateTimeOffset? at, IReadOnlyDictionary<string, string> answers)
     {
+        if (string.IsNullOrWhiteSpace(tc.Id)) return null;
         var args = J.Parse(tc.ArgumentsJson);
         var question = CleanText(args.Str("question"));
         if (question.Length == 0) return null;

@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <!-- Enforce NuGet lockfile verification (exact transitive versions + SHA-512 content hashes) for every project
+         that commits a packages.lock.json. Windows-only self-contained WinUI/WPF projects (HermesHQ.Windows,
+         ReplyProbe) depend on host/SDK-patch-specific runtime packs and invoke `dotnet restore/publish -r win-x64`,
+         which propagates RuntimeIdentifier/RuntimeIdentifiers globally onto RID-less class libraries (Hermes.Core,
+         Hermes.Math). In that inherited-RID case (when locked mode was not explicitly requested), disable lockfile
+         writes and redirect NuGetLockFilePath into obj/ so NU1004/NU1005 are avoided and tracked packages.lock.json
+         files are never mutated on disk. -->
+    <_HqHasCommittedLockFile>false</_HqHasCommittedLockFile>
+    <_HqHasCommittedLockFile Condition="Exists('$(MSBuildProjectDirectory)/packages.lock.json')">true</_HqHasCommittedLockFile>
+    <_HqInheritedRidOnRidlessProject>false</_HqInheritedRidOnRidlessProject>
+    <_HqInheritedRidOnRidlessProject Condition="'$(_HqHasCommittedLockFile)' == 'true' and '$(MSBuildProjectName)' != 'CompileCheck' and ('$(RuntimeIdentifier)' != '' or '$(RuntimeIdentifiers)' != '')">true</_HqInheritedRidOnRidlessProject>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_HqInheritedRidOnRidlessProject)' == 'true' and '$(RestoreLockedMode)' != 'true'">
+    <RestorePackagesWithLockFile Condition="'$(RestorePackagesWithLockFile)' == ''">false</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(NuGetLockFilePath)' == ''">$(MSBuildProjectDirectory)/obj/packages.rid.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_HqHasCommittedLockFile)' == 'true' and '$(_HqInheritedRidOnRidlessProject)' != 'true'">
+    <RestorePackagesWithLockFile Condition="'$(RestorePackagesWithLockFile)' == ''">true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(RestoreLockedMode)' == '' and '$(RestorePackagesWithLockFile)' == 'true' and ('$(CI)' == 'true' or '$(GITHUB_ACTIONS)' == 'true')">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

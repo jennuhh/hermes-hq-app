@@ -17,6 +17,59 @@ struct QueueThreadTests {
         return result
     }
 
+    @Test func gatewayRowsComeFirstAndOnlyOfferSupportedActions() throws {
+        let card = ChatQueueCard()
+        let remote = QueuedMessage(id: "admission", text: "Already accepted")
+        let local = QueuedMessage(id: "local", text: "Waiting here")
+        card.canSendInThread = { _ in true }
+        card.canEdit = { _ in true }
+        card.canSendNow = { $0.id == local.id }
+        card.canDelete = { $0.id == local.id }
+        card.update([local], parked: false, running: true, server: [remote])
+        #expect(card.items == [remote, local])
+        #expect(card.rowMenu(remote, sending: false).children.isEmpty)
+        #expect(buttons(in: card).filter { $0.accessibilityIdentifier == "queue.more" }.count == 1)
+        #expect(buttons(in: card).filter { $0.accessibilityIdentifier == "queue.sendnow" }.count == 1)
+        #expect(card.rowMenu(local, sending: false).children.map(\.title)
+            == ["Send in a Thread", "Send Now", "Stop and Send", "Edit", "Delete"])
+
+        // The gateway can change the available actions without changing this input's text or identity.
+        card.canSendNow = { _ in true }
+        card.canDelete = { _ in true }
+        #expect(card.update([local], parked: false, running: true, server: [remote]))
+        #expect(card.rowMenu(remote, sending: false).children.map(\.title) == ["Send Now", "Delete"])
+        card.update([local], parked: false, running: false, server: [remote], serverHeld: true)
+        #expect(card.rowMenu(remote, sending: false).children.map(\.title) == ["Delete"])
+        #expect(!card.rowMenu(local, sending: false).children.contains { $0.title == "Send Now" })
+        let resume = try #require(buttons(in: card).first { $0.accessibilityIdentifier == "queue.resume" })
+        var resumed = 0
+        card.onResume = { resumed += 1 }
+        #expect(!resume.isHidden)
+        resume.sendActions(for: .primaryActionTriggered)
+        #expect(resumed == 1)
+        card.update([], parked: false, running: false, serverHeld: true)
+        #expect(resume.isHidden, "internal work alone should not show an empty queue or a Resume button")
+        card.update([], parked: false, running: false)
+        #expect(resume.isHidden)
+    }
+
+    @Test func emptyReturnNeverStopsTheRunningReply() async throws {
+        let (h, s) = try await busy()
+        let screen = ChatViewController(session: s)
+        screen.loadViewIfNeeded()
+        let emptyReturn = try #require(screen.composer.onHardwareReturnEmpty)
+        emptyReturn()
+        #expect(s.isRunning)
+        #expect(s.queuedMessages.map(\.id) == ["queued-photo"], "a photo cannot steer")
+        h.client.onCall { method, _ in method == "session.redirect" ? ["status": "redirected"] : [:] }
+        s.queuedMessages = [QueuedMessage(id: "text", text: "Leave the trees in place")]
+        emptyReturn()
+        #expect(await waitUntil { s.queuedMessages.isEmpty })
+        #expect(h.client.calls("session.redirect").count == 1)
+        #expect(h.client.calls("session.interrupt").isEmpty)
+        #expect(s.isRunning)
+    }
+
     @Test func visibilityAndOrder() throws {
         let card = ChatQueueCard()
         card.canSendInThread = { _ in true }

@@ -10,6 +10,14 @@ enum TasksHub {
     private static var store: TasksStore?
     private static var ideasStore: (store: ObjectIdentifier, ideas: TaskIdeasStore)?
     private static var installed = false
+    static let listDidChange = Notification.Name("hq.tasks.listDidChange")
+
+    /// A passive glance at this sign-in's list. Reading it must not create a store or start a refresh.
+    static func loadedTasks(in context: MorePages.Context) -> [TodoTask]? {
+        guard let store, store.account.id == context.account.id, store.api.client === context.client,
+              store.hasList, !store.needsAddOn, store.settings.enabled, !isOff(context.account) else { return nil }
+        return store.tasks
+    }
 
     /// This gateway's store (made on first use; a new gateway or sign-in makes a new one).
     static func store(_ context: MorePages.Context) -> TasksStore {
@@ -27,6 +35,7 @@ enum TasksHub {
             let accountKey = TileWidgetIndex.key(made.account.id)
             if made.settings.enabled { TaskReminders.sync(tasks, account: accountKey) }
             else { TaskReminders.removeAll(account: accountKey) }
+            NotificationCenter.default.post(name: listDidChange, object: made)
         }
         made.onEnabledChanged = { on in noteEnabled(on, account: made.account) }
         made.onPlanTaken = { [weak made] offer in if let made { GoalPlanTaken.tell(offer, store: made) } }

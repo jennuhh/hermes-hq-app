@@ -34,7 +34,13 @@ import UIKit
     private var groups: [MoreSearch.Group] = []
     /// [one-table] The menu bar's commands as they stood when the panel opened (named and dimmed by `validate`),
     /// found by name as the other results are, each with its key.
+    private let commandAccess = MoreSearchUI.access
     private let commands: [(menu: String, command: UIKeyCommand)]
+    private lazy var commandItems: [MoreSearch.Item] = commands.enumerated().map { n, entry in
+        let keys = entry.command.input.map { KeyCommands.keyName($0, entry.command.modifierFlags) }
+        return MoreSearch.Item(id: Self.commandPrefix + String(n), title: entry.command.title, detail: entry.menu,
+                               keywords: [entry.menu], symbol: "command", keys: keys)
+    }
     private var queryTerms: [String] = []
     private var marked = IndexPath(row: 0, section: 0)
     private var tableHeight: NSLayoutConstraint!
@@ -303,12 +309,30 @@ import UIKit
         tableHeight.constant = groups.isEmpty ? dp(80) : min(room, table.contentSize.height + dp(6))
     }
 
+    private var pending: Task<Void, Never>?
+    private var flight = MoreSearch.Flight()
+    private var revision: MoreSearchUI.Revision?
+
     private func typed(expandingSessions: Bool = false) {
         let query = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        queryTerms = MoreSearch.normalize(query).split(separator: " ").map(String.init)
+        pending?.cancel()
+        revision = nil
+        let id = flight.begin()
+        let available = commandAccess == MoreSearchUI.access ? commandItems : []
+        pending = search.results(for: query, allSessions: expandingSessions, commands: available) { [weak self] results, terms, revision in
+            guard let self, let submit = self.flight.finish(id, accepted: revision != nil) else { return }
+            self.pending = nil
+            guard !self.closing else { return }
+            self.revision = revision
+            self.groups = results
+            self.queryTerms = terms
+            self.applyResults(query, expandingSessions: expandingSessions)
+            if submit { self.openMarked() }
+        }
+    }
+
+    private func applyResults(_ query: String, expandingSessions: Bool) {
         let previous = marked
-        groups = search.distinguishingSessionTimes(in: query.isEmpty ? search.recent() : search.results(for: query, allSessions: expandingSessions))
-        if !query.isEmpty { groups = Self.withCommands(groups, commands: commands, query: query) }   // [one-table]
         let start = MoreSearch.startRow(groups, query: query)   // [Mac AAA 2026-11-16] an exact name first
         marked = IndexPath(row: start.row, section: start.section)
         if expandingSessions, groups.indices.contains(previous.section),
@@ -411,6 +435,7 @@ import UIKit
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard pending == nil else { return }
         marked = indexPath
         openMarked()
     }
@@ -469,6 +494,7 @@ import UIKit
     }
 
     private func openMarked() {
+        if flight.pending { flight.requestReturn(); return }
         guard groups.indices.contains(marked.section) else { return }
         let group = groups[marked.section]
         guard group.rows.indices.contains(marked.row) else {
@@ -477,16 +503,27 @@ import UIKit
         }
         let kind = groups[marked.section].kind
         let item = groups[marked.section].rows[marked.row]
-        AppLog.note("keys", "open quickly: \(kind.rawValue)")
-        if kind == .commands, let index = Int(item.id.dropFirst(Self.commandPrefix.count)), commands.indices.contains(index) {
-            let command = commands[index].command
-            dismiss(animated: false) { Self.run(command) }
-            return
-        }
-        dismiss(animated: false) { [search, showMore, ownTab] in   // [mac-feel] at once: Return no longer waits for a fade-out
+        guard !closing else { return }
+        guard let revision, search.isCurrent(revision) else { typed(); return }
+        closing = true
+        // validate() disables commands while this panel covers the window. Re-resolve only
+        // after dismissal, against the live responder chain, never by the old menu offset.
+        dismiss(animated: false) { [search, showMore, ownTab, commands] in
+            guard search.isCurrent(revision) else { return }
+            if kind == .commands {
+                guard let index = Int(item.id.dropFirst(Self.commandPrefix.count)), commands.indices.contains(index) else { return }
+                let old = commands[index]
+                guard let fresh = Self.commandList().first(where: {
+                    $0.menu == old.menu && $0.command.action == old.command.action && $0.command.title == item.title
+                        && ($0.command.propertyList as? AnyHashable) == (old.command.propertyList as? AnyHashable)
+                        && $0.command.input == old.command.input && $0.command.modifierFlags == old.command.modifierFlags
+                }) else { return }
+                Self.run(fresh.command)
+                return
+            }
             if ownTab(kind, item) { return }
             showMore()
-            search.open(kind, item)
+            search.open(kind, item, revision: revision)
         }
     }
 
@@ -509,6 +546,7 @@ import UIKit
     @objc private func close() {
         guard !closing else { return }
         closing = true
+        pending?.cancel()
         hqHidePanel()
     }
 
@@ -534,36 +572,6 @@ extension MacOpenQuickly {
             return !command.attributes.contains(.hidden) && !command.attributes.contains(.disabled)
                 && !command.title.trimmingCharacters(in: .whitespaces).isEmpty
         }
-    }
-
-    /// The results with the commands that match `query` after them ("Commands"), each with its key; an action that
-    /// is also a command (New Chat) shows its key on its own row and is not listed twice.
-    static func withCommands(_ groups: [MoreSearch.Group], commands: [(menu: String, command: UIKeyCommand)],
-                             query: String) -> [MoreSearch.Group] {
-        var out = groups
-        func keys(_ command: UIKeyCommand) -> String? { command.input.map { KeyCommands.keyName($0, command.modifierFlags) } }
-        var shown = Set<String>()
-        for g in out.indices {
-            for r in out[g].rows.indices {
-                let title = MoreSearch.normalize(out[g].rows[r].title)
-                shown.insert(title)
-                guard out[g].kind == .actions, out[g].rows[r].keys == nil,
-                      let match = commands.first(where: { MoreSearch.normalize($0.command.title.replacingOccurrences(of: "…", with: "")) == title })
-                else { continue }
-                out[g].rows[r].keys = keys(match.command)
-            }
-        }
-        let items = commands.enumerated().compactMap { n, entry -> MoreSearch.Item? in
-            let title = entry.command.title
-            guard !shown.contains(MoreSearch.normalize(title.replacingOccurrences(of: "…", with: ""))) else { return nil }
-            return MoreSearch.Item(id: commandPrefix + String(n), title: title, detail: entry.menu,
-                                   keywords: [entry.menu], symbol: "command", keys: keys(entry.command))
-        }
-        let ranked = MoreSearch.rank(items, query: query)
-        if !ranked.isEmpty {
-            out.append(MoreSearch.Group(kind: .commands, rows: Array(ranked.prefix(MoreSearch.limit)), total: ranked.count))
-        }
-        return out
     }
 
     /// Runs a command as its menu item would: up the responder chain from the window's first responder, the item
@@ -639,8 +647,8 @@ extension MacOpenQuickly {
             root.botsViewController.open(profile)
             return true
         case .goTo:
-            if item.id.hasPrefix("tab-"), let index = Int(item.id.dropFirst(4)), root.placedTabs.indices.contains(index) {
-                pick(root.placedTabs[index])
+            if let tab = root.placedTabs.first(where: { MoreSearchUI.tabID($0) == item.id }) {
+                pick(tab)
                 return true
             }
             // [keys] Mac UI check 2026-11-13 (K4): More is out of sight on the Mac, so a page opened on its stack showed
@@ -657,26 +665,14 @@ extension MacOpenQuickly {
         case .settings:
             // K4: a setting opens in-window Settings (⌘,), as Settings' own search opens it: a row on its
             // page is scrolled to and marked, any other setting's page opens in the detail pane.
-            guard let entry = SettingsSearch.index().first(where: { $0.id == item.id }) else { return false }
+            guard let context = MorePages.context, context.account.id == root.services.account?.id,
+                  let entry = MoreSearchUI.settingsEntries(for: context).first(where: { $0.id == item.id }) else { return false }
             return MacSettingsWindow.open { router in
                 if let controller = MacSettingsWindow.controller {
                     controller.open(target: entry.target)
                     return
                 }
-                let target: SettingsSearchEntry.Target
-                if entry.target == .root("attachment-limit") {
-                    target = .root("row:attachment-limit")
-                } else if entry.target == .root("sound-picker") {
-                    let soundOn = MacSettingsWindow.root?.model.completionSound ?? false
-                    target = .root(soundOn ? "row:sound" : "row:completion-sound")
-                } else {
-                    target = entry.target
-                }
-                if case .root(let id) = target, id.hasPrefix("row:") {
-                    MacSettingsWindow.root?.reveal(id)
-                } else {
-                    SettingsNavigator.open(target, router: router, actions: SettingsFileActions(router: router))
-                }
+                MacSettingsWindow.root?.open(target: entry.target)
             }
         case .actions:
             return runAction(root, item.id, pick: pick)
@@ -698,6 +694,8 @@ extension MacOpenQuickly {
             return (nil, nil)
         case "passwords":
             return (.passwords, nil)
+        case "shopping":
+            return (.shopping, nil)
         case "capabilities":
             return (.capabilities, nil)
         case "connectors", ComposioRow.id:
@@ -733,7 +731,11 @@ extension MacOpenQuickly {
                   let stack = tab as? UINavigationController, let board = stack.viewControllers.first as? KanbanViewController else { return false }
             pick(tab)
             stack.popToRootViewController(animated: false)
-            DispatchQueue.main.async { board.newTask() }
+            DispatchQueue.main.async { [weak root] in
+                guard let root, root === MainTabController.current, MorePages.context?.readOnly == false,
+                      root.placedTabs.contains(where: { $0 === stack }), stack.topViewController === board else { return }
+                board.newTask()
+            }
             return true
         case "restart-gateway", "update-hermes":
             // Status & Maintenance, the sidebar's Tool, where both are.

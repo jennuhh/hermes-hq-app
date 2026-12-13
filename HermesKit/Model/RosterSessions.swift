@@ -10,6 +10,7 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
     var id: String
     var title: String?
     var preview: String?
+    var openClawPreviewRole: String?
     var source: String?
     var startedAt: Double?
     var lastActive: Double?
@@ -70,6 +71,7 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
         guard let o = json.object, let id = RosterText.trimmed(o["id"]) else { return nil }
         self.id = id
         title = o["title"].flatMap { $0.isNull ? nil : RosterText.text($0) }
+        openClawPreviewRole = o["oc_preview_role"]?.string
         preview = o["preview"].flatMap { $0.isNull ? nil : RosterText.text($0) }
         source = RosterText.trimmed(o["source"])
         startedAt = RosterText.number(o["started_at"])
@@ -181,14 +183,14 @@ nonisolated struct SidebarPayload: Sendable, Hashable {
 
     /// Decode raw bytes off the main thread (the owner's answer is ~570 KB).
     @concurrent static func decode(data: Data) async throws -> SidebarPayload {
-        try decode(JSONValue.parse(data))
+        try decode(JSONValue.parseFast(data))
     }
 
     /// An older gateway's three per-slice answers (`GET /api/profiles/sessions`, `{sessions, errors?, storage?, …}`)
     /// assembled into the sidebar shape (`listSidebarSessionsLegacy`, `V/api/sessions.ts:252-290`): each page becomes
     /// its slice, the slices' errors and storage notes are also reported at the top.
     @concurrent static func decodeLegacy(recents: Data, cron: Data, messaging: Data) async throws -> SidebarPayload {
-        try assembleLegacy(recents: JSONValue.parse(recents), cron: JSONValue.parse(cron), messaging: JSONValue.parse(messaging))
+        try assembleLegacy(recents: JSONValue.parseFast(recents), cron: JSONValue.parseFast(cron), messaging: JSONValue.parseFast(messaging))
     }
 
     static func assembleLegacy(recents: JSONValue, cron: JSONValue, messaging: JSONValue) throws -> SidebarPayload {

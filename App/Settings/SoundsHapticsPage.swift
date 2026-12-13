@@ -23,7 +23,7 @@ enum SoundsHapticsPage {
             return model.soundName
         }
         if SettingsSearch.hasHaptics, model.haptics {
-            return "Haptics"
+            return SettingsHooks.completionCueWired ? "Haptics" : "On"
         }
         return "Off"
     }

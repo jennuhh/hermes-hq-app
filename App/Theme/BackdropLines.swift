@@ -1,6 +1,6 @@
 // [openclaw-chat] The OpenClaw Look's chat background (owner 2026-12-08, from the Main chat mock-up): faint contour
 // lines behind every chat on an OpenClaw gateway while the OpenClaw Look is on. On until the person turns them off
-// (Settings › Appearance › Backgrounds › Chat Background › Contour lines). The Native look and the Hermes side never
+// (Settings › Appearance › Chats › Chat Background). The Native look and the Hermes side never
 // draw them.
 //
 // - A chat background, drawn through the chats' own `BackdropView` (`Backdrop.drawsLines`, `Backdrop.picture(for:)`),
@@ -14,10 +14,10 @@
 import UIKit
 
 nonisolated enum BackdropLines {
-    static let title = "Contour lines"
-    static let note = "The OpenClaw Look draws faint contour lines behind chats. A picture shows once you switch back to Native."
+    static func name(_ lines: Bool) -> String { lines ? "Contour Lines" : "Plain" }
+    static let note = "Choose a plain background or faint contour lines for all OpenClaw chats on this device. Saved pictures appear in the Native look."
 
-    /// The switch is offered where the lines can be drawn: the OpenClaw Look.
+    /// Only the OpenClaw Look draws the lines.
     @MainActor static var offered: Bool { Theme.isDesktop && Theme.shared.state.side == .openClaw }
 
     /// How strong the ink is: fainter on the Mac, whose replies stand straight on the lines across a wide page.

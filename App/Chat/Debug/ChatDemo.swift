@@ -44,6 +44,8 @@ import UIKit
 /// - `-HQDemoAskCard` [asks] a reply that ends with an ask-to-act card; `-HQDemoAskState waiting|answered|other|sent`
 ///   adds your answer after it; `-HQDemoAskOther` taps its "Something else…" (`-HQDemoAskOtherText <words>` types them);
 ///   `-HQDemoAskPick <n>` picks choice n (1-based), showing its ready reply
+/// - `-HQDemoClarifyContext running|settled|media` [clarify-context] a reply whose clarify call carries a `context`: its bubble
+///   above the question (`running` pairs with `-HQDemoPrompts ask`)
 /// - `-HQDemoLinks` [mac-audit] short plain replies and two bare links (one page without a title)
 /// - `-HQDemoProse` [type] multi-paragraph replies, a heading and a list: the typography pass's reading test
 /// - `-HQDemoRichReply` [portal] one reply with bold, italic, inline code, a list, a shell block, a table and a quote

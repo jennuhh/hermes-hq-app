@@ -8,6 +8,20 @@ import UIKit
 @testable import HermesHQNative
 
 @Suite struct MarketplaceTests {
+    @MainActor @Test func memoryFilterKeepsGBrainWithoutAssigningAReviewTier() {
+        let state = MarketplaceState(kind: .plugins, query: "g brain", category: "memory")
+        #expect(state.hqEntries.map(\.name) == [PluginCatalogEntry.gbrainPluginName])
+        state.toggle(.official)
+        #expect(state.hqEntries.isEmpty)
+        state.clear()
+        state.toggle(category: "automation")
+        #expect(state.hqEntries.isEmpty)
+        state.choose(.all)
+        #expect(state.hqEntries.map(\.title) == ["GBrain"])
+        state.choose(.skills)
+        #expect(state.hqEntries.isEmpty)
+    }
+
     private let stocks = #"{"name":"stocks","description":"Stock quotes, history, search, compare, crypto via Yahoo.","author":"Mibay (Mibayy), Hermes Agent","category":"finance","categoryLabel":"Finance","tags":["Stocks","Finance"],"source":"optional","slug":"hermes-optional/finance/stocks","installIdentifier":"official/finance/stocks"}"#
     private let notes = #"{"name":"apple-notes","description":"Manage Apple Notes via memo CLI: create, search, edit.","author":"Hermes Agent","category":"apple","categoryLabel":"Apple","tags":[],"source":"built-in","slug":"hermes-agent/apple/apple-notes","installIdentifier":"NousResearch/hermes-agent/skills/apple/apple-notes"}"#
 

@@ -23,17 +23,44 @@ extension AppModel: RosterStateServices {
 }
 
 extension AppModel: LaunchContentSource {
-    /// §3.2: what still stands between the launch screen and an app worth showing. Rows from the cache count as
-    /// content while still connecting; an honest empty list or an honest error state counts too.
+    func retryFirstLaunchList() {
+        guard launchNeedsSessions else { return retryRoster() }
+        if offlineHub.sessionEnded { offlineHub.remindSessionEnded(); return }
+        refreshSessions()
+        if connection != .ready { client?.reconnectNow() }
+    }
+
+    /// Missing stores are unsafe. Missing rows only mean the mounted shell needs progress.
     var launchBlocker: LaunchBlocker? {
+        if launchNeedsSessions {
+            guard let sessionStore else { return .cover }
+            if sessionStore.holdsRows { return nil }
+            switch sessionStore.loadState {
+            case .ready, .failed: return nil
+            case .idle, .loading: return .loading
+            }
+        }
         guard let botStore else { return .cover }
         if !botStore.bots.isEmpty { return nil }
         switch botStore.loadState {
         case .ready: return nil
-        // A load that failed while the gateway was away says nothing about the gateway that has just answered: the
-        // read after the reconnect is covered like a first load (at most the gate's content allowance, 5 s).
         case .failed: return connection == .ready && botStore.failurePredatesOpen ? .loading : nil
-        case .idle, .loading: return connection == .ready ? .loading : .cover
+        case .idle, .loading: return .loading
         }
+    }
+}
+nonisolated enum LaunchIdentity {
+    static func matches(_ requested: String, saved: String?, activated: String?, live: Bool) -> Bool {
+        requested == saved && requested == activated && live
+    }
+}
+
+extension AppModel {
+    func canRevealLaunch(_ requested: GatewayAccount) -> Bool {
+        guard let client, botStore != nil, sessionStore != nil,
+              signIn.store.storedCurrent?.hasSession == true else { return false }
+        if case .signedOut = connection { return false }
+        return LaunchIdentity.matches(requested.id, saved: signIn.store.current?.id, activated: account?.id,
+                                      live: signIn.isActiveClient(client, for: requested))
     }
 }

@@ -227,6 +227,9 @@ public sealed partial class ChatComposer
             case SlashSurface.Action { Name: "help" }:
                 Hooks.OpenCommands?.Invoke();
                 return;
+            case SlashSurface.Action { Name: "queue" }:
+                SlashQueue(arg, shown);
+                return;
             case SlashSurface.Action { Name: "btw" } when arg.Length == 0:
                 AppendSlashRow(shown, SlashResults.SideUsage("btw"));
                 return;
@@ -275,6 +278,33 @@ public sealed partial class ChatComposer
             }
         }
         finally { if (compress) _compressing = false; }
+    }
+
+    // The composer owns /queue. Only recognize control syntax, so “list the files” and “move 3 files” stay prompts.
+    private void SlashQueue(string arg, string? shown)
+    {
+        var words = arg.Split((char[]?)null, 4, StringSplitOptions.RemoveEmptyEntries);
+        var verb = words.FirstOrDefault()?.ToLowerInvariant();
+        static bool IsIndex(string word) => word.All(char.IsDigit);
+        var manage = verb switch
+        {
+            "clear" => words.Length == 1,
+            "rm" => words.Length <= 2 && words.Skip(1).All(IsIndex),
+            "move" => words.Length <= 3 && words.Skip(1).All(IsIndex),
+            "edit" => words.Length == 1 || IsIndex(words[1]),
+            _ => false
+        };
+        if (!manage && words.Length > 0 && !(verb == "list" && words.Length == 1))
+        {
+            Queue.WithSendMode(SendMode.Queue, () => Queue.Send(arg));
+            return;
+        }
+
+        var (server, local, paused) = Queue.CardItems;
+        var count = server.Count + local.Count;
+        var status = count == 0 ? "The queue is empty." : QueueWords.SpokenHeader(count, paused, Running) + ".";
+        if (manage) AppendSlashRow(shown, count == 0 ? status : "Manage queued messages above the message field.");
+        else AppendSlashRow(shown, status + " Type /queue followed by a message.");
     }
 
     private Task<JsonNode> Slash(string method, JsonObject p, TimeSpan timeout) =>

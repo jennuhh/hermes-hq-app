@@ -334,7 +334,7 @@ nonisolated struct PluginInfo: Sendable, Hashable, Identifiable {
     var isKanban: Bool { name == "kanban" }
     var canUninstall: Bool { source == "user" || source == "git" }
     /// [tiles] The name as Marketplace shows it ("Weather Now" for weather-now): its own page said the folder name.
-    var title: String { DisplayName.title(name) }
+    var title: String { name == PluginCatalogEntry.gbrainPluginName ? "GBrain" : DisplayName.title(name) }
 
     var sourceWords: String? {
         switch source {
@@ -398,6 +398,46 @@ nonisolated struct PluginCheckRow: Sendable, Hashable, Identifiable {
     }
 }
 
+/// [v1.0.2] Explicit host capability consent passed on `plugins.manage { action: "install" }` (`PluginCapabilityConsent`).
+nonisolated struct PluginCapabilityConsent: Sendable, Hashable {
+    var sha: String
+    var hash: String
+
+    var json: JSONValue {
+        .object(["sha": .string(sha), "hash": .string(hash)])
+    }
+}
+
+/// [v1.0.2] Host capability disclosure returned by `plugins.manage { action: "inspect" | "install" }` (`PluginCapabilityDisclosure`).
+nonisolated struct PluginCapabilityDisclosure: Sendable, Hashable {
+    var declared: [String]
+    var hash: String
+    var descriptions: [String: String]
+
+    var isEmpty: Bool { declared.isEmpty }
+
+    func summaryLines() -> [String] {
+        declared.map { cap in
+            if let desc = descriptions[cap]?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
+                return "\(cap): \(desc)"
+            }
+            return cap
+        }
+    }
+
+    static func read(_ value: JSONValue?) -> PluginCapabilityDisclosure? {
+        guard let obj = value?.object else { return nil }
+        let declared = (obj["declared"]?.array ?? []).compactMap { RosterText.trimmed($0) }
+        let hash = RosterText.trimmed(obj["hash"]) ?? ""
+        var descriptions: [String: String] = [:]
+        for (key, val) in obj["descriptions"]?.object ?? [:] {
+            if let desc = RosterText.trimmed(val) { descriptions[key] = desc }
+        }
+        guard !declared.isEmpty || !hash.isEmpty || !descriptions.isEmpty else { return nil }
+        return PluginCapabilityDisclosure(declared: declared, hash: hash, descriptions: descriptions)
+    }
+}
+
 /// One `plugins.manage` call. Which params each action takes is fixed here so a wrong combination cannot be built
 /// (V:store/agent-plugins.ts:158, 207, 306, 376, 412, 466).
 nonisolated enum PluginAction: Sendable, Equatable {
@@ -405,9 +445,15 @@ nonisolated enum PluginAction: Sendable, Equatable {
     /// `force`: apply it though Hermes's security scan said "caution" (the owner saw what it found).
     case update(name: String, accept: Bool, force: Bool = false)
     case remove(name: String)
-    case install(identifier: String, force: Bool, enable: Bool, ref: String?)
+    /// [v1.0.2] Pre-install inspection returning `sha` and `capabilities` (`PluginCapabilityDisclosure`).
+    case inspect(identifier: String, ref: String? = nil)
+    /// [v1.0.2] Pre-install catalog inspection returning `sha` and `capabilities`.
+    case inspectCatalog(name: String)
+    case install(identifier: String, force: Bool, enable: Bool, ref: String?,
+                 inspectedSha: String? = nil, capabilityConsent: PluginCapabilityConsent? = nil)
     /// [find-plugins] A Hermes catalog plugin by its catalog name: Hermes installs the commit Nous reviewed.
-    case installCatalog(name: String, enable: Bool)
+    case installCatalog(name: String, enable: Bool,
+                        inspectedSha: String? = nil, capabilityConsent: PluginCapabilityConsent? = nil)
     case settings(key: String, values: [String: JSONValue])
     /// [v1.0.0] Checks installed plugins for updates / compatibility issues (`plugins.manage { action: "check" }`).
     case check
@@ -423,11 +469,24 @@ nonisolated enum PluginAction: Sendable, Equatable {
             if force { out["force"] = true }
         case .remove(let name):
             out["action"] = "remove"; out["name"] = .string(name)
-        case .install(let identifier, let force, let enable, let ref):
+        case .inspect(let identifier, let ref):
+            out["action"] = "inspect"; out["identifier"] = .string(identifier)
+            if let ref, !ref.isEmpty { out["ref"] = .string(ref) }
+        case .inspectCatalog(let name):
+            out["action"] = "inspect"; out["catalog_name"] = .string(name)
+        case .install(let identifier, let force, let enable, let ref, let inspectedSha, let capabilityConsent):
             out["action"] = "install"; out["identifier"] = .string(identifier); out["force"] = .bool(force); out["enable"] = .bool(enable)
             if let ref, !ref.isEmpty { out["ref"] = .string(ref) }
-        case .installCatalog(let name, let enable):
+            if let inspectedSha, !inspectedSha.isEmpty { out["inspected_sha"] = .string(inspectedSha) }
+            if let capabilityConsent, !capabilityConsent.sha.isEmpty, !capabilityConsent.hash.isEmpty {
+                out["capability_consent"] = capabilityConsent.json
+            }
+        case .installCatalog(let name, let enable, let inspectedSha, let capabilityConsent):
             out["action"] = "install"; out["catalog_name"] = .string(name); out["enable"] = .bool(enable)
+            if let inspectedSha, !inspectedSha.isEmpty { out["inspected_sha"] = .string(inspectedSha) }
+            if let capabilityConsent, !capabilityConsent.sha.isEmpty, !capabilityConsent.hash.isEmpty {
+                out["capability_consent"] = capabilityConsent.json
+            }
         case .settings(let key, let values):
             out["action"] = "settings"; out["key"] = .string(key); out["values"] = .object(values)
         case .check:
@@ -440,6 +499,7 @@ nonisolated enum PluginAction: Sendable, Equatable {
         switch self {
         case .update: .seconds(180)
         case .install, .installCatalog: .seconds(120)
+        case .inspect, .inspectCatalog: .seconds(60)
         default: .seconds(60)
         }
     }
@@ -467,8 +527,20 @@ nonisolated struct PluginResult: Sendable, Hashable {
     var scanFound: [PluginScanFinding] = []
     /// [v1.0.0] Per-plugin check rows returned by `plugins.manage { action: "check" }`.
     var checkResults: [PluginCheckRow] = []
+    /// [v1.0.2] Commit SHA returned by `inspect` / `install` / `update`.
+    var sha: String? = nil
+    /// [v1.0.2] Declared host capabilities returned by `inspect` / `install` (`PluginCapabilityDisclosure`).
+    var capabilities: PluginCapabilityDisclosure? = nil
+    /// [v1.0.2] Structured error detail when `ok == false`.
+    var error: String? = nil
 
     var needsRestart: Bool { restartRequired && !gatewayReloaded }
+
+    /// [v1.0.2] Builds a `PluginCapabilityConsent` binding this inspected/returned commit SHA and capability hash.
+    var capabilityConsent: PluginCapabilityConsent? {
+        guard let sha, !sha.isEmpty, let hash = capabilities?.hash, !hash.isEmpty else { return nil }
+        return PluginCapabilityConsent(sha: sha, hash: hash)
+    }
 
     static func read(_ value: JSONValue) -> PluginResult {
         PluginResult(ok: value["ok"]?.bool ?? false, name: RosterText.trimmed(value["plugin_name"]) ?? RosterText.trimmed(value["name"]),
@@ -482,7 +554,10 @@ nonisolated struct PluginResult: Sendable, Hashable {
                          return RosterText.trimmed(finding["file"]).map { "\(what) (\($0))" } ?? what
                      },
                      scanFound: (value["scan_findings"]?.array ?? []).map(PluginScanFinding.read),
-                     checkResults: (value["check_results"]?.array ?? []).compactMap(PluginCheckRow.read))
+                     checkResults: (value["check_results"]?.array ?? []).compactMap(PluginCheckRow.read),
+                     sha: RosterText.trimmed(value["sha"]),
+                     capabilities: PluginCapabilityDisclosure.read(value["capabilities"]),
+                     error: RosterText.trimmed(value["error"]))
     }
 }
 

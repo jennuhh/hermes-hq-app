@@ -11,7 +11,7 @@ import UIKit
 enum OpenClawCustodianScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawCustodianModel(client: client, account: account)
-        let page = MorePageController(title: "Ask OpenClaw", identifier: "openclaw.custodian.page", OpenClawCustodianView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.custodian, identifier: "openclaw.custodian.page", OpenClawCustodianView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.refreshAll() } }
         page.onAppear = { [weak model] in Task { await model?.appear() } }
@@ -127,6 +127,7 @@ final class OpenClawCustodianModel {
     var changes: [ChangeEntry] = []
     var changesNextCursor: String?
     var loadingMoreChanges = false
+    var changesError: String?
 
     var draft = ""
     var sending = false
@@ -429,7 +430,9 @@ final class OpenClawCustodianModel {
     }
 
     func loadChanges(append: Bool) async {
-        if append { loadingMoreChanges = true }
+        guard !loadingMoreChanges else { return }
+        loadingMoreChanges = true
+        changesError = nil
         defer { loadingMoreChanges = false }
         var params: [String: JSONValue] = ["limit": .number(30)]
         if append, let cur = changesNextCursor, !cur.isEmpty {
@@ -457,7 +460,10 @@ final class OpenClawCustodianModel {
                 changes = rows
             }
             changesNextCursor = RosterText.trimmed(ch["nextCursor"])
-        } catch {}
+        } catch {
+            guard !Task.isCancelled else { return }
+            changesError = OpenClawErrors.message(for: error)
+        }
     }
 
     private func applyChatResponse(_ res: JSONValue) {
@@ -475,7 +481,7 @@ final class OpenClawCustodianModel {
         }
         if let handoffKind = RosterText.trimmed(res["handoff"]?["kind"]) {
             handoffBanner = handoffKind == "model-accounts"
-                ? "OpenClaw recommends completing model provider setup in System → Model Providers."
+                ? "Finish model provider setup in Settings → \(OpenClawPageTitle.models)."
                 : "Handoff requested: \(handoffKind)"
         } else {
             handoffBanner = nil
@@ -638,21 +644,12 @@ private enum CustodianMetrics {
     static let column: CGFloat = 760
 }
 
-/// OpenClaw's mascot: a round red face with two eyes, drawn from theme colours.
 private struct CustodianMascot: View {
     var size: CGFloat
 
     var body: some View {
-        Circle()
-            .fill(Color.hqRed)
+        OpenClawMark()
             .frame(width: dp(size), height: dp(size))
-            .overlay {
-                HStack(spacing: dp(size * 0.2)) {
-                    Circle().fill(Color.hqPage).frame(width: dp(size * 0.13), height: dp(size * 0.13))
-                    Circle().fill(Color.hqPage).frame(width: dp(size * 0.13), height: dp(size * 0.13))
-                }
-                .offset(y: -dp(size * 0.07))
-            }
             .accessibilityHidden(true)
     }
 }
@@ -1251,8 +1248,17 @@ private struct OpenClawRecentChangesView: View {
                 }
             }
             OCHint("What changed on this system, newest first.")
+            if let error = model.changesError {
+                OCNotice(error, tone: .bad) {
+                    Button("Try again") { Task { await model.loadChanges(append: false) } }.ocButton()
+                }
+            }
             if model.changes.isEmpty {
-                OCEmpty("No recorded changes yet.")
+                if model.loadingMoreChanges {
+                    HQDelayedProgressView(label: "Loading changes…")
+                } else if model.changesError == nil {
+                    OCEmpty("No recorded changes yet", systemImage: "clock.arrow.circlepath")
+                }
             } else {
                 ForEach(model.changes) { change in
                     OCDivider()
@@ -1333,10 +1339,8 @@ private struct CustodianChangeBlock: View {
 enum OpenClawMeetingsLogbookScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawMeetingsLogbookModel(client: client, account: account)
-        // The bar names the tab in view ("Meetings", "Logbook"): the long joint name pushed the title off centre.
-        let page = MorePageController(title: model.tab.rawValue, identifier: "openclaw.meetings.page", OpenClawMeetingsLogbookView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.meetings, identifier: "openclaw.meetings.page", OpenClawMeetingsLogbookView(model: model))
         page.retained = [model]
-        model.onTabChange = { [weak page] tab in page?.title = tab.rawValue }
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
         // Meeting capture has no page of its own in HQ yet: it opens the OpenClaw Config page.
@@ -1413,11 +1417,7 @@ final class OpenClawMeetingsLogbookModel {
     /// Opens the page that holds meeting capture's settings (set by the screen, which owns the navigation).
     @ObservationIgnored var openMeetingCapture: (() -> Void)?
 
-    var tab: Tab = .meetings {
-        didSet { if tab != oldValue { onTabChange?(tab) } }
-    }
-    /// The page's bar title follows the tab.
-    @ObservationIgnored var onTabChange: ((Tab) -> Void)?
+    var tab: Tab = .meetings
 
     // Meetings (`transcripts.*`)
     var transcriptProviders: [ProviderStatus] = []
@@ -1426,6 +1426,9 @@ final class OpenClawMeetingsLogbookModel {
     var transcriptQuery = ""
     var transcriptsNextCursor: String?
     var transcriptsError: String?
+    private var meetingsRead: UUID?
+    var meetingsLoading: Bool { meetingsRead != nil }
+    private(set) var appliedMeetingFilters: [String] = []
     /// The archive refused this operator (drawn as the "Transcript access is restricted" card).
     var transcriptsRestricted = false
     /// The page of meetings shown (Next page swaps the rows, as the web page does).
@@ -1449,7 +1452,9 @@ final class OpenClawMeetingsLogbookModel {
     var readerUtteranceCursor: String?
     /// The search the lines shown were loaded with (its matches are tinted; "Clear search" empties it).
     var readerAppliedQuery = ""
-    var readerLoading = false
+    private var readerRead: UUID?
+    var readerLoading: Bool { readerRead != nil }
+    var readerError: String?
 
     // Logbook (`logbook.*`)
     var logbookDiagnostic: OpenClawLogbookSupport.EmptyDiagnostic = .none
@@ -1466,7 +1471,18 @@ final class OpenClawMeetingsLogbookModel {
     /// `logbook.status` answered (so a missing vision model is a fact, not a page still loading).
     var logbookStatusLoaded = false
     var logbookToday = ""
-    var selectedDay = ""
+    var selectedDay = "" {
+        didSet {
+            guard selectedDay != oldValue else { return }
+            logbookCards = []
+            logbookStats = nil
+            standupText = ""
+            askAnswer = ""
+        }
+    }
+    private var timelineRead: UUID?
+    var timelineLoading: Bool { timelineRead != nil }
+    var generatingStandup = false
     var logbookDays: [LogbookDay] = []
     var logbookCards: [LogbookCard] = []
     var logbookStats: LogbookStats?
@@ -1502,16 +1518,21 @@ final class OpenClawMeetingsLogbookModel {
 
     func load() async {
         errorMessage = nil
-        await loadMeetings(append: false)
+        async let meetings: Void = loadMeetings(append: false)
         await loadLogbook()
+        await meetings
     }
 
     // MARK: Meetings (`transcripts.*`)
 
-    var hasMeetingFilters: Bool {
+    var meetingFilters: [String] {
         [transcriptQuery, filterProviderId, filterAccountId, filterAgentId, filterStartedAfter, filterStartedBefore]
-            .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
+
+    var hasMeetingFilters: Bool { meetingFilters.contains { !$0.isEmpty } }
+    var meetingFiltersApplied: Bool { appliedMeetingFilters.contains { !$0.isEmpty } }
+    var meetingFiltersChanged: Bool { !appliedMeetingFilters.isEmpty && meetingFilters != appliedMeetingFilters }
 
     func clearMeetingFilters() async {
         transcriptQuery = ""
@@ -1570,10 +1591,13 @@ final class OpenClawMeetingsLogbookModel {
 
     /// `append`: the next page. It replaces the rows shown (the page is "Page n", with First page / Next page).
     func loadMeetings(append: Bool) async {
-        if append, (transcriptsNextCursor ?? "").isEmpty { return }
+        if append && (meetingsLoading || meetingFiltersChanged || (transcriptsNextCursor ?? "").isEmpty) { return }
+        let id = UUID()
+        meetingsRead = id
+        defer { if meetingsRead == id { meetingsRead = nil } }
         transcriptsError = nil
-        transcriptsRestricted = false
         if !append, let st = try? await client.openClawNativeRequest("transcripts.status", params: .object([:]), timeout: .seconds(12)) {
+            guard id == meetingsRead, !Task.isCancelled else { return }
             transcriptProviders = (st["providers"]?.array ?? []).compactMap { p in
                 guard let pid = p["providerId"]?.string else { return nil }
                 return ProviderStatus(id: pid, name: p["name"]?.string ?? pid, availability: p["availability"]?.string ?? "unknown")
@@ -1581,6 +1605,8 @@ final class OpenClawMeetingsLogbookModel {
             activeCaptureCount = st["active"]?.array?.count ?? 0
         }
 
+        guard id == meetingsRead, !Task.isCancelled else { return }
+        let filters = meetingFilters
         var params: [String: JSONValue] = ["limit": .number(40)]
         let q = transcriptQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty { params["query"] = .string(String(q.prefix(256))) }
@@ -1594,6 +1620,9 @@ final class OpenClawMeetingsLogbookModel {
 
         do {
             let tr = try await client.openClawNativeRequest("transcripts.list", params: .object(params), timeout: .seconds(15))
+            guard id == meetingsRead, !Task.isCancelled else { return }
+            transcriptsRestricted = false
+            appliedMeetingFilters = filters
             let rows: [TranscriptRow] = (tr["sessions"]?.array ?? []).compactMap { s in
                 guard let sel = s["selector"]?.string else { return nil }
                 return TranscriptRow(
@@ -1613,10 +1642,14 @@ final class OpenClawMeetingsLogbookModel {
             transcriptsPage = append ? transcriptsPage + 1 : 1
             transcriptsNextCursor = RosterText.trimmed(tr["nextCursor"])
         } catch {
+            guard id == meetingsRead, !Task.isCancelled else { return }
             if OpenClawErrors.isMissingScope(error) {
                 transcriptsRestricted = true
-                transcriptsError = "Transcript archive access is restricted for this operator profile."
-            } else if !OpenClawErrors.isUnknownMethod(error) {
+                transcripts = []
+                readerRow = nil
+            } else if OpenClawErrors.isUnknownMethod(error) {
+                transcriptsError = "This gateway doesn’t support meeting transcripts."
+            } else {
                 transcriptsError = OpenClawErrors.message(for: error)
             }
         }
@@ -1624,6 +1657,7 @@ final class OpenClawMeetingsLogbookModel {
 
     func openReader(for row: TranscriptRow) {
         readerRow = row
+        readerError = nil
         readerSummaryMarkdown = ""
         readerSummarySource = ""
         readerDecisions = []
@@ -1637,24 +1671,29 @@ final class OpenClawMeetingsLogbookModel {
 
     func loadReader(appendUtterances: Bool) async {
         guard let row = readerRow else { return }
-        readerLoading = true
-        defer { readerLoading = false }
+        if appendUtterances && (readerLoading || readerUtteranceCursor == nil) { return }
+        let id = UUID()
+        readerRead = id
+        readerError = nil
+        defer { if id == readerRead { readerRead = nil } }
         var params: [String: JSONValue] = [
             "selector": .string(row.id),
             "includeUtterances": .bool(true),
             "limit": .number(100),
         ]
-        let q = readerUtteranceQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = appendUtterances ? readerAppliedQuery : readerUtteranceQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty { params["query"] = .string(q) }
         if appendUtterances, let cur = readerUtteranceCursor, !cur.isEmpty {
             params["cursor"] = .string(cur)
         }
         do {
             let res = try await client.openClawNativeRequest("transcripts.get", params: .object(params), timeout: .seconds(20))
+            guard id == readerRead, row.id == readerRow?.id, !Task.isCancelled else { return }
             applyReaderPayload(res, appendUtterances: appendUtterances)
             readerAppliedQuery = q
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            guard id == readerRead, row.id == readerRow?.id, !Task.isCancelled else { return }
+            readerError = OpenClawErrors.message(for: error)
         }
     }
 
@@ -1668,9 +1707,11 @@ final class OpenClawMeetingsLogbookModel {
             let res = try await client.openClawNativeRequest("transcripts.summarize", params: .object([
                 "selector": .string(row.id),
             ]), timeout: .seconds(120))
+            guard row.id == readerRow?.id else { return }
             applyReaderPayload(res, appendUtterances: false)
             noticeMessage = "Summary generated."
         } catch {
+            guard row.id == readerRow?.id else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
@@ -1769,22 +1810,29 @@ final class OpenClawMeetingsLogbookModel {
     }
 
     func loadLogbookDay() async {
+        let day = selectedDay
+        let id = UUID()
+        timelineRead = id
+        logbookError = nil
+        defer { if timelineRead == id { timelineRead = nil } }
         var params: [String: JSONValue] = [:]
         if !selectedDay.isEmpty { params["day"] = .string(selectedDay) }
         do {
             let tl = try await client.openClawNativeRequest("logbook.timeline", params: .object(params), timeout: .seconds(15))
+            guard timelineRead == id, selectedDay == day, !Task.isCancelled else { return }
             logbookCards = OpenClawLogbookSupport.parseTimelineCards(tl["cards"]?.array ?? [])
             logbookStats = OpenClawLogbookSupport.parseStats(tl["stats"])
         } catch {
-            logbookCards = []
-            logbookStats = nil
+            guard timelineRead == id, selectedDay == day, !Task.isCancelled else { return }
             logbookError = OpenClawErrors.message(for: error)
+            return
         }
         // Load cached standup first (refresh: false)
         if canWrite {
             var stParams: [String: JSONValue] = ["refresh": .bool(false)]
             if !selectedDay.isEmpty { stParams["day"] = .string(selectedDay) }
             if let st = try? await client.openClawNativeRequest("logbook.standup", params: .object(stParams), timeout: .seconds(15)) {
+                guard timelineRead == id, selectedDay == day, !Task.isCancelled else { return }
                 standupText = st["text"]?.string ?? ""
             }
         }
@@ -1862,20 +1910,28 @@ final class OpenClawMeetingsLogbookModel {
     }
 
     func regenerateStandup() async {
+        let day = selectedDay
+        generatingStandup = true
         busy = true
         errorMessage = nil
-        defer { busy = false }
+        defer {
+            busy = false
+            generatingStandup = false
+        }
         var params: [String: JSONValue] = ["refresh": .bool(true)]
         if !selectedDay.isEmpty { params["day"] = .string(selectedDay) }
         do {
             let res = try await client.openClawNativeRequest("logbook.standup", params: .object(params), timeout: .seconds(45))
+            guard selectedDay == day, !Task.isCancelled else { return }
             standupText = res["text"]?.string ?? ""
         } catch {
+            guard selectedDay == day, !Task.isCancelled else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func askLogbook() async {
+        let day = selectedDay
         let q = askDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         busy = true
@@ -1885,8 +1941,10 @@ final class OpenClawMeetingsLogbookModel {
         if !selectedDay.isEmpty { params["day"] = .string(selectedDay) }
         do {
             let res = try await client.openClawNativeRequest("logbook.ask", params: .object(params), timeout: .seconds(35))
+            guard selectedDay == day, !Task.isCancelled else { return }
             askAnswer = res["answer"]?.string ?? ""
         } catch {
+            guard selectedDay == day, !Task.isCancelled else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
@@ -1910,11 +1968,12 @@ struct OpenClawMeetingsLogbookView: View {
     }
 
     var body: some View {
-        OCPage(wide ? model.tab.rawValue : nil, subtitle: wide ? subtitle : nil, maxWidth: wide ? .infinity : 980,
+        OCPage(subtitle: wide ? subtitle : nil, maxWidth: wide ? .infinity : 980,
                actions: { headActions }, content: { pageContent })
             .refreshable { await model.load() }
-            .onChange(of: model.selectedDay) { _, _ in
-                Task { await model.loadLogbookDay() }
+            .onChange(of: model.selectedDay) { old, _ in
+                // loadLogbook() already fetches the first day after it resolves the default.
+                if !old.isEmpty { Task { await model.loadLogbookDay() } }
             }
             .sheet(item: Binding(get: { wide ? nil : model.readerRow }, set: { if !wide { model.readerRow = $0 } })) { row in
                 MeetingReaderSheet(model: model, row: row)
@@ -2017,14 +2076,14 @@ private enum MeetingsText {
             } else if range, let end = date(row.endedAt) {
                 parts.append("\(dayWord(start)) \(clock) – \(end.formatted(date: .omitted, time: .shortened))")
             } else {
-                parts.append("\(dayWord(start)) \(clock)")
+                parts.append(range ? "\(dayWord(start)) \(clock)" : clock)
                 if let end = date(row.endedAt), let length = length(from: start, to: end) { parts.append(length) }
             }
         } else if row.active {
             parts.append("In progress")
         }
         parts.append(row.provider)
-        parts.append("\(row.utteranceCount.formatted()) saved utterances")
+        parts.append(row.utteranceCount == 1 ? "1 line" : "\(row.utteranceCount.formatted()) lines")
         return parts.joined(separator: " · ")
     }
 }
@@ -2104,38 +2163,34 @@ private struct MeetingsLibrary: View {
     var wide: Bool
 
     var body: some View {
-        OCFieldGroup("Search meetings") {
-            OCSearchField("", text: $model.transcriptQuery)
-                .submitLabel(.search)
-                .onSubmit { Task { await model.loadMeetings(append: false) } }
-                .accessibilityIdentifier("openclaw.meetings.search")
-        }
+        OCSearchField("Search meetings and transcripts", text: $model.transcriptQuery)
+            .submitLabel(.search)
+            .onSubmit { Task { await model.loadMeetings(append: false) } }
+            .accessibilityIdentifier("openclaw.meetings.search")
         filters
-        VStack(alignment: .leading, spacing: dp(2)) {
-            OCLabel("Meetings by day")
-            OCHint("Newest first · grouped by meeting date")
-        }
         list
     }
 
     @ViewBuilder private var filters: some View {
         VStack(alignment: .leading, spacing: dp(10)) {
-            Button {
-                model.filtersOpen.toggle()
-            } label: {
-                HStack(spacing: dp(6)) {
-                    Image(systemName: model.filtersOpen ? "chevron.down" : "chevron.right")
-                        .font(Font.hq(.caption2, weight: .semibold))
-                        .accessibilityHidden(true)
-                    Text("Filters")
+            OCChipFlow {
+                let count = model.meetingFilters.dropFirst().filter { !$0.isEmpty }.count
+                Button { model.filtersOpen.toggle() } label: {
+                    Label(count == 0 ? "Filters" : "Filters · \(count)",
+                          systemImage: model.filtersOpen ? "chevron.down" : "chevron.forward")
                 }
-                .font(Font.hq(.footnote))
-                .foregroundStyle(Color.hqLabel2)
-                .contentShape(Rectangle())
+                .ocButton(count > 0 ? OCButtonKind.secondary : OCButtonKind.ghost)
+                .accessibilityValue(model.filtersOpen ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("openclaw.meetings.filters")
+                if model.hasMeetingFilters || model.meetingFiltersApplied {
+                    Button("Clear filters") { Task { await model.clearMeetingFilters() } }.ocButton(.ghost)
+                }
+                Button(model.meetingsLoading ? "Searching…" : "Search") {
+                    Task { await model.loadMeetings(append: false) }
+                }
+                .ocButton(.primary)
+                .disabled(model.meetingsLoading)
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(model.filtersOpen ? "Open" : "Closed")
-            .accessibilityIdentifier("openclaw.meetings.filters")
             if model.filtersOpen {
                 OCGrid(minimum: 140) {
                     field("Provider ID", text: $model.filterProviderId)
@@ -2148,16 +2203,8 @@ private struct MeetingsLibrary: View {
                 }
                 OCHint("Search titles, source IDs, saved summaries, and transcript text. Dates use UTC. Provider, account, and agent IDs are exact matches. Source meeting URLs and private source metadata are not searched.")
             }
-            HStack(spacing: dp(8)) {
-                Button {
-                    Task { await model.loadMeetings(append: false) }
-                } label: {
-                    Label("Filter", systemImage: "magnifyingglass")
-                }
-                .ocButton()
-                Button("Clear filters") { Task { await model.clearMeetingFilters() } }
-                    .ocButton()
-                    .disabled(!model.hasMeetingFilters)
+            if model.meetingFiltersChanged && !model.meetingsLoading {
+                OCHint("Search to apply your changes.")
             }
         }
     }
@@ -2175,13 +2222,20 @@ private struct MeetingsLibrary: View {
     }
 
     @ViewBuilder private var list: some View {
+        if let error = model.transcriptsError {
+            OCNotice(error, tone: .bad) {
+                Button("Try again") { Task { await model.loadMeetings(append: false) } }.ocButton()
+            }
+        }
         if model.transcriptsRestricted {
             LogbookSetupCard(symbol: "lock", tone: .warn, title: "Transcript access is restricted",
                              message: "This connection needs operator read access and permission to read the shared archive. Ask a Gateway administrator to review your access.")
-        } else if let error = model.transcriptsError {
-            OCNotice(error, tone: .warn)
         } else if model.transcripts.isEmpty {
-            empty
+            if model.meetingsLoading {
+                HQDelayedProgressView(label: "Loading meetings…")
+            } else if model.transcriptsError == nil {
+                empty
+            }
         } else {
             ForEach(model.transcriptDays) { day in
                 VStack(alignment: .leading, spacing: dp(8)) {
@@ -2220,28 +2274,22 @@ private struct MeetingsLibrary: View {
                     .disabled(model.transcriptsPage <= 1)
                 Button("Next page") { Task { await model.loadMeetings(append: true) } }
                     .ocButton()
-                    .disabled(model.transcriptsNextCursor == nil)
+                    .disabled(model.transcriptsNextCursor == nil || model.meetingFiltersChanged || model.meetingsLoading)
                     .accessibilityIdentifier("openclaw.meetings.next-page")
             }
         }
     }
 
-    private var empty: some View {
-        OCCard(spacing: 8) {
-            Text(model.hasMeetingFilters ? "No meetings match your search" : "Your meeting notes, together")
-                .font(Font.hq(.headline))
-                .foregroundStyle(Color.hqLabel)
-            Text("Try clearing the filters, or set up a source in Meeting capture. Agent chat history is on the Sessions page.")
-                .font(Font.hq(.footnote))
-                .foregroundStyle(Color.hqLabel2)
-                .fixedSize(horizontal: false, vertical: true)
-            if let docs = MeetingsText.docs {
-                Button("Set up meeting transcripts") { UIApplication.shared.open(docs) }
-                    .buttonStyle(.plain)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(OCColor.accentText)
-                    .underline()
-                    .accessibilityAddTraits(.isLink)
+    @ViewBuilder private var empty: some View {
+        if model.meetingFiltersApplied {
+            OCEmpty("No matching meetings", message: "Try another search or remove a filter.", systemImage: "magnifyingglass")
+        } else {
+            OCEmpty("No meetings yet", message: "Connect a source to save meeting notes and transcripts.", systemImage: "text.bubble") {
+                if let open = model.openMeetingCapture {
+                    Button("Set up meeting capture", action: open).ocButton()
+                } else if let docs = MeetingsText.docs {
+                    Link("Set up meeting transcripts", destination: docs)
+                }
             }
         }
     }
@@ -2265,7 +2313,8 @@ private struct MeetingRowView: View {
             Text(MeetingsText.line(row))
                 .font(Font.hq(.caption))
                 .foregroundStyle(Color.hqLabel2)
-                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             if !row.participants.isEmpty {
                 Text(row.participants.joined(separator: ", "))
                     .font(Font.hq(.caption))
@@ -2359,6 +2408,11 @@ private struct MeetingReaderContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
             head
+            if let error = model.readerError {
+                OCNotice(error, tone: .bad) {
+                    Button("Try again") { Task { await model.loadReader(appendUtterances: false) } }.ocButton()
+                }
+            }
             if inSheet, let error = model.errorMessage {
                 OCNotice(error, tone: .bad)
             }
@@ -2450,7 +2504,7 @@ private struct MeetingTranscriptTab: View {
     var body: some View {
         OCFieldGroup("Search within this transcript") {
             HStack(spacing: dp(8)) {
-                OCSearchField("", text: $model.readerUtteranceQuery)
+                OCSearchField("Find spoken words", text: $model.readerUtteranceQuery)
                     .submitLabel(.search)
                     .onSubmit { Task { await model.loadReader(appendUtterances: false) } }
                 Button("Search") { Task { await model.loadReader(appendUtterances: false) } }
@@ -2470,10 +2524,9 @@ private struct MeetingTranscriptTab: View {
             }
         }
         if model.readerLoading && model.readerUtterances.isEmpty {
-            HStack(spacing: dp(8)) {
-                ProgressView()
-                Text("Loading transcript…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-            }
+            HQDelayedProgressView(label: "Loading transcript…")
+        } else if model.readerUtterances.isEmpty && model.readerError != nil {
+            EmptyView()
         } else if model.readerUtterances.isEmpty {
             if !model.readerAppliedQuery.isEmpty {
                 OCHint("No utterances matched.")
@@ -2590,7 +2643,9 @@ private struct LogbookTabView: View {
                 LogbookSetupCard(symbol: "exclamationmark.triangle", tone: .warn, title: "No macOS Capture Node Paired",
                                  message: "Logbook screen capture requires a paired macOS node with screen.snapshot permitted (not blocked by gateway.nodes.commands.deny).")
             } else if let error = model.logbookError {
-                OCNotice(error, tone: .bad)
+                OCNotice(error, tone: .bad) {
+                    Button("Try again") { Task { await model.loadLogbook() } }.ocButton()
+                }
             }
             LogbookDayBar(model: model)
             LogbookStatusChips(model: model)
@@ -2787,9 +2842,12 @@ private struct LogbookTimeline: View {
     var body: some View {
         OCLabel("Timeline", count: model.logbookCards.count)
         if model.logbookCards.isEmpty {
-            OCCard {
-                OCEmpty("Nothing on the timeline yet.",
-                        message: "Logbook is collecting snapshots; cards appear after the first analysis batch completes.")
+            if model.timelineLoading || !model.logbookStatusLoaded && model.logbookError == nil {
+                HQDelayedProgressView(label: "Loading timeline…")
+            } else if model.logbookError == nil {
+                OCCard {
+                    OCEmpty("No timeline entries for this day", systemImage: "calendar")
+                }
             }
         } else {
             ForEach(model.logbookCards) { card in
@@ -3001,16 +3059,16 @@ private struct LogbookStandupCard: View {
                     .foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 0)
                 if model.canWrite {
-                    Button(model.busy ? "Generating…" : (model.standupText.isEmpty ? "Generate" : "Regenerate")) {
+                    Button(model.generatingStandup ? "Generating…" : (model.standupText.isEmpty ? "Generate" : "Regenerate")) {
                         Task { await model.regenerateStandup() }
                     }
                     .ocButton()
-                    .disabled(model.busy)
+                    .disabled(model.busy || model.timelineLoading)
                     .accessibilityIdentifier("openclaw.logbook.standup")
                 }
             }
             if model.standupText.isEmpty {
-                OCHint("Turn today's timeline into a ready-to-paste standup update.")
+                OCHint("Summarize this day’s timeline for a standup update.")
             } else {
                 Text(LocalizedStringKey(model.standupText))
                     .font(Font.hq(.footnote))

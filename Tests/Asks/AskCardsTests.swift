@@ -215,7 +215,7 @@ struct AskCardsTests {
         let made = AskCardLayout.make(card, gap: 6, width: 402, category: .large)
         guard case .prompt(let layout) = made.content, let g = layout.ask else { Issue.record("layout"); return }
         let frame = try #require(layout.cardFrame)
-        // Concept 1: full-width vertical hairline-divided action rows (>= 46 pt).
+        // Each choice keeps its full-width tap target (>= 46 pt).
         #expect(g.buttons.map(\.0) == [0, 1] && g.stacked)
         #expect(g.buttons.allSatisfy { frame.contains($0.1) && $0.1.height >= 46 })
         #expect(g.buttons[0].1.minY < g.buttons[1].1.minY && g.buttons[0].1.width == frame.width)
@@ -235,6 +235,64 @@ struct AskCardsTests {
         #expect(open.answering && open.answerable)
         guard case .prompt(let ol) = AskCardLayout.make(open, gap: 6, width: 402, category: .large).content else { return }
         #expect(ol.ask?.buttons.count == 2 && ol.ask?.other != nil)
+    }
+
+    @Test func choicesShareTheDockMarksAndHaveSeparateTapTargets() throws {
+        let a = try ask([
+            "question": .string("When should I share the notes?"),
+            "choices": .array(["Share now", "Wait until the whole team has reviewed the draft", "Tomorrow"]),
+            "recommended": .number(1),
+            "why": .string("Everyone can comment first.")
+        ])
+        let card = AskCardRow(ask: a, rowId: "ask", messageId: "message", answering: false)
+        for (width, category) in [(320.0, UIContentSizeCategory.large), (320, .accessibilityExtraExtraExtraLarge),
+                                  (402, .extraExtraExtraLarge), (768, .large)] {
+            let made = AskCardLayout.make(card, gap: 6, width: width, category: category)
+            guard case .prompt(let layout) = made.content, let g = layout.ask else { Issue.record("ask"); return }
+            let frame = try #require(layout.cardFrame)
+            let view = AskCardView(frame: CGRect(x: 0, y: 0, width: width, height: made.height))
+            view.configure(g, cardFrame: frame)
+            let buttons = view.ordered.compactMap { $0 as? UIControl }
+            #expect(buttons.map(\.accessibilityIdentifier) == ["ask.choice.1", "ask.choice.2", "ask.choice.3", "ask.other"])
+            #expect(g.dividers.map(\.minY) == buttons.map { $0.frame.minY })
+            let pencil = try #require(g.otherPencilFrame)
+            for (i, button) in buttons.enumerated() {
+                let rect = button.frame
+                #expect(rect.width == frame.width && rect.height >= 46 && frame.contains(rect))
+                #expect(button.accessibilityTraits.contains(.button))
+                let icon: CGRect
+                if i < g.choiceRows.count {
+                    let mark = try #require(button.subviews.compactMap { $0 as? MarkView }.first)
+                    #expect(!mark.isHidden && !mark.on && !mark.multi)
+                    icon = view.convert(mark.bounds, from: mark)
+                    #expect(icon.midX == pencil.midX && icon.width == dp(24))
+                } else {
+                    icon = pencil
+                }
+                let labels = layout.texts.filter { rect.intersects($0.frame) }
+                #expect(!labels.isEmpty && labels.allSatisfy { rect.contains($0.frame) && $0.frame.minX >= icon.maxX + dp(12) })
+                #expect(view.hitTest(CGPoint(x: icon.midX, y: icon.midY), with: nil) === button)
+                #expect(view.hitTest(CGPoint(x: rect.maxX - 2, y: rect.midY), with: nil) === button)
+            }
+            for (upper, lower) in zip(buttons, buttons.dropFirst()) {
+                #expect(upper.frame.maxY == lower.frame.minY)
+            }
+        }
+    }
+
+    @Test func rightToLeftChoicesKeepTheMarkAndRecommendationOnOppositeSides() throws {
+        let a = try ask(["question": .string("Proceed?"), "choices": .array(["Continue", "Wait"]), "recommended": .number(0)])
+        let card = AskCardRow(ask: a, rowId: "ask", messageId: "message", answering: false)
+        let made = AskCardLayout.make(card, gap: 6, width: 768, category: .large)
+        guard case .prompt(var layout) = made.content else { Issue.record("ask"); return }
+        layout.mirrorAskChoices()
+        let choice = try #require(layout.ask?.choiceRows.first)
+        let tag = try #require(choice.tagFrame)
+        let label = try #require(layout.texts.first { $0.text.text.string == "Continue" })
+        let badge = try #require(layout.texts.first { $0.text.text.string == "Recommended" })
+        #expect(tag.maxX < label.frame.minX && label.frame.maxX < choice.markFrame.minX)
+        #expect(tag.contains(badge.frame) && tag.width < choice.frame.width / 2)
+        #expect(layout.ask?.otherPencilFrame?.midX == choice.markFrame.midX)
     }
 
     @Test func anAnsweredCardSaysWhatYouChose() throws {
@@ -477,6 +535,14 @@ struct AskCardsTests {
         // Inline accordion: picked choice 0 sits directly above its reply paper and Send/Edit, which sit ABOVE choice 1.
         #expect(g.buttons[0].1.maxY <= paper.minY && paper.maxY <= sendFrame.minY && sendFrame.maxY <= g.buttons[1].1.minY && g.buttons[1].1.maxY <= g.other!.minY)
         #expect(g.pickedBand != nil)
+        let view = AskCardView(frame: CGRect(x: 0, y: 0, width: 402, height: made.height))
+        for geometry in [pg, g, pg] {
+            view.configure(geometry, cardFrame: frame)
+            let first = try #require(view.ordered.first { $0.accessibilityIdentifier == "ask.choice.1" })
+            let mark = try #require(first.subviews.compactMap { $0 as? MarkView }.first)
+            #expect(mark.on == (geometry.picked == 0))
+            #expect(first.accessibilityTraits.contains(.selected) == mark.on)
+        }
         #expect(frame.contains(paper) && frame.contains(sendFrame))
         #expect(layout.texts.contains { $0.text.text.string == "Reply to Dana Reyes · Slack" })
         #expect(layout.texts.contains { $0.text.text.string == yesReply && paper.contains($0.frame) })
@@ -626,6 +692,29 @@ struct AskCardsTests {
         }
         #expect(cards.map(\.stale) == [true, false])
         #expect(cards.map(\.waiting) == [false, true])
+    }
+
+    @Test func lightAskKeepsItsOutlineWhenAnsweredAndReopened() throws {
+        let a = try ask(["question": .string("Share the notes?")])
+        let set = ThemeResolver.resolve(.default)
+        try ThemeTable.$testSet.withValue(set) {
+            let cell = ChatPromptCell(style: .default, reuseIdentifier: ChatPromptCell.reuse)
+            cell.overrideUserInterfaceStyle = .light
+            cell.traitOverrides.accessibilityContrast = .normal
+            cell.updateTraitsIfNeeded()
+            var card = AskCardRow(ask: a, rowId: "ask", messageId: "message", answering: false)
+            for (answered, expanded) in [(false, false), (true, false), (true, true)] {
+                card.answer = answered ? .other("Later") : nil
+                card.expanded = expanded
+                let row = PromptRows.row(id: card.rowId, messageId: card.messageId, kind: .ask(card), scope: "test")
+                cell.configure(row, layout: AskCardLayout.make(card, gap: 6, width: 402, category: .large))
+                let host = cell.askHostCard
+                let fill = try #require(host.backgroundColor?.resolvedColor(with: cell.traitCollection))
+                #expect(fill == set.light.ask.fill.uiColor)
+                #expect(host.layer.borderColor == set.light.ask.edge.uiColor.cgColor)
+                #expect(host.layer.borderWidth == HQShape.pixel(cell.traitCollection.displayScale))
+            }
+        }
     }
 
     @Test func answeredAskRendersCompactExpandableReceipt() throws {

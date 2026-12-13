@@ -196,6 +196,16 @@ struct TasksWidgetRowsTests {
 }
 
 struct TasksWidgetLockTests {
+    @Test func homeActionsIdentifyTheirTaskOnlyWhenUnredacted() {
+        var row = TasksWidgetRow(id: "one", title: "Review the notes", priority: 1)
+        #expect(row.checkLabel(redacted: false) == "Mark Done, Review the notes, High priority")
+        #expect(row.checkLabel(redacted: true) == "Mark Done")
+        row.done = true
+        #expect(row.checkLabel(redacted: true) == "Done")
+        row.priority = 0
+        #expect(row.checkLabel(redacted: false) == "Done, Review the notes")
+    }
+
     /// docs/tasks.md rule 6: no task's name ever goes on the Lock Screen, in any view, state or family.
     @Test func theLockScreenHoldsNoTaskName() {
         let titled = list.map { var t = $0; t.title = "Secret \($0.id) errand"; return t }

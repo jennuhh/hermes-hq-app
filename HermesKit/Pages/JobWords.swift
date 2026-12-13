@@ -628,14 +628,18 @@ nonisolated enum JobWords {
     static func lastRunFailed(_ job: CronJob) -> Bool {
         let state = (job.state ?? "").pgTrim.isEmpty ? "scheduled" : (job.state ?? "").pgTrim
         guard state == "scheduled" || state == "enabled" else { return false }
+        return hasFailedResult(job)
+    }
+
+    /// Run history still reports the failure when the job has since been paused or its alert dismissed.
+    static func hasFailedResult(_ job: CronJob) -> Bool {
         return RX.c(#"^(error|failed|fail)$"#, .caseInsensitive).test(job.lastStatus ?? "") || !(job.lastError ?? "").isEmpty
     }
 
     /// "Last ran today at 9:05 AM · OK".
     static func lastRunNote(_ job: CronJob, now: Date = Date(), calendar: Calendar = .current) -> String? {
         guard let at = PagesDate.parse(job.lastRunAt, calendar: calendar) else { return nil }
-        let status = (job.lastStatus ?? "").lowercased()
-        let failed = !(job.lastError ?? "").isEmpty || RX.c(#"^(error|failed|fail)$"#).test(status)
+        let failed = hasFailedResult(job)
         var when = relativeDateTime(at, now: now, calendar: calendar)
         if when.hasPrefix("Today") || when.hasPrefix("Yesterday") { when = when.prefix(1).lowercased() + when.dropFirst() }
         return "Last ran \(when) · \(failed ? "Failed" : "OK")"
@@ -657,7 +661,7 @@ nonisolated enum JobWords {
     }
 
     static func section(_ job: CronJob, now: Date = Date()) -> Section {
-        jobSection(state: jobState(job), overdue: nextRunOverdue(job, now: now), failed: lastRunFailed(job))
+        JobAttention(job, now: now).section
     }
 
     /// The row's subtitle: schedule words, then " · " and the next-run words when there are any. A running job (the

@@ -63,6 +63,39 @@ struct TasksHardeningTests {
         return url
     }
 
+    @Test(arguments: [true, false]) func checkOffDispatchesBeforeDustAndRestoresFailure(reduced: Bool) async throws {
+        let base = Self.makeTask("t_1", rev: 3)
+        let client = PagesFakeClient { _ in ["rev": 1, "tasks": .array([Self.wire(base)])] }
+        let store = TasksStore(api: TasksAPI(client: client), account: client.account, directory: nil)
+        await store.refresh()
+        client.respond { _ in throw httpError(403, "refused") }
+        var captured = false
+        let save = TaskCheckOff.submit("t_1", store: store, reduced: reduced) { captured = true }
+        #expect(captured == !reduced)
+        #expect(await waitUntil(timeout: .milliseconds(250)) { client.log.contains { $0.method == "PATCH" } })
+        #expect(await save.value == false)
+        #expect(store.task("t_1")?.isDone == false)
+    }
+
+    @Test func immediateUndoUsesTheAcknowledgedRevision() async throws {
+        let base = Self.makeTask("t_1", rev: 3)
+        let client = PagesFakeClient { request in
+            guard request.method == "PATCH" else { return ["rev": 1, "tasks": .array([Self.wire(base)])] }
+            let done = request.body?["status"]?.string == "done"
+            if done { try await Task.sleep(for: .milliseconds(80)) }
+            return Self.wire(Self.makeTask("t_1", status: done ? "done" : "open", rev: done ? 4 : 5))
+        }
+        let store = TasksStore(api: TasksAPI(client: client), account: client.account, directory: nil)
+        await store.refresh()
+        let save = TaskCheckOff.submit("t_1", store: store, reduced: false) {}
+        #expect(await waitUntil { store.task("t_1")?.isDone == true })
+        #expect(await store.setDone("t_1", false))
+        #expect(await save.value)
+        let writes = client.log.filter { $0.method == "PATCH" }
+        #expect(writes.compactMap { $0.body?["rev"]?.int } == [3, 4])
+        #expect(store.task("t_1")?.isDone == false)
+    }
+
     // MARK: 1. Serialized per-task writes & edit-token rollback guard
 
     @Test func concurrentPatchesSerializeWithFreshRevsAndNeverClobberNewerEdits() async throws {

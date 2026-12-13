@@ -18,6 +18,12 @@ import UIKit
     private var lastStrokeBoxes: [CGRect] = []
     private var lastStrokeContentSize: CGSize = .zero
     private var lastStrokeColor: CGColor?
+    private var lastRadius: CGFloat?
+
+    // More and Settings use UIKit lists. On the OpenClaw side their outlines and
+    // pressed rows follow the same card corners and neutral hairline as OCPage.
+    private static var openClaw: Bool { !DeviceWord.isMac && Theme.shared.state.side == .openClaw }
+    static var cardRadius: CGFloat { openClaw ? OCLook.radius(.card) : DesktopRows.groupRadius }
     /// SwiftUI's cells: their rows are drawn by SwiftUI, only their background is ours to clear.
     private let foreign: Bool
     /// Which sections are boxed (a page mixing a chip strip with grouped rows boxes only the rows).
@@ -109,13 +115,16 @@ import UIKit
             strokeBoxes.append(box)
         }
         let contentSize = list.contentSize
-        let color = HQPalette.groupStroke.resolvedColor(with: list.traitCollection).cgColor   // [portal] none round a Portal card
-        if strokeBoxes != lastStrokeBoxes || contentSize != lastStrokeContentSize {
+        let radius = Self.cardRadius
+        let ink = Self.openClaw ? HQPalette.label.withAlphaComponent(HQAlpha.border) : HQPalette.groupStroke
+        let color = ink.resolvedColor(with: list.traitCollection).cgColor
+        if strokeBoxes != lastStrokeBoxes || contentSize != lastStrokeContentSize || radius != lastRadius {
+            lastRadius = radius
             lastStrokeBoxes = strokeBoxes
             lastStrokeContentSize = contentSize
             let path = UIBezierPath()
             for box in strokeBoxes {
-                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.groupRadius))
+                path.append(UIBezierPath(roundedRect: box, cornerRadius: radius))
             }
             stroke.frame = CGRect(origin: .zero, size: contentSize)
             stroke.path = path.cgPath
@@ -220,7 +229,7 @@ import UIKit
     static func fit(_ cell: UIView, bare: Bool) {
         let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
         let now = corners.map { cell.effectiveRadius(corner: $0) }
-        let target = DesktopRows.groupRadius
+        let target = DesktopListOutliner.cardRadius
         let want: [CGFloat]
         if bare {
             want = [0, 0, 0, 0]

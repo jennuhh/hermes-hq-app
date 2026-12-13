@@ -50,10 +50,12 @@ public sealed class SessionActions(ListsHub hub, Func<XamlRoot> root, Panel pill
     {
         var sub = new MenuFlyoutSubItem { Text = "Move to Project", Icon = new FontIcon { Glyph = "" } };
         var current = Store.ProjectOf(s);
+        var suffixes = ProjectDirectory.Distinguish(Store.ProjectEntries());
         foreach (var p in Store.MoveTargets(s))
         {
-            var t = new ToggleMenuFlyoutItem { Text = p.Label, IsChecked = current?.Id == p.Id };
-            t.Click += (_, _) => { if (current?.Id != p.Id) _ = Prompts.RunAsync(root(), "Couldn’t Move Chat", () => Store.MoveAsync(s, p)); };
+            var name = ProjectDirectory.DisplayName(new(SessionProjects.KeyOf(p, s.Profile), p.Label), suffixes);
+            var t = new ToggleMenuFlyoutItem { Text = name, IsChecked = current?.Id == p.Id };
+            t.Click += (_, _) => { if (current?.Id != p.Id) _ = MoveChatAsync(s, p); };
             sub.Items.Add(t);
         }
         if (sub.Items.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
@@ -102,7 +104,11 @@ public sealed class SessionActions(ListsHub hub, Func<XamlRoot> root, Panel pill
         if (id != null) Navigator.Go(new ChatDestination(profile, id, "New Chat"));
     }
 
-    /// New Project…: a name and (optionally) a folder; a project owns its chats by folder. `moving`: then that chat moves in.
+    private Task MoveChatAsync(SessionSummary chat, SessionProject project) =>
+        Prompts.RunAsync(root(), "Couldn’t Move Chat", () => Store.MoveAsync(chat, project,
+            (title, message) => Prompts.ConfirmAsync(root(), title, message, "Move Chat")));
+
+    /// Creating a project and moving a chat are separate. A move retry must never create another folder.
     public async Task NewProjectAsync(string profile, SessionSummary? moving)
     {
         var name = new TextBox { Header = "Name", PlaceholderText = "Project Name", MinWidth = 320 };
@@ -114,11 +120,10 @@ public sealed class SessionActions(ListsHub hub, Func<XamlRoot> root, Panel pill
         };
         name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = name.Text.Trim().Length > 0;
         if (await HermesHQ.Services.SafeDialog.ShowAsync(root(), dialog) != ContentDialogResult.Primary) return;
+        SessionProject? created = null;
         await Prompts.RunAsync(root(), "Couldn’t Create Project", async () =>
-        {
-            var project = await Store.CreateProjectAsync(name.Text, folder.Text, profile);
-            if (moving != null) await Store.MoveAsync(moving, project);
-        });
+            created = await Store.CreateProjectAsync(name.Text, folder.Text, profile));
+        if (moving != null && created != null) await MoveChatAsync(moving, created);
     }
 
     /// Chat Info: the rows the list holds, each copyable, and Copy Chat Info.

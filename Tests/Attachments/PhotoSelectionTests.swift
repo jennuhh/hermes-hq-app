@@ -13,7 +13,7 @@ struct PhotoSelectionTests {
         #expect(chart && landscape && food)
         #expect(selection.identifiers == ["chart", "landscape", "food"])
         #expect(selection.number(for: "landscape") == 2)
-        #expect(selection.buttonTitle == "Attach 3 photos")
+        #expect(selection.buttonTitle == "Attach 3 items")
     }
 
     @Test func deselectRenumbersAndReselectAppends() {
@@ -79,7 +79,12 @@ struct PhotoSelectionTests {
             return nil
         }
 
-        for size in [CGSize(width: 375, height: 420), CGSize(width: 430, height: 760)] {
+        for (size, bottomInset) in [
+            (CGSize(width: 375, height: 647), CGFloat(0)),
+            (CGSize(width: 375, height: 647), CGFloat(34)),
+            (CGSize(width: 430, height: 760), CGFloat(0)),
+            (CGSize(width: 430, height: 760), CGFloat(34))
+        ] {
             for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
                 for count in [0, 1, AttachmentStaging.maxPerPick] {
                     let bridge = ComposerContextSheet.Bridge()
@@ -99,17 +104,20 @@ struct PhotoSelectionTests {
                     container.view.addSubview(host.view)
                     host.didMove(toParent: container)
                     host.traitOverrides.preferredContentSizeCategory = category
+                    host.additionalSafeAreaInsets.bottom = bottomInset
                     host.view.frame = CGRect(origin: .zero, size: size)
                     try await Task.sleep(for: .milliseconds(150))
                     host.view.layoutIfNeeded()
 
                     let scroll = try #require(descendant(UIScrollView.self, in: host.view))
-                    let viewport = scroll.convert(scroll.bounds, to: host.view)
+                    let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: host.view)
                     let safeBottom = host.view.safeAreaLayoutGuide.layoutFrame.maxY
                     #expect(abs(host.view.bounds.width - size.width) < 1)
                     #expect(scroll.bounds.height > 100)
                     #expect(abs(bridge.fittedHeight - bridge.contentHeight - bridge.attachmentHeight) < 1)
                     #expect(count == 0 ? bridge.attachmentHeight == 0 : bridge.attachmentHeight >= 60)
+                    #expect(abs(viewport.maxY + bridge.attachmentHeight - safeBottom) < 1,
+                            "The accessory is anchored to the bottom safe area without another bottom inset")
                     #expect(viewport.maxY <= safeBottom - bridge.attachmentHeight + 1,
                             "The entire accessory, including its limit note, must be outside the content viewport")
 
@@ -136,6 +144,7 @@ struct PhotoSelectionTests {
         #expect(config.selection == .continuousAndOrdered)
         let compact = PHPickerMode.compact
         #expect(config.mode == compact)
-        #expect(config.filter == .images)
+        #expect(config.filter == .any(of: [.images, .videos]))
+        #expect(config.preferredAssetRepresentationMode == .current)
     }
 }

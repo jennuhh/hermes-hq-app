@@ -6,6 +6,7 @@ using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -26,6 +27,8 @@ public sealed partial class ChatPage
     private Border? _notice;
     private TextBlock? _noticeText;
     private ProgressRing? _noticeSpinner;
+    private Button? _noticeButton;
+    private Action? _noticeAction;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
     private bool _actionInFlight;
     /// Edit's send: takes the next send while the strip shows.
@@ -33,16 +36,36 @@ public sealed partial class ChatPage
     private Border? _editBanner;
 
     /// A capsule over the transcript's bottom edge (the Mac's showNotice): `duration` null keeps it until hidden.
-    public void ShowNotice(string text, TimeSpan? duration = null, bool spinner = false)
+    public void ShowNotice(string text, TimeSpan? duration = null, bool spinner = false,
+        (string Title, Action Run)? action = null)
     {
         if (_notice == null)
         {
             _noticeText = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             AutomationProperties.SetAutomationId(_noticeText, "chat.notice.text");
-            _noticeSpinner = new ProgressRing { Width = 14, Height = 14, IsActive = false, Visibility = Visibility.Collapsed };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            _noticeText.Tapped += (_, _) => { if (_noticeAction != null) HideNotice(); };
+            _noticeSpinner = new ProgressRing { Width = 14, Height = 14, IsActive = false, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 8, 0) };
+            _noticeButton = new Button
+            {
+                Style = (Style)Application.Current.Resources["QuietButtonStyle"], Margin = new Thickness(8, 0, 0, 0),
+                Foreground = ThemeBrushes.Get("AccentTextFillColorPrimaryBrush"),
+            };
+            AutomationProperties.SetAutomationId(_noticeButton, "chat.notice.action");
+            _noticeButton.Click += (_, _) =>
+            {
+                var run = _noticeAction;
+                HideNotice();
+                run?.Invoke();
+            };
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_noticeText, 1);
+            Grid.SetColumn(_noticeButton, 2);
             row.Children.Add(_noticeSpinner);
             row.Children.Add(_noticeText);
+            row.Children.Add(_noticeButton);
             _notice = new Border
             {
                 Child = row, Padding = new Thickness(14, 8, 14, 8), CornerRadius = new CornerRadius(16),
@@ -57,6 +80,10 @@ public sealed partial class ChatPage
             _noticeTimer.Tick += (_, _) => HideNotice();
         }
         _noticeText!.Text = text;
+        _noticeAction = action?.Run;
+        _noticeButton!.Content = action?.Title;
+        _noticeButton.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetLiveSetting(_notice, action == null ? AutomationLiveSetting.Off : AutomationLiveSetting.Polite);
         AutomationProperties.SetName(_notice, text);
         _noticeSpinner!.IsActive = spinner;
         _noticeSpinner.Visibility = spinner ? Visibility.Visible : Visibility.Collapsed;
@@ -67,6 +94,7 @@ public sealed partial class ChatPage
 
     public void HideNotice()
     {
+        _noticeAction = null;
         if (_noticeSpinner != null) _noticeSpinner.IsActive = false;
         if (_notice != null) _notice.Visibility = Visibility.Collapsed;
         _noticeTimer?.Stop();

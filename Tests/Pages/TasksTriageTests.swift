@@ -22,6 +22,28 @@ import UIKit
 
 @MainActor
 struct TasksTriageTests {
+    #if !targetEnvironment(macCatalyst)
+    @Test func switchingFromTodayToGoalsAndBackUpdatesThePage() throws {
+        let client = PagesFakeClient { _ in .object(["rev": 1, "tasks": .array([]), "goals": .array([])]) }
+        let store = TasksStore(api: TasksAPI(client: client), account: client.account, directory: nil)
+        let context = MorePages.Context(services: FakeAppServices(), pages: TriageFakePages(client), client: client,
+                                        account: client.account, makeChat: { _ in UIViewController() })
+        let controller = TasksViewController(store: store, context: context, pinnedView: .today)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for destination in [TodoView.today, .goals, .today] {
+            controller.show(destination)
+            controller.view.layoutIfNeeded()
+            let traits = controller.view.traitCollection
+            let background = try #require(controller.view.backgroundColor)
+            let expected = destination == .goals ? HQPalette.paneGroupedPage : HQPalette.panePage
+            #expect(background.resolvedColor(with: traits) == expected.resolvedColor(with: traits))
+        }
+    }
+    #endif
+
     private static let calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "America/Chicago")!

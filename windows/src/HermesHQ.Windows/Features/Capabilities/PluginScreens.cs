@@ -172,6 +172,8 @@ internal sealed class PluginScreen(CapabilitiesModel model, PluginInfo plugin) :
         if (p.Version.Length > 0) about.Children.Add(Kit.Text($"Version {p.Version}", 13, secondary: true));
         if (p.SourceWords is { } src) about.Children.Add(Kit.Text(src, 13, secondary: true));
         var first = new List<UIElement> { Kit.Pad(about, 12) };
+        if (p.Name == GBrainHome.PluginName && p.Enabled)
+            first.Add(Kit.Row("Open GBrain", GBrainHome.Summary, click: () => HermesHQ.Shell.Navigator.Open(GBrainHome.PlaceId, _profile), chevron: true));
         if (p.Key != null && !model.ReadOnly) first.Add(Kit.SwitchRow($"On for {model.BotName}", p.Enabled, on => model.SetPlugin(p, on), !model.PluginBusy.Contains(p.Name)));
         page.Children.Add(Kit.Section(null, first, p.HasDesktopHalf && !p.IsKanban ? "Part of this plugin shows only in Hermes on a computer." : null));
         if (_notice is { } n) page.Children.Add(Kit.Section(null, [Kit.Notice(n, Kit.Check)]));

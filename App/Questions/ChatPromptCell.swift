@@ -189,7 +189,7 @@ final class ChatPromptCell: ChatBaseCell {
             }
         }
         #endif
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (cell: ChatPromptCell, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (cell: ChatPromptCell, _) in
             cell.updateBorder()
             cell.placeSymbols(cell.symbols)   // the picked mark's palette colours are resolved into its image
         }
@@ -221,7 +221,8 @@ final class ChatPromptCell: ChatBaseCell {
 
     override func configure(_ row: ChatRow, layout: RowLayout) {
         super.configure(row, layout: layout)
-        guard case .prompt(let l) = layout.content, case .prompt(let spec) = row.kind else { return }
+        guard case .prompt(var l) = layout.content, case .prompt(let spec) = row.kind else { return }
+        if l.ask != nil, effectiveUserInterfaceLayoutDirection == .rightToLeft { l.mirrorAskChoices() }
         // Text pieces.
         while textViews.count < l.texts.count {
             let v = TextDrawView()
@@ -246,7 +247,11 @@ final class ChatPromptCell: ChatBaseCell {
             card.isHidden = false
             card.frame = frame
             card.layer.cornerRadius = ChatMetrics.insetCardRadius
-            card.backgroundColor = usesDecisionSurface ? ChatPalette.decisionCard : ChatPalette.promptCard
+            if l.ask != nil {
+                card.backgroundColor = ChatPalette.askCard
+            } else {
+                card.backgroundColor = usesDecisionSurface ? ChatPalette.decisionCard : ChatPalette.promptCard
+            }
             // [calm-chat] Draft and ask cards render single-surface with an accent bar instead of a nested bordered box.
             let panel = (l.draft != nil || l.ask != nil) ? nil : l.approval?.paper
             paper.isHidden = panel == nil
@@ -422,7 +427,8 @@ final class ChatPromptCell: ChatBaseCell {
         let hair = HQShape.pixel(traitCollection.displayScale)
         let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         if usesDecisionSurface {
-            let edge = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
+            let isAsk = askViews.row != nil
+            let edge = (isAsk ? ChatPalette.askEdge : ChatPalette.decisionEdge).resolvedColor(with: traitCollection)
             card.layer.borderColor = edge.cgColor
             card.layer.borderWidth = edge.cgColor.alpha > 0 ? (highContrast ? max(hair, 1) : hair) : 0
             // Soft Grok-style ambient elevation in Light Mode (iOS look only); dark & Desktop Look use hairline alone.

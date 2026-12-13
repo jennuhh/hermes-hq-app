@@ -35,6 +35,7 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         AppLog.Note("app", "launched");
+        var launched = DateTime.UtcNow;
         try { Shell.FeatureRegistry.RegisterAll(); }
         catch (Hermes.Core.Notifications.QuietWalkStopped stop)
         {
@@ -48,6 +49,7 @@ public partial class App : Application
         Features.Composer.MemoApp.Start();   // [WIN-MEMO-APP-STORES] on the UI thread, before any chat opens
         Window = new MainWindow();
         Window.Activate();
+        _ = Task.Run(() => Hermes.Core.Shell.AppTempFiles.Purge(beforeUtc: launched));
         await Window.StartAsync(); // otherwise a managed Exit failure stays on a discarded Task
     }
 }

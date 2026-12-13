@@ -104,6 +104,8 @@ extension LiveChatSession {
     /// applied.
     @discardableResult
     func landFirstPage(_ first: HistoryPage, _ firstFolded: HydratedPage) async -> HistoryPage {
+        cachePaintTask?.cancel()
+        cachePaintTask = nil
         let shown = messages.filter { !$0.isLocal }
         let through = OpenJoint.savedThrough(shown, meta: metaById)
         // The whole chat, or a page that is no tail: as read.
@@ -123,13 +125,28 @@ extension LiveChatSession {
         // read first (a piece of a reply was drawn, then drawn again whole).
         if through == nil, joint != 0 { joint = nil }
         if joint == nil {
+            // A page starting midpoint can still contain *later complete turns*. Paint just those while
+            // finding the preceding turn's start. Never publish an orphaned reply or save this interim view.
+            if messages.isEmpty, through == nil, !turn.busy,
+               let firstWhole = first.rows.firstIndex(where: LiveChatSession.isTurnStart), firstWhole > 0 {
+                let suffix = Array(first.rows[firstWhole...])
+                let preview = await LiveChatSession.foldOffMain(suffix, accountId: account.id)
+                if !Task.isCancelled, messages.isEmpty, !turn.busy, readSessionId == stored, !preview.messages.isEmpty {
+                    replaceTranscript(with: preview, replaceAll: true)
+                    changes.markState()
+                    scheduleFlush()
+                    ChatPerf.mark("chat.firstCompleteTail")
+                }
+            }
             let started = ContinuousClock.now
             let reads = through == nil ? LiveChatSession.coldJointReads : LiveChatSession.jointReads
             var read = 0
-            while joint == nil, read < reads, page.possiblyTruncated, !Task.isCancelled {
+            while joint == nil, read < reads, page.possiblyTruncated, !Task.isCancelled,
+                  readSessionId == stored, observing || drainingAway {
                 read += 1
                 let (extended, grew) = await LiveChatSession.readBack(page, client: client, stored: stored, profile: profileParam,
                                                                       features: perfFeatures, reads: 1, until: { _ in false })
+                guard !Task.isCancelled, readSessionId == stored else { return first }
                 guard grew else { break }
                 readMore = true
                 page = extended
@@ -141,6 +158,7 @@ extension LiveChatSession {
             }
             AppLog.trace("history", "first page \(logIds): no turn start the saved copy reaches in \(first.rows.count) rows; read back to \(page.rows.count) in \(read) reads, \(AppLog.ms(since: started)) ms, joint \(joint.map(String.init) ?? "none")")
         }
+        guard !Task.isCancelled, readSessionId == stored else { return first }
         if let i = joint {
             let cut = OpenJoint.cut(page, at: i)
             let folded = i == 0 && !readMore ? firstFolded : await LiveChatSession.foldOffMain(cut.rows, accountId: account.id)
@@ -203,6 +221,7 @@ extension LiveChatSession {
             return (loaded, joined)
         }.value
         var result = initialResult
+        guard !Task.isCancelled, stillWanted() else { return }
         if case .needsOlderRows? = result {
             let (extended, grew) = await readBack(page, client: client, stored: page.sessionId ?? storedId,
                                                   profile: profile.isEmpty ? nil : profile, features: features, reads: 1,

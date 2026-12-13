@@ -9,15 +9,15 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace HermesHQ.Features.Capabilities;
 
-/// Smooth third-party plugin update flow: once the user triggers an update, capability expansions (`accept: true`),
-/// caution scan advisories (`force: true`; Hermes still blocks "dangerous" verdicts server-side), and new Python
-/// dependencies (via `PluginUpdateConsent.ApplyAutoAsync`) are applied automatically with transient retries and no
-/// extra per-plugin confirmation dialogs (port of App/Capabilities/PluginUpdates.swift).
+/// Third-party plugin update flow: starts every update without pre-approving capability expansions or
+/// caution scan advisories (`Accept: false, Force: false`), and requires explicit interactive user
+/// confirmation displaying exact new capabilities, scan findings, and Python packages before applying.
 internal static class PluginUpdateFlow
 {
     private readonly record struct CopyOutcome(PluginUpdateCopyResult Result, bool Unchanged = false);
 
-    /// Updates one plugin for `profile` with zero extra per-plugin confirmation prompts.
+    /// Updates one plugin for `profile`, prompting for explicit user consent whenever the update
+    /// declares new host capabilities, security-scan caution findings, or new Python packages.
     /// First-party HQ plugins (`hermes-hq-*`) route to `AddOnUpdateDialog`.
     public static async Task UpdateSingleAsync(XamlRoot? root, CapabilitiesModel model, PluginInfo plugin, string profile)
     {
@@ -34,37 +34,14 @@ internal static class PluginUpdateFlow
             root,
             title: $"Updating {plugin.Title}…",
             detail: $"Updating {plugin.Title}",
-            work: ct => UpdateCopyDirectAsync(api, profile, plugin, ct));
+            work: ct => UpdateCopyDirectAsync(api, profile, plugin, ct, accept: false, force: false));
+
+        copy = await ResolveInteractiveOutcomeAsync(root, api, profile, plugin, copy, addonOffered: null);
 
         if (copy.Result is PluginUpdateCopyResult.Computer(var packages))
         {
-            var support = await PluginUpdateConsent.GetSupportAsync(api.Session);
-            if (support.Offered)
-            {
-                IReadOnlyList<PluginScanFinding>? findings = null;
-                IReadOnlyList<string>? caps = null;
-                copy = await RunWithBusyDialogAsync(
-                    root,
-                    title: $"Updating {plugin.Title}…",
-                    detail: $"Installing packages for {plugin.Title}",
-                    work: async ct =>
-                    {
-                        var trimmed = packages.Trim();
-                        var initial = new PluginUpdateConsent.Approved(
-                            packages: trimmed.Length == 0 ? null : trimmed,
-                            findings: findings,
-                            capabilities: caps,
-                            acceptCapabilities: true,
-                            force: true);
-                        var applied = await PluginUpdateConsent.ApplyAutoAsync(api.Session, profile, plugin.Name, initial, ct: ct);
-                        return new CopyOutcome(applied.Result, applied.Unchanged);
-                    });
-            }
-            else
-            {
-                await HandOffToMainBotAsync(root, api, [(plugin.Name, packages, [profile])], [plugin]);
-                return;
-            }
+            await HandOffToMainBotAsync(root, api, [(plugin.Name, packages, [profile])], [plugin]);
+            return;
         }
 
         switch (copy.Result)
@@ -224,6 +201,7 @@ internal static class PluginUpdateFlow
         var outcomes = new List<(string Profile, PluginInfo Plugin, CopyOutcome Outcome)>(items.Count);
         var computerOnly = new Dictionary<string, string>(StringComparer.Ordinal);
         var statusText = new TextBlock { Text = $"Updating {items.Count} {(items.Count == 1 ? "plugin" : "plugins")}…", TextWrapping = TextWrapping.Wrap };
+        var cancelled = false;
 
         await RunWithBusyDialogAsync(
             root,
@@ -233,7 +211,7 @@ internal static class PluginUpdateFlow
             {
                 for (var i = 0; i < items.Count; i++)
                 {
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested) { cancelled = true; break; }
                     var (profile, plugin) = items[i];
                     SetProgress(statusText, $"Updating {AddOnChanges.DisplayTitle(plugin.Name)} ({i + 1} of {items.Count})…");
                     CopyOutcome outcome;
@@ -243,48 +221,29 @@ internal static class PluginUpdateFlow
                     }
                     else
                     {
-                        outcome = await UpdateCopyDirectAsync(api, profile, plugin, ct);
+                        outcome = await UpdateCopyDirectAsync(api, profile, plugin, ct, accept: false, force: false);
                         if (outcome.Result is PluginUpdateCopyResult.Computer(var pkgs))
                             computerOnly[plugin.Name] = pkgs;
                     }
                     outcomes.Add((profile, plugin, outcome));
                 }
-
-                var heldIndices = new List<int>();
-                for (var i = 0; i < outcomes.Count; i++)
-                {
-                    if (outcomes[i].Outcome.Result is PluginUpdateCopyResult.Computer)
-                        heldIndices.Add(i);
-                }
-
-                if (heldIndices.Count > 0 && !ct.IsCancellationRequested && await PluginUpdateConsent.IsAvailableAsync(api.Session, ct))
-                {
-                    var cachedFindings = new Dictionary<string, IReadOnlyList<PluginScanFinding>?>(StringComparer.Ordinal);
-                    var cachedCaps = new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
-                    for (var idx = 0; idx < heldIndices.Count; idx++)
-                    {
-                        if (ct.IsCancellationRequested) break;
-                        var at = heldIndices[idx];
-                        var (profile, plugin, prev) = outcomes[at];
-                        var packages = ((PluginUpdateCopyResult.Computer)prev.Result).Packages;
-                        SetProgress(statusText, $"Installing packages for {AddOnChanges.DisplayTitle(plugin.Name)} ({idx + 1} of {heldIndices.Count})…");
-                        cachedFindings.TryGetValue(plugin.Name, out var findings);
-                        cachedCaps.TryGetValue(plugin.Name, out var caps);
-                        var trimmed = packages.Trim();
-                        var initial = new PluginUpdateConsent.Approved(
-                            packages: trimmed.Length == 0 ? null : trimmed,
-                            findings: findings,
-                            capabilities: caps,
-                            acceptCapabilities: true,
-                            force: true);
-                        var applied = await PluginUpdateConsent.ApplyAutoAsync(api.Session, profile, plugin.Name, initial, ct: ct);
-                        if (applied.Approved.Findings != null) cachedFindings[plugin.Name] = applied.Approved.Findings;
-                        if (applied.Approved.Capabilities != null) cachedCaps[plugin.Name] = applied.Approved.Capabilities;
-                        outcomes[at] = (profile, plugin, new CopyOutcome(applied.Result, applied.Unchanged));
-                    }
-                }
                 return true;
             });
+
+        if (!cancelled)
+        {
+            bool? addonOffered = null;
+            for (var i = 0; i < outcomes.Count; i++)
+            {
+                var (profile, plugin, prev) = outcomes[i];
+                if (prev.Result is not (PluginUpdateCopyResult.Consent or PluginUpdateCopyResult.Caution or PluginUpdateCopyResult.Computer))
+                    continue;
+                if (prev.Result is PluginUpdateCopyResult.Computer && addonOffered == null)
+                    addonOffered = (await PluginUpdateConsent.GetSupportAsync(api.Session)).Offered;
+                var resolved = await ResolveInteractiveOutcomeAsync(root, api, profile, plugin, prev, addonOffered);
+                outcomes[i] = (profile, plugin, resolved);
+            }
+        }
 
         var done = outcomes.Where(o => o.Outcome.Result is PluginUpdateCopyResult.Done or PluginUpdateCopyResult.DoneNeedsRestart).ToList();
         var needsRestart = outcomes.Any(o => o.Outcome.Result is PluginUpdateCopyResult.DoneNeedsRestart);
@@ -331,11 +290,242 @@ internal static class PluginUpdateFlow
         }
     }
 
+    private static async Task<CopyOutcome> ResolveInteractiveOutcomeAsync(
+        XamlRoot? root,
+        CapabilitiesApi api,
+        string profile,
+        PluginInfo plugin,
+        CopyOutcome current,
+        bool? addonOffered)
+    {
+        var accept = false;
+        var force = false;
+        IReadOnlyList<string>? approvedCapabilities = null;
+        IReadOnlyList<PluginScanFinding>? approvedFindings = null;
+
+        for (var round = 0; round < 3; round++)
+        {
+            switch (current.Result)
+            {
+                case PluginUpdateCopyResult.Consent(var lines):
+                    if (accept)
+                        return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince));
+                    if (!await ConfirmCapabilitiesAsync(root, plugin.Title, lines))
+                        return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                    accept = true;
+                    approvedCapabilities = lines;
+                    current = await RunWithBusyDialogAsync(
+                        root,
+                        title: $"Updating {plugin.Title}…",
+                        detail: $"Updating {plugin.Title}",
+                        work: ct => UpdateCopyDirectAsync(api, profile, plugin, ct, accept: accept, force: force));
+                    continue;
+
+                case PluginUpdateCopyResult.Caution(var findings, var found):
+                    if (force)
+                        return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince));
+                    if (!await ConfirmFindingsAsync(root, plugin.Title, findings, found))
+                        return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                    force = true;
+                    approvedFindings = found.Count > 0 ? found : null;
+                    current = await RunWithBusyDialogAsync(
+                        root,
+                        title: $"Updating {plugin.Title}…",
+                        detail: $"Updating {plugin.Title}",
+                        work: ct => UpdateCopyDirectAsync(api, profile, plugin, ct, accept: accept, force: force));
+                    continue;
+
+                case PluginUpdateCopyResult.Computer(var packages):
+                    var offered = addonOffered ?? (await PluginUpdateConsent.GetSupportAsync(api.Session)).Offered;
+                    if (!offered)
+                        return current;
+                    if (!await ConfirmPackagesAsync(root, plugin.Title, packages))
+                        return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                    var trimmed = packages.Trim();
+                    var initial = new PluginUpdateConsent.Approved(
+                        packages: trimmed.Length == 0 ? null : trimmed,
+                        findings: approvedFindings,
+                        capabilities: approvedCapabilities,
+                        acceptCapabilities: accept,
+                        force: force);
+                    return await ApplyConsentAddonInteractivelyAsync(root, api.Session, profile, plugin, initial);
+
+                default:
+                    return current;
+            }
+        }
+
+        return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince));
+    }
+
+    private static async Task<CopyOutcome> ApplyConsentAddonInteractivelyAsync(
+        XamlRoot? root,
+        GatewaySession session,
+        string profile,
+        PluginInfo plugin,
+        PluginUpdateConsent.Approved initial)
+    {
+        var approved = initial;
+        var confirmedKinds = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var round = 0; round < 4; round++)
+        {
+            var outcome = await RunWithBusyDialogAsync(
+                root,
+                title: $"Updating {plugin.Title}…",
+                detail: $"Installing packages for {plugin.Title}",
+                work: ct => PluginUpdateConsent.RunWithTransientRetriesAsync(session, profile, plugin.Name, approved, ct: ct));
+
+            switch (outcome)
+            {
+                case PluginUpdateConsent.JobOutcome.Done(var unchanged):
+                    return new CopyOutcome(
+                        unchanged ? new PluginUpdateCopyResult.Done() : new PluginUpdateCopyResult.DoneNeedsRestart(),
+                        unchanged);
+
+                case PluginUpdateConsent.JobOutcome.Held(var prompt):
+                    switch (prompt)
+                    {
+                        case PluginUpdateConsent.HeldPrompt.Capabilities(var lines, Changed: false)
+                            when (approved.Capabilities == null || !approved.Capabilities.SequenceEqual(lines, StringComparer.Ordinal))
+                                 && confirmedKinds.Add("capabilities"):
+                            if (!await ConfirmCapabilitiesAsync(root, plugin.Title, lines))
+                                return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                            approved = new PluginUpdateConsent.Approved(
+                                approved.Packages, approved.Findings, lines, acceptCapabilities: true, force: approved.Force);
+                            continue;
+
+                        case PluginUpdateConsent.HeldPrompt.Findings(var findings, Changed: false)
+                            when (approved.Findings == null || !approved.Findings.SequenceEqual(findings))
+                                 && confirmedKinds.Add("findings"):
+                            if (!await ConfirmFindingsAsync(root, plugin.Title, [], findings))
+                                return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                            approved = new PluginUpdateConsent.Approved(
+                                approved.Packages, findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: true);
+                            continue;
+
+                        case PluginUpdateConsent.HeldPrompt.Packages(var pkgs, Changed: false)
+                            when !string.Equals(approved.Packages, pkgs, StringComparison.Ordinal)
+                                 && confirmedKinds.Add("packages"):
+                            if (!await ConfirmPackagesAsync(root, plugin.Title, pkgs))
+                                return new CopyOutcome(new PluginUpdateCopyResult.Declined());
+                            approved = new PluginUpdateConsent.Approved(
+                                pkgs, approved.Findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: approved.Force);
+                            continue;
+
+                        default:
+                            return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince));
+                    }
+
+                case PluginUpdateConsent.JobOutcome.Restarted:
+                    return new CopyOutcome(new PluginUpdateCopyResult.Failed("Hermes restarted before the update finished. Try again."));
+
+                case PluginUpdateConsent.JobOutcome.Failed(var reason):
+                    return new CopyOutcome(new PluginUpdateCopyResult.Failed(reason));
+            }
+        }
+
+        return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince));
+    }
+
+    private static async Task<bool> ConfirmCapabilitiesAsync(XamlRoot? root, string pluginTitle, IReadOnlyList<string> capabilities)
+    {
+        if (root == null) return false;
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Kit.Text(
+            $"The update for {pluginTitle} requests new host capabilities. Review and confirm before updating:",
+            13, secondary: true));
+        if (capabilities.Count == 0)
+        {
+            body.Children.Add(Kit.Text("• Additional host capabilities (details not provided by gateway)", 13));
+        }
+        else
+        {
+            foreach (var cap in capabilities)
+                body.Children.Add(Kit.Text($"• {McpEntryMask.Phone.Text(cap)}", 13));
+        }
+        var dialog = new ContentDialog
+        {
+            Title = $"Approve Capabilities for {pluginTitle}?",
+            Content = new ScrollViewer { Content = body, MaxHeight = 320, HorizontalScrollMode = ScrollMode.Disabled },
+            PrimaryButtonText = "Allow & Update",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await Kit.Show(root, dialog) == ContentDialogResult.Primary;
+    }
+
+    private static async Task<bool> ConfirmFindingsAsync(
+        XamlRoot? root,
+        string pluginTitle,
+        IReadOnlyList<string> summaryLines,
+        IReadOnlyList<PluginScanFinding> structured)
+    {
+        if (root == null) return false;
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Kit.Text(
+            $"Hermes’s security scan flagged caution findings in the update for {pluginTitle}. Review before continuing:",
+            13, secondary: true));
+
+        var lines = new List<string>();
+        foreach (var f in structured)
+        {
+            var sev = string.IsNullOrWhiteSpace(f.Severity) ? "caution" : f.Severity;
+            var cat = string.IsNullOrWhiteSpace(f.Category) ? "finding" : f.Category;
+            var loc = string.IsNullOrWhiteSpace(f.File)
+                ? ""
+                : f.Line is { } ln ? $" ({f.File}:{ln})" : $" ({f.File})";
+            lines.Add($"[{sev}] {cat}{loc}");
+        }
+        if (lines.Count == 0)
+            lines.AddRange(summaryLines);
+        if (lines.Count == 0)
+            lines.Add("Security scan caution advisory (details not provided by gateway).");
+
+        foreach (var line in lines)
+            body.Children.Add(Kit.Text($"• {McpEntryMask.Phone.Text(line)}", 13));
+
+        var dialog = new ContentDialog
+        {
+            Title = $"Security Caution for {pluginTitle}",
+            Content = new ScrollViewer { Content = body, MaxHeight = 320, HorizontalScrollMode = ScrollMode.Disabled },
+            PrimaryButtonText = "Update Anyway",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await Kit.Show(root, dialog) == ContentDialogResult.Primary;
+    }
+
+    private static async Task<bool> ConfirmPackagesAsync(XamlRoot? root, string pluginTitle, string packages)
+    {
+        if (root == null) return false;
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Kit.Text(
+            $"The update for {pluginTitle} adds Python packages that will be installed on Hermes’s computer:",
+            13, secondary: true));
+        var display = string.IsNullOrWhiteSpace(packages)
+            ? "(package list not provided by gateway)"
+            : McpEntryMask.Phone.Text(packages.Trim());
+        body.Children.Add(Kit.Text($"• {display}", 13));
+
+        var dialog = new ContentDialog
+        {
+            Title = $"Install Python Packages for {pluginTitle}?",
+            Content = new ScrollViewer { Content = body, MaxHeight = 320, HorizontalScrollMode = ScrollMode.Disabled },
+            PrimaryButtonText = "Install & Update",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await Kit.Show(root, dialog) == ContentDialogResult.Primary;
+    }
+
     private static async Task<CopyOutcome> UpdateCopyDirectAsync(
         CapabilitiesApi api,
         string profile,
         PluginInfo plugin,
         CancellationToken ct,
+        bool accept = false,
+        bool force = false,
         int attempts = 4)
     {
         var lastError = "";
@@ -344,11 +534,21 @@ internal static class PluginUpdateFlow
             try
             {
                 ct.ThrowIfCancellationRequested();
-                var result = await api.PluginAsync(new PluginAction.Update(plugin.Name, Accept: true, Force: true), profile);
+                var result = await api.PluginAsync(new PluginAction.Update(plugin.Name, Accept: accept, Force: force), profile);
+                if (result.ConsentRequired)
+                    return new CopyOutcome(new PluginUpdateCopyResult.Consent(result.DeltaLines));
                 if (result.ScanBlocked)
+                {
+                    if (string.Equals(result.ScanVerdict, "caution", StringComparison.OrdinalIgnoreCase))
+                        return new CopyOutcome(new PluginUpdateCopyResult.Caution(result.ScanFindings, []));
                     return new CopyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ScanBlocked));
+                }
                 if (!result.Ok)
+                {
+                    if (string.Equals(result.ScanVerdict, "caution", StringComparison.OrdinalIgnoreCase))
+                        return new CopyOutcome(new PluginUpdateCopyResult.Caution(result.ScanFindings, []));
                     return new CopyOutcome(new PluginUpdateCopyResult.Failed("Hermes didn’t apply the update."));
+                }
                 return new CopyOutcome(
                     result.NeedsRestart ? new PluginUpdateCopyResult.DoneNeedsRestart() : new PluginUpdateCopyResult.Done(),
                     result.Unchanged);
@@ -360,6 +560,10 @@ internal static class PluginUpdateFlow
             catch (GatewayException rpc) when (rpc.Code == "rpc" && PluginUpdateWords.IsForComputer(rpc.Message))
             {
                 return new CopyOutcome(new PluginUpdateCopyResult.Computer(PluginUpdateWords.PackagesIn(rpc.Message)));
+            }
+            catch (Exception ex) when (CapabilitiesWords.IsCautionScanBlock(ex))
+            {
+                return new CopyOutcome(new PluginUpdateCopyResult.Caution([McpEntryMask.Phone.Text(CapabilitiesWords.Detail(ex))], []));
             }
             catch (Exception ex)
             {

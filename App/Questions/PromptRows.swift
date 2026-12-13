@@ -249,6 +249,9 @@ nonisolated enum PromptRows {
     /// The settled card: answers you gave later in the chat (after this message) fill its blanks; a blank left over
     /// offers Answer Now until later human turns move past it (not in a room, whose sends go to its members).
     static func settledCard(_ rows: [ClarifyQA], call: ToolCall, message: ChatMessage, input: ChatRowBuilder.Input) -> SettledClarifyCard {
+        // [clarify-context] The call's context is its own bubble above; a question that still carries it keeps its own words.
+        let context = ClarifyContext.text(call)
+        let rows = context == nil ? rows : rows.map { var qa = $0; qa.question = ClarifyContext.strip(qa.question, context: context); return qa }
         let key = ClarifyLate.key(rows.map(\.question))
         var found = input.clarifyLate[key]
         if let f = found, f.index != .max, let at = input.messages.lastIndex(where: { $0.id == message.id }), f.index < at { found = nil }

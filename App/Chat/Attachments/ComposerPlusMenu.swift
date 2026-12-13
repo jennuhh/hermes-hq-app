@@ -582,7 +582,9 @@ struct ComposerModelCard: Equatable {
                         .overlay(alignment: .bottom) { attachmentConfirmation }
                 }
             }
-            .clipped()
+            // Do not clip the root at its safe-area bounds: that cuts off the confirmation
+            // background's bottom extension and exposes a separate band below the accessory.
+            // ScrollView clips its own content; the presentation clips the sheet's corners.
             .hqGlassSheetPage()
         }
 
@@ -629,13 +631,17 @@ struct ComposerModelCard: Equatable {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fitContent($0) }
         }
 
+        private var selectionTitle: String {
+            selection.buttonTitle(videoCount: selectedProviders.filter { AttachmentPickerCoordinator.isMovie($0) }.count)
+        }
+
         /// A layout sibling, never an overlay: its full measured height reduces the scroll viewport.
         private var attachmentConfirmation: some View {
             VStack(spacing: 0) {
                 if !selectedProviders.isEmpty {
                     VStack(spacing: dp(6)) {
                         if selection.identifiers.count == selection.limit {
-                            Text("Up to \(selection.limit) photos at a time")
+                            Text("Up to \(selection.limit) items at a time")
                                 .font(Font(HQFont.style(.footnote)))
                                 .foregroundStyle(Color.hqMuted)
                         }
@@ -644,14 +650,14 @@ struct ComposerModelCard: Equatable {
                             attaching = true
                             bridge.select(selectedProviders, callback: onPhoto)
                         } label: {
-                            Text(selection.buttonTitle)
+                            Text(selectionTitle)
                                 .font(Font(HQFont.style(.headline)))
                                 .frame(maxWidth: .infinity, minHeight: dp(44))
                         }
                         .buttonStyle(.borderedProminent)
                         .buttonBorderShape(.capsule)
                         .disabled(attaching)
-                        .accessibilityLabel(selection.buttonTitle)
+                        .accessibilityLabel(selectionTitle)
                         .accessibilityIdentifier("composer.plus.attachPhotos")
                     }
                     .padding(.horizontal, SheetCloseDisc.inset)

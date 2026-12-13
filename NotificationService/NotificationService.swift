@@ -64,10 +64,13 @@ final class NotificationService: UNNotificationServiceExtension {
         // `nonisolated(unsafe)` is the sanctioned opt-out where the compiler can't see what's true in practice: iOS
         // calls this extension's two overrides one at a time, never from two threads at once, so a short-lived Task
         // using either value right after is no less safe than finishing synchronously would have been.
+        let hadSeal = request.content.userInfo["seal"] != nil
+        let hasKeys = !PushSealKeys.all().isEmpty || PushSealKeys.locked()
         nonisolated(unsafe) let opened = NotificationOpener.process(request.content, environment: .live)
         once.setOpened(opened)
         #if canImport(ActivityKit) && !targetEnvironment(macCatalyst)
-        if let dispatch = opened.userInfo["dispatch"] as? [String: Any], let target = LiveActivityPush.turnFinishedTarget(dispatch) {
+        if let dispatch = NotificationOpener.trustedDispatch(in: opened, hadSeal: hadSeal, hasKeys: hasKeys),
+           let target = LiveActivityPush.turnFinishedTarget(dispatch) {
             // Held until this finishes (or `serviceExtensionTimeWillExpire` cuts it short, showing the opened alert
             // itself): the alert shows either way, just not before the Lock Screen had its chance to catch up. Only
             // the one-shot `once` crosses into the Task, never `self`.

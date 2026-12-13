@@ -42,6 +42,7 @@ final class ChatWarmer {
     var rosterWait: Duration = .seconds(4)
 
     private var latest: [Bot] = []
+    private var candidateGeneration = 0
     /// The settle wait before a pass. A roster change restarts it; it never cancels a pass that is already reading.
     private var scheduled: Task<Void, Never>?
     /// The pass that is reading. Kept apart from `scheduled`: on a slow link the full roster lands while the first pass
@@ -66,6 +67,7 @@ final class ChatWarmer {
     }
 
     func stop() {
+        candidateGeneration &+= 1
         scheduled?.cancel()
         scheduled = nil
         passTask?.cancel()
@@ -77,6 +79,7 @@ final class ChatWarmer {
     /// The roster changed: plan a pass once it settles (and no sooner than `minimumGap` after the last one). A pass that
     /// is reading carries on with the new roster (it picks each next chat from the latest one).
     func rosterChanged(_ bots: [Bot]) {
+        candidateGeneration &+= 1
         latest = bots
         guard appActive else { return }
         if passTask != nil { passAgain = true; return }
@@ -179,27 +182,37 @@ final class ChatWarmer {
         // Each next chat comes from the roster as it is now (a fuller roster may land while this pass reads).
         while tried.count < limit {
             guard appActive, !Task.isCancelled else { aborted = true; break }
+            let revision = candidateGeneration
             let stale = await staleTargetsOffMain(latest)
             guard appActive, !Task.isCancelled else { aborted = true; break }
-            guard let next = stale.first(where: { !tried.contains($0.target) }) else { break }
+            guard revision == candidateGeneration else { continue }
+            let ordered = WarmOrder.order(lastChat: lastChat(), bots: latest, sessions: sessionRows())
+            guard let next = stale.first(where: { !tried.contains($0.target) && !isOpen($0.target.profile) }) else { break }
+            guard ordered.contains(where: { $0.target == next.target && $0.lastActive == next.lastActive }) else { continue }
             let bot = (id: next.target.profile, stored: next.target.storedId), stored = next.target.storedId
             tried.insert(next.target)
-            // A finger-down read of this chat is out already (or just landed and was saved).
-            if HistoryFlights.shared.has(HistoryFlights.Key(account: account.id, profile: bot.id, storedId: stored)) { continue }
-            let request = HistoryRequest(storedSessionId: stored, profile: bot.id, limit: Self.rowsPerTail)
-            guard let (page, folded, _) = try? await HistoryAPI.fetchAndFold(client: client, request: request, features: features, cut: true)
-            else { continue }
+            let key = HistoryFlights.Key(account: account.id, profile: bot.id, storedId: stored, limit: Self.rowsPerTail)
+            let request = HistoryRequest(storedSessionId: stored, profile: bot.id.isEmpty ? nil : bot.id, limit: key.limit)
+            guard let flight = HistoryFlights.shared.speculate(key, make: {
+                Task.detached(priority: .utility) {
+                    try await HistoryAPI.fetchAndFold(client: client, request: request, features: features, cut: true)
+                }
+            }) else { continue }
+            defer { HistoryFlights.shared.finishSpeculation(flight, for: key) }
+            guard let (page, folded, _) = try? await flight.value else { continue }
             guard !Task.isCancelled else { aborted = true; break }
             reads += 1
+            guard appActive, HistoryFlights.shared.ownsSpeculation(flight, for: key) else { continue }
             if folded.messages.isEmpty { readAt[next.target] = next.lastActive; continue }
             guard !isOpen(bot.id) else { continue }
             // [right-open] Joined onto the saved copy (whole turns), never 24 rows in its place.
             await LiveChatSession.saveReadAhead(page, folded, cache: cache, client: client, account: account.id, profile: bot.id,
                                                 storedId: stored, features: features, stillWanted: { [weak self] in
-                !(self?.isOpen(bot.id) ?? true)
+                self?.appActive == true && !(self?.isOpen(bot.id) ?? true)
+                    && HistoryFlights.shared.ownsSpeculation(flight, for: key)
             })
             guard !Task.isCancelled else { aborted = true; break }
-            readAt[next.target] = next.lastActive
+            if HistoryFlights.shared.ownsSpeculation(flight, for: key) { readAt[next.target] = next.lastActive }
         }
         // A pass that had nothing to read (the slim roster carries no chats yet) or was cut short before it read
         // anything doesn't count toward the gap, nor ends the "first pass": on a slow link the slim roster's empty pass
@@ -225,12 +238,12 @@ final class ChatWarmer {
             startPrefetch(bot, stored: stored)
             return
         }
-        let cache = self.cache, accountId = self.account.id, lastActive = bot.lastActive
+        let cache = self.cache, accountId = self.account.id, lastActive = bot.lastActive, revision = candidateGeneration
         Task { [weak self] in
             let saved = await Task.detached(priority: .utility) {
                 cache.savedAtPeek(account: accountId, profile: bot.id, storedId: stored)
             }.value
-            guard let self, self.appActive, !self.isOpen(bot.id) else { return }
+            guard let self, revision == self.candidateGeneration, self.appActive, !self.isOpen(bot.id) else { return }
             if let saved, lastActive.map({ saved.addingTimeInterval(1) >= $0 }) ?? true { return }
             self.startPrefetch(bot, stored: stored)
         }

@@ -275,7 +275,7 @@ final class GoalPageModel {
     }
 
     /// Ticks a task (or opens it again). The circle fills and the row turns to dust over the page (not under Reduce
-    /// Motion), then the save moves it.
+    /// Motion) while the save moves it.
     func toggleTask(_ id: String) {
         guard let task = store.task(id) else { return }
         if task.isDone {
@@ -283,19 +283,16 @@ final class GoalPageModel {
             Task { if await !store.setDone(id, false) { PagesHaptics.error() } }
             return
         }
+        guard !ticking.contains(id) else { return }
         PagesHaptics.success()
         ticking.insert(id)
         HQAnnounce.say("Done: \(task.title)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + (HQMotion.reduced ? 0.1 : TaskCheckOff.tick)) { [weak self] in
-            guard let self else { return }
-            let blown = self.blowAway(id)
-            Task {
-                if blown { try? await Task.sleep(for: .seconds(TaskCheckOff.sweep * 0.8)) }
-                if await !self.store.setDone(id, true) { PagesHaptics.error() }
-                self.ticking.remove(id)
-                try? await Task.sleep(for: .seconds(0.35))
-                self.dusted.remove(id)
-            }
+        let save = TaskCheckOff.submit(id, store: store, reduced: HQMotion.reduced) { _ = blowAway(id) }
+        Task { [weak self] in
+            let saved = await save.value
+            self?.ticking.remove(id)
+            self?.dusted.remove(id)
+            if !saved { PagesHaptics.error() }
         }
     }
 
@@ -305,6 +302,9 @@ final class GoalPageModel {
         let frame = view.convert(global, from: nil)
         guard view.bounds.intersects(frame), TaskDust.play(area: frame, of: view) else { return false }
         dusted.insert(id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + TaskCheckOff.sweep) { [weak self] in
+            self?.dusted.remove(id)
+        }
         return true
     }
 

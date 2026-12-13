@@ -10,12 +10,7 @@ import UIKit
 enum ConfigScreens {
     /// Display title for a config section on the Settings root and its own page bar.
     @MainActor static func displayTitle(for section: ConfigSection, services: (any AppServices)? = nil) -> String {
-        switch section.id {
-        case "model": "Models"
-        case "workspace": MorePages.context != nil ? "Workspace & Tasks" : section.title
-        case "voice": (services as? AppModel)?.client != nil ? "Voice & Calls" : section.title
-        default: section.title
-        }
+        SettingsSearch.sectionTitle(section, tasks: MorePages.context != nil, calls: (services as? AppModel)?.client != nil)
     }
 
     /// A section's page list (or its only page).
@@ -162,6 +157,7 @@ struct ConfigSectionView: View {
     /// page's name; the section's footer under the last.
     private var flattened: some View {
         List { Group {
+            SettingsBotSection(router: router)
             ConfigFailureSection(store: store)
             if store.config == nil {
                 if case .failed(let text) = store.phase {
@@ -198,23 +194,27 @@ struct ConfigSectionView: View {
         .accessibilityIdentifier("config-section.\(section.id)")
     }
 
+    private func pageSummary(_ key: String) -> String? {
+        guard store.config != nil else { return nil }
+        if key == "model.context" { return ContextWindow.summary(store.value(ContextWindow.key)) }
+        if key == "advanced.delegation" { return DelegationRoutingState.summaryFromConfig(store.config) }
+        return nil
+    }
+
     private var pageList: some View {
-        List { Group {
+        let tile = section.id == "model" ? router.services.account.map {
+            tileModelSummary ?? TileModels.defaultValue(TileModelSettings(accountId: $0.id).defaultModel)
+        } : nil
+        return List { Group {
+            SettingsBotSection(router: router)
             Section {
                 ForEach(section.pages) { page in
-                    // [context-window] Its size where it's listed, so the row reads at a glance ("Automatic", "200K").
-                    let summary: String? = {
-                        guard store.config != nil else { return nil }
-                        if page.key == "model.context" { return ContextWindow.summary(store.value(ContextWindow.key)) }
-                        if page.key == "advanced.delegation" { return DelegationRoutingState.summaryFromConfig(store.config) }
-                        return nil
-                    }()
-                    ValueRow(title: page.title, value: summary,
+                    ValueRow(title: page.title, value: pageSummary(page.key),
                              systemImage: page.symbol) { ConfigScreens.open(page: page, router: router) }
                         .accessibilityIdentifier("config-page.\(page.key)")
                 }
                 if section.id == "model", let account = router.services.account {
-                    ValueRow(title: "Tile Model", value: tileModelSummary ?? TileModels.defaultValue(TileModelSettings(accountId: account.id).defaultModel),
+                    ValueRow(title: "Tile Model", value: tile,
                              systemImage: "rectangle.3.group") {
                         router.push("Tile Model", TileModelView(router: router.copy(botSettingsOverride: nil), accountId: account.id))
                     }
@@ -225,6 +225,7 @@ struct ConfigSectionView: View {
                                  otherBots: ((router.services as? SettingsServices)?.rosterCount ?? 0) > 1))
                     .accessibilityIdentifier("config-section.\(section.id).footer")
             } }
+            .hqFormGroup(section.pages.map { ($0.title, pageSummary($0.key)) } + [("Tile Model", tile)])
             extraSections
         }.hqMacSettingsRowInsets() }
         .settingsList().hqMacSettingsRows()
@@ -269,6 +270,7 @@ struct ConfigPageView: View {
     var body: some View {
         ScrollViewReader { proxy in
             List { Group {
+                SettingsBotSection(router: router)
                 ConfigFieldsContent(page: page, store: store, router: router, excluding: excluding)
             }.hqMacSettingsRowInsets() }
             .settingsList().hqMacSettingsRows()
@@ -314,9 +316,13 @@ struct ConfigFieldsContent: View {
     let router: SettingsRouter
     var excluding: Set<String> = []
     var showsLoadState = true
+    var showsFailure = true
+    var sectionHeader: String? = nil
 
     var body: some View {
-        ConfigFailureSection(store: store)
+        if showsFailure {
+            ConfigFailureSection(store: store)
+        }
         if store.config == nil {
             if showsLoadState {
                 if case .failed(let text) = store.phase {
@@ -346,6 +352,8 @@ struct ConfigFieldsContent: View {
                        section.pages.filter({ !store.fields($0).isEmpty || $0.key == MacAttachmentLimitRow.page }).last?.key == page.key {
                         Section {
                             macRows(fields, limitRow: limitRow)
+                        } header: {
+                            if let sectionHeader { HQSectionLabel { Text(sectionHeader) } }
                         } footer: { HQSectionFooter {
                             // [Mac UI check 2026-11-13] Only where these are kept: the sentence about the whole section
                             // repeated its page's footer on the page under it.
@@ -353,7 +361,11 @@ struct ConfigFieldsContent: View {
                                 .accessibilityIdentifier("config-section.\(section.id).footer")
                         } }
                     } else {
-                        Section { macRows(fields, limitRow: limitRow) }
+                        Section {
+                            macRows(fields, limitRow: limitRow)
+                        } header: {
+                            if let sectionHeader { HQSectionLabel { Text(sectionHeader) } }
+                        }
                     }
                 }
             }
@@ -367,9 +379,11 @@ struct ConfigFieldsContent: View {
                         .padding(.vertical, dp(6))
                 }
             }
-            ForEach(DeviceWord.isMac ? [] : fields) { field in
+            ForEach(Array((DeviceWord.isMac ? [] : fields).enumerated()), id: \.element.id) { index, field in
                 Section {
                     ConfigFieldRow(field: field, store: store, router: router)
+                } header: {
+                    if index == 0, let sectionHeader { HQSectionLabel { Text(sectionHeader) } }
                 } footer: { HQSectionFooter {
                     if let description = field.description { Text(description) }
                 } }
@@ -409,7 +423,7 @@ struct ConfigFieldRow: View {
                     set: { on in
                         Haptics.play(.selection)
                         ConfigToggleAction.set(field.key, on: on, store: store, router: router)
-                    }))
+                    }), disabled: store.readOnly)
             } else {
                 // [mac] Stress test 2026-10-28 #95, #101: numbers grouped and in their units, an empty value "None".
                 ValueRow(title: field.label, value: DeviceWord.isMac ? ConfigUnits.summary(field) : ConfigRenderer.summary(field)) {
@@ -417,9 +431,10 @@ struct ConfigFieldRow: View {
                 }
             }
         }
+        .id(ConfigFieldReveal.rowID(field.key))
         .accessibilityIdentifier("config-field.\(field.key)")
         .contextMenu {
-            if field.canReset {
+            if field.canReset, !store.readOnly {
                 Button("Reset to Default", systemImage: "arrow.uturn.backward") {
                     Haptics.play(.selection)
                     store.reset(field.key)
@@ -548,7 +563,7 @@ struct ConfigFieldEditor: View {
                 if let description = field.description {
                     Section { } footer: { HQSectionFooter { Text(description) }}
                 }
-                if field.defaultValue != nil {
+                if field.defaultValue != nil, !store.readOnly {
                     Section {
                         Button("Reset to Default") {
                             Haptics.play(.selection)
@@ -597,8 +612,15 @@ struct ConfigFieldEditor: View {
             guard let field, now != loaded else { invalid = nil; return }
             invalid = problem(field)
         }
+        .onChange(of: field?.value) { _, _ in
+            guard started, !focused else { return }
+            load(field)
+        }
+        .onChange(of: store.failure != nil) { _, failed in
+            if failed { load(field) }
+        }
         .onDisappear {
-            commit()
+            commit(flushImmediately: true)
             // Leaving with something that can't be saved says so, instead of dropping the edit unseen.
             if let invalid, let field, text != loaded { notSaved(field.label, reason: invalid) }
         }
@@ -655,13 +677,14 @@ struct ConfigFieldEditor: View {
             Section {
                 TextField(DeviceWord.isMac ? ConfigUnits.none : "Not Set", text: $text)
                     .keyboardType(.decimalPad)
+                    .disabled(store.readOnly)
                     .focused($focused)
-                    .onSubmit(commit)
+                    .onSubmit { commit() }
                     .accessibilityIdentifier("config-editor.field")
                     // [talk] On the field, not on the section: a section hands its modifiers to its footer too, and
                     // the number pad then showed Done twice as soon as a refusal was written under the field.
                     #if targetEnvironment(macCatalyst)
-                    .numberPadDone(commit)
+                    .numberPadDone { commit() }
                     #endif
             } footer: { HQSectionFooter {
                 if let invalid { Text(invalid).foregroundStyle(Color.hqRed) }
@@ -671,8 +694,9 @@ struct ConfigFieldEditor: View {
                 TextField(DeviceWord.isMac ? ConfigUnits.none : "Not Set", text: $text, axis: .vertical)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(store.readOnly)
                     .focused($focused)
-                    .onSubmit(commit)
+                    .onSubmit { commit() }
                     .submitLabel(.done)
                     .accessibilityIdentifier("config-editor.field")
             }
@@ -683,6 +707,7 @@ struct ConfigFieldEditor: View {
                     .frame(minHeight: dp(180))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(store.readOnly)
                     .focused($focused)
                     .accessibilityIdentifier("config-editor.field")
             } footer: { HQSectionFooter {
@@ -699,31 +724,38 @@ struct ConfigFieldEditor: View {
                                                         set: { if index < items.count { items[index] = $0 } }))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .onSubmit(commit)
+                            .disabled(store.readOnly)
+                            .onSubmit { commit() }
                             .accessibilityIdentifier("config-editor.item-\(index)")
-                        MacRemoveButton(identifier: "config-editor.remove-\(index)") {
-                            guard index < items.count else { return }
-                            items.remove(at: index)
-                            commit()
+                        if !store.readOnly {
+                            MacRemoveButton(identifier: "config-editor.remove-\(index)") {
+                                guard index < items.count else { return }
+                                items.remove(at: index)
+                                commit()
+                            }
                         }
                     }
                 }
                 .onDelete { offsets in
+                    guard !store.readOnly else { return }
                     Haptics.play(.selection)   // as a word fix's removal
                     items.remove(atOffsets: offsets)
                     commit()
                 }
-                Button {
-                    items.append("")
-                } label: {
-                    Label("Add Item", systemImage: "plus")
+                if !store.readOnly {
+                    Button {
+                        items.append("")
+                    } label: {
+                        Label("Add Item", systemImage: "plus")
+                    }
+                    .accessibilityIdentifier("config-editor.add-item")
                 }
-                .accessibilityIdentifier("config-editor.add-item")
             } footer: {
                 if items.isEmpty { HQSectionFooter { Text("Nothing listed.") } }
             }
         case .toggle:
-            SwitchRow(title: field.label, isOn: Binding(get: { field.value?.bool ?? false }, set: { store.set(key, .bool($0)) }))
+            SwitchRow(title: field.label, isOn: Binding(get: { field.value?.bool ?? false }, set: { store.set(key, .bool($0)) }),
+                      disabled: store.readOnly)
         case .fallbackModels:
             EmptyView()
         }
@@ -736,7 +768,8 @@ struct ConfigFieldEditor: View {
                 TextField("Custom", text: $text)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .onSubmit(commit)
+                    .disabled(store.readOnly)
+                    .onSubmit { commit() }
                     .accessibilityIdentifier("config-editor.field")
             }
         }
@@ -748,13 +781,16 @@ struct ConfigFieldEditor: View {
                     .accessibilityIdentifier("config-editor.search")
             }
         }
-        let current = ConfigText.text(field.value)
+        let current = key == "delegation.reasoning_effort"
+            ? DelegationMode.normalizedReasoningEffort(field.value)
+            : ConfigText.text(field.value)
         let shown = query.isEmpty ? options : options.filter {
             ConfigRenderer.optionLabel(key: key, $0).localizedCaseInsensitiveContains(query) || $0.localizedCaseInsensitiveContains(query)
         }
         Section {
             ForEach(shown, id: \.self) { option in
                 Button {
+                    guard !store.readOnly else { return }
                     Haptics.play(.selection)
                     store.set(key, ConfigRenderer.choiceValue(key: key, option, current: field.value))
                     text = option
@@ -762,6 +798,7 @@ struct ConfigFieldEditor: View {
                     // [mac] Stress test 2026-10-28 #51: a radio group on the Mac (HQOptionRowLabel).
                     HQOptionRowLabel(title: ConfigRenderer.optionLabel(key: key, option), selected: option == current)
                 }
+                .disabled(store.readOnly)
                 .accessibilityAddTraits(option == current ? .isSelected : [])
                 .accessibilityIdentifier("config-option.\(option.isEmpty ? "none" : option)")
                 .hqRadioRow()   // [mac] Stress test 2026-10-28 #51 (round 6)
@@ -772,8 +809,8 @@ struct ConfigFieldEditor: View {
     }
 
     /// Writes what was typed (numbers checked, JSON parsed; nothing written while it's invalid or unchanged).
-    private func commit() {
-        guard let field else { return }
+    private func commit(flushImmediately: Bool = false) {
+        guard let field, !store.readOnly else { return }
         let next: JSONValue?
         if let problem = problem(field) {
             invalid = problem
@@ -806,7 +843,11 @@ struct ConfigFieldEditor: View {
             confirmToolsetsWipe(next)
             return
         }
-        store.set(key, next)
+        if flushImmediately {
+            store.setAndFlush(key, next)
+        } else {
+            store.set(key, next)
+        }
     }
 
     /// Only clearing the `toolsets` key itself warrants the "Remove All Tool Groups?" confirmation.
@@ -820,8 +861,7 @@ struct ConfigFieldEditor: View {
         switch field.control {
         case .number:
             guard let number = ConfigRenderer.numberValue(text) else { return "Type a number." }
-            // [talk] Max Dictation Length takes 1 to 600 (docs/spec/3x-talk.md §9.2).
-            if case .number(let typed) = number { return VoiceSettingsCatalog.numberProblem(key: key, value: typed) }
+            if case .number(let typed) = number { return ConfigRenderer.numberProblem(key: key, value: typed) }
             return nil
         case .json:
             guard let data = text.data(using: .utf8), (try? JSONValue.parse(data)) != nil else {

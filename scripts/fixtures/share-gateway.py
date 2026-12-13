@@ -57,6 +57,14 @@ _spec.loader.exec_module(att)
 b47, voice, auth = att.b47, att.voice, att.auth
 LOCK = att.LOCK                      # an RLock shared by every layer
 
+# Older read-only reference fixtures use another profile key for Ivy's stored
+# chat. Match the public fixture's roster before resolving any runtime owners.
+# Preserve the actual session and its per-bot state, including queued photos.
+legacy_ivy = next((key for key, sid in voice.SIDS.items() if sid == '20260929_120000_aabbcc02' and key != 'ivy'), None)
+if legacy_ivy is not None and 'ivy' not in voice.SIDS:
+    for table in (voice.SIDS, b47.MESSAGES, b47.RUNNING, b47.CANCEL, att.ATTACHED):
+        table['ivy'] = table.pop(legacy_ivy)
+
 PORTS = range(9910, 9920)
 LOG = None                           # --log: the ledger as JSON lines
 REDIRECT_PORT = None
@@ -192,6 +200,11 @@ def shaped_roster(result):
         shape = copy.deepcopy(ROSTER)
     for row in rows:
         name = row.get('name')
+        if name == 'ivy' and legacy_ivy is not None:
+            meta = row.setdefault('ui_meta', {}).setdefault('hermes-bots', {})
+            label = meta.get('display_name') or ''
+            if label.endswith(legacy_ivy.title()):
+                meta['display_name'] = label.removesuffix(legacy_ivy.title()) + 'Ivy'
         active = shape['lastActive'].get(name, START_ACTIVE.get(name))
         for session in [row.get('canonical_session')] + list(row.get('sessions') or []):
             if isinstance(session, dict) and active:

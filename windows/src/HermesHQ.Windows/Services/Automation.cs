@@ -19,6 +19,21 @@ namespace HermesHQ.Services;
 /// unless that variable is set.
 public static class Automation
 {
+#if HERMES_SHIP_RELEASE
+    public static bool Enabled => false;
+    public static bool AppOnly => false;
+    internal static Hermes.Core.Shell.DesktopProof? Desktop => null;
+
+    public static readonly List<Func<Func<string, Task>, Task>> Walks = [];
+    public static readonly Dictionary<string, Func<Func<string, Task>, Task>> NamedWalks = [];
+    public static UIElement? ShotOf { get; set; }
+
+    public static Task RunAsync(MainWindow window) => Task.CompletedTask;
+    internal static bool FixtureAddress(string? url) => false;
+    internal static Task SaveColdFixtureChatAsync(ChatPage chat) => Task.CompletedTask;
+    public static Brush ShotBackground() => ThemeBrushes.Get("SolidBackgroundFillColorBaseBrush");
+    public static void PaintShotGround(bool dark) { }
+#else
     public static bool Enabled => Environment.GetEnvironmentVariable("HQW_AUTOMATION") is { Length: > 0 };
     public static bool AppOnly => Enabled && Environment.GetEnvironmentVariable("HQW_APP_PROOF") == "1";
     internal static Hermes.Core.Shell.DesktopProof? Desktop { get; } =
@@ -420,4 +435,5 @@ public static class Automation
         if (_shotGround == null) return;
         _shotGround.Color = Features.Settings.ThemeService.ToColor(Hermes.Core.Settings.ThemeKeys.ShotGround(dark));
     }
+#endif
 }

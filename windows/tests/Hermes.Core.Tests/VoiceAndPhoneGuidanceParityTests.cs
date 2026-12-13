@@ -391,6 +391,8 @@ public sealed class VoiceAndPhoneGuidanceParityTests : IDisposable
                 ("POST", "/v2/outbound_voice_profiles") => (HttpStatusCode.OK, """{"data":{"id":"prof-new","name":"Hermes HQ Outbound","enabled":true,"whitelisted_destinations":["US"]}}"""),
                 ("POST", "/v2/call_control_applications") => (HttpStatusCode.OK,
                     $$$$"""{"data":{"id":"app-new","application_name":"Hermes HQ Voice","active":true,"webhook_event_url":"{{{{json.Text("webhook_event_url")}}}}","outbound":{"outbound_voice_profile_id":"prof-new"}}}"""),
+                ("GET", "/v2/phone_numbers/num-1") => (HttpStatusCode.OK,
+                    """{"data":{"id":"num-1","phone_number":"+15550100102","status":"active","connection_id":"old-texml"}}"""),
                 ("PATCH", "/v2/phone_numbers/num-1") => HandleAssign(json),
                 ("GET", "/v2/call_control_applications/conn-1") => (HttpStatusCode.OK,
                     $$$$"""{"data":{"id":"conn-1","application_name":"Voice App","active":true,"webhook_event_url":"{{{{staleWebhook}}}}","outbound":{"outbound_voice_profile_id":"prof-1"}}}"""),

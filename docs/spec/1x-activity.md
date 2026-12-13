@@ -869,7 +869,7 @@ All three change drawing only; what Hermes sends and stores is untouched.
 - **Joined words** (every style): a reply's text parts with only silent things between them (a silent tool such as
   `todo`, a thought, words that are only hidden thinking) are one bubble, the parts separated by a blank line. Words the
   bot wrote before going back to work (any other step between them, drawn, folded into the line or hidden) are their own
-  bubble, in every style (owner 2026-11-14, a tester: a long turn's progress notes read as one long bubble). Adjacent
+  bubble, in every style (owner & a tester, 2026-11-14: a long turn's progress notes read as one long bubble). Adjacent
   bubbles of one reply stack as a run (2 pt apart, the name on the first, tail and time on the last); the One Line line
   stays one, above the first.
 - **Fewer Timestamps**: a day line only when the local date changes (no 30-minute-gap lines), and run times only on the

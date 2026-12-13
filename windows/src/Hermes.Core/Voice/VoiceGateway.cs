@@ -115,7 +115,7 @@ public static class VoiceWire
         }
     }
 
-    public static VoiceLease? ParseLease(JsonNode? node)
+    public static VoiceLease? ParseLease(JsonNode? node, bool allowDebugLoopback = false)
     {
         if (node == null) return null;
         var token = node.Text("client_secret")
@@ -124,9 +124,14 @@ public static class VoiceWire
             ?? node.Text("ephemeral_key");
         if (string.IsNullOrWhiteSpace(token)) return null;
         Uri? endpoint = null;
-        if ((node.Text("ws_url") ?? node.Text("url") ?? node.Text("endpoint")) is { } rawUrl
-            && Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsed))
+        var rawUrl = node.Text("ws_url") ?? node.Text("url") ?? node.Text("endpoint");
+        if (!string.IsNullOrWhiteSpace(rawUrl))
+        {
+            if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var parsed)
+                || !LiveVoiceEndpoints.IsAllowedOpenAi(parsed, allowDebugLoopback))
+                return null;
             endpoint = parsed;
+        }
         var model = node.Text("model");
         var voice = node.Text("voice");
         var expiresAt = node.UnixTime("expires_at") ?? node.Get("client_secret")?.UnixTime("expires_at");

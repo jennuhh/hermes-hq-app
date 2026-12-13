@@ -95,12 +95,7 @@ nonisolated final class LinkPreviewFetcher: LinkFetching, @unchecked Sendable {
 
     /// An address as text ("93.184.216.34", "2606:2800::1") to its bytes; nil when it is not one.
     static func addressBytes(_ text: String) -> [UInt8]? {
-        var v4 = in_addr()
-        if inet_pton(AF_INET, text, &v4) == 1 { return withUnsafeBytes(of: v4) { Array($0) } }
-        var v6 = in6_addr()
-        let bare = text.split(separator: "%").first.map(String.init) ?? text
-        if inet_pton(AF_INET6, bare, &v6) == 1 { return withUnsafeBytes(of: v6) { Array($0) } }
-        return nil
+        PublicHostPolicy.addressBytes(text)
     }
 }
 
@@ -122,6 +117,8 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
     private var continuation: CheckedContinuation<LinkFetchResult, Error>?
     private var cancelled = false
     private var metricsSeen = false
+    private var sawPeerAddress = false
+    private var peerRejected = false
     private var completed = false
     private var completionError: Error?
     private var completedTask: URLSessionTask?
@@ -202,16 +199,21 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        if checksPeer {
-            for transaction in metrics.transactionMetrics {
-                guard let address = transaction.remoteAddress else { continue }
-                guard let bytes = LinkPreviewFetcher.addressBytes(address), PublicHostPolicy.publicAddress(bytes) else {
-                    lock.lock(); if failure == nil { failure = LinkFetchRefused(reason: "peer is not public") }; body = Data(); lock.unlock()
-                    break
-                }
-            }
+        let verdict = checksPeer ? PublicHostPolicy.evaluatePeerAddresses(metrics.transactionMetrics.map(\.remoteAddress)) : .allPublic
+        lock.lock()
+        switch verdict {
+        case .allPublic:
+            sawPeerAddress = true
+        case .nonPublic:
+            sawPeerAddress = true
+            peerRejected = true
+            if failure == nil { failure = LinkFetchRefused(reason: "peer is not public") }
+            body = Data()
+        case .missing:
+            break
         }
-        lock.lock(); metricsSeen = true; lock.unlock()
+        metricsSeen = true
+        lock.unlock()
         settle(force: false)
     }
 
@@ -234,8 +236,14 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
         let continuation = self.continuation
         self.continuation = nil
         var failure = self.failure
-        if failure == nil && checksPeer && !metricsSeen && force && completionError == nil {
-            failure = LinkFetchRefused(reason: "peer metrics unavailable")
+        if checksPeer {
+            if peerRejected {
+                if failure == nil { failure = LinkFetchRefused(reason: "peer is not public") }
+                body = Data()
+            } else if failure == nil && (completionError == nil || truncated) && (!metricsSeen || !sawPeerAddress) {
+                failure = LinkFetchRefused(reason: metricsSeen ? "peer address unavailable" : "peer metrics unavailable")
+                body = Data()
+            }
         }
         let cancelled = self.cancelled, body = self.body, truncated = self.truncated
         let type = self.type, finalURL = self.finalURL

@@ -74,10 +74,13 @@ import Testing
     }
 
     @Test func framesCarryTheirTurn() {
-        let frame = #"{"jsonrpc":"2.0","method":"event","params":{"authority_epoch":4,"execution_generation":1,"type":"message.start","session_id":"rt-1","payload":{}}}"#
+        let frame = #"{"jsonrpc":"2.0","method":"event","params":{"authority_epoch":4,"execution_generation":1,"admission_id":"first","type":"message.start","session_id":"rt-1","payload":{}}}"#
         guard case .event(let event) = RPCFrame.parse(frame) else { Issue.record("not an event"); return }
         #expect(event.generation == 1)
-        let replayed = RPCFrame.event(from: ["type": "agent.step", "session_id": "rt-1", "execution_generation": 2] as JSONValue)
+        #expect(event.admissionId == "first")
+        let replayed = RPCFrame.event(from: ["type": "agent.step", "session_id": "rt-1", "execution_generation": 2,
+                                              "admission_id": "second"] as JSONValue)
         #expect(replayed?.generation == 2)
+        #expect(replayed?.admissionId == "second")
     }
 }

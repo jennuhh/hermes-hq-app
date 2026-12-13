@@ -25,7 +25,7 @@ import UserNotifications
     nonisolated static var whoAsks: String {
         let app = AppIdentity.current.displayName
         return "This is from me, through \(app), the \(DeviceWord.name) app I'm chatting with you in; it connects to this Hermes's web dashboard. "
-            + "So it can alert my \(DeviceWord.name) when a bot replies or needs an approval, it uses its notification plugin, hermes-hq-push, "
+            + "So it can alert my \(DeviceWord.name) when a bot replies or needs an approval, and power its companion features (live steps, cards, tasks, remote terminal/desktop actions, plugin updates, and 1Password/vault approvals), it uses its companion plugin, hermes-hq-push, "
             + "which I publish myself at https://github.com/\(repo) (the hermes-hq-push folder)."
     }
 
@@ -170,10 +170,7 @@ import UserNotifications
         guard PushRegistrar.available, model.account?.isOpenClaw != true else { return }
         launchCheck?.cancel()
         launchCheck = Task { @MainActor [weak model] in
-            for _ in 0..<30 {
-                if let model, model.botsLoaded, !model.bots.isEmpty { break }
-                try? await Task.sleep(for: .seconds(1))
-            }
+            await model?.waitForDiscoveryRoster()
             guard !Task.isCancelled, let model else { return }
             await self.check(model: model, fromSettings: false, from: nil)
         }
@@ -444,9 +441,13 @@ import UserNotifications
             update.detail(.install, AddOnUpdate.botInstalls(bot.name))
         }
         // [settings] Queued in the main bot's chat (sent at once when it is free), the bubble showing the short title.
-        // [addon-progress] The sheet stays over the chat as it opens (at half height the request shows above it).
-        guard await ask(bot: bot, text: text, title: queueTitle, retryHint: "Try again from Settings › Notifications.") else { return false }
-        watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: replacesMain && installed != .unavailable,
+        // [addon-progress] When the manager already installed it and the bot only restarts Hermes, the sheet stays over
+        // the chat so the steps tick off. When the bot has to run the install itself (.unavailable), dismiss the
+        // full-height sheet so the user immediately sees the bot's chat (e.g., if it asks a question or reports an
+        // error) while watchForPlugin keeps watching in the background.
+        let keepSheet = installed != .unavailable
+        guard await ask(bot: bot, text: text, title: queueTitle, retryHint: "Try again from Settings › Notifications.", keepSheet: keepSheet) else { return false }
+        watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: answer.state != .ready || (replacesMain && installed != .unavailable),
                        browser: browserUpdated, pushTargetVersion: pushTargetVersion, browserTargetVersion: browserTargetVersion)
         return true
     }
@@ -506,18 +507,18 @@ import UserNotifications
         }
     }
 
-    /// Queues the request in the main bot's chat with the sheet kept over it; a failure ends the sheet in words.
-    private func ask(bot: Bot, text: String, title: String, retryHint: String) async -> Bool {
+    /// Queues the request in the main bot's chat, optionally keeping the sheet over it; a failure ends the sheet in words.
+    private func ask(bot: Bot, text: String, title: String, retryHint: String, keepSheet: Bool = true) async -> Bool {
         let update = AddOnUpdate.shared
         do {
-            try await MainBotRequest.queue(text: text, title: title, retryHint: retryHint, keeping: update.shownSheet)
+            try await MainBotRequest.queue(text: text, title: title, retryHint: retryHint, keeping: keepSheet ? update.shownSheet : nil)
         } catch {
             AppLog.note("push", "setup request not queued")
             update.end(.failed(title: "Couldn’t Ask \(bot.name)", reason: (error as? LocalizedError)?.errorDescription ?? "\(error)"))
             update.show(from: nil)
             return false
         }
-        update.show(from: nil)
+        if keepSheet { update.show(from: nil) }
         return true
     }
 
@@ -638,7 +639,7 @@ import UserNotifications
             title = MainBotRequest.browserUpdateTitle
             update.detail(.install, AddOnUpdate.botInstalls(bot.name))
         }
-        guard await ask(bot: bot, text: text, title: title, retryHint: "Try again from Settings.") else { return false }
+        guard await ask(bot: bot, text: text, title: title, retryHint: "Try again from Settings.", keepSheet: viaManager) else { return false }
         watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: false, push: false, browser: true,
                        browserTargetVersion: targetVersion)
         return true
@@ -763,6 +764,8 @@ import UserNotifications
                         complete = false
                         break
                     }
+                    if let current = store.pluginLists.entry(account: account, profile: id),
+                       PushPolicy.botHasPlugin(current, minimum: minimum) { continue }
                     do {
                         let list = try await store.plugins(id)
                         if !PushPolicy.botHasPlugin(list, minimum: minimum) { lacking.insert(id) }
@@ -784,15 +787,16 @@ import UserNotifications
     static func names(_ bots: [Bot]) -> String { AddOnReminder.names(bots.map(\.name)) }
 
     /// `plugins.manage`: list (a gateway that doesn't know the method has no plugin manager), install hermes-hq-push
-    /// enabled (forced over an old copy), remove the old name. Then each other bot in `others` gets its own copy the
-    /// same way where it has none, or an old or switched-off one: those load when Hermes restarts, so the restart is
-    /// asked for whenever one was added. [addon-progress] Then the version Hermes got is read back: older than this build
-    /// asks for means the newest add-on out isn't new enough (`.notOut`), which no restart can help. Last, its routes
-    /// are looked for for up to 8 s.
+    /// enabled with `force: true` (replaces an old copy and passes Hermes's community-source "caution" scan advisory on
+    /// first-time installs while Hermes still hard-blocks "dangerous" verdicts server-side), remove the old name. Then
+    /// each other bot in `others` gets its own copy the same way where it has none, or an old or switched-off one:
+    /// those load when Hermes restarts, so the restart is asked for whenever one was added. [addon-progress] Then the
+    /// version Hermes got is read back: older than this build asks for means the newest add-on out isn't new enough
+    /// (`.notOut`), which no restart can help. Last, its routes are looked for for up to 8 s.
     /// `main`: false when only the other bots need it (the main bot's copy is current and stays as it is).
     /// `progress`: each bot as its turn comes, the version once read, the wait for the routes (the update sheet).
     static func installDirectly(store: CapabilitiesStore?, force: Bool, main: Bool = true, others: [String] = [],
-                                needsIdeas: Bool = false, minimumVersion: String? = nil,
+                                needsIdeas: Bool = false, minimumVersion: String? = nil, routeChecks: Int = 4,
                                 progress: (InstallProgress) -> Void = { _ in }) async -> DirectInstall {
         // [task-ideas] The Ideas page's update: every copy at Ideas' version, and Ideas answering before "ready".
         let baseBotMinimum = needsIdeas ? PushPolicy.ideasVersion : PushPolicy.everyBotVersion
@@ -812,11 +816,18 @@ import UserNotifications
         if main {
             index += 1
             progress(.bot("default", index: index, total: total))
-            let present = listed.contains { $0.name == PushPolicy.pluginName }
             do {
-                let result = try await store.plugin(.install(identifier: pluginSource, force: force || present, enable: true, ref: nil), profile: "default")
-                guard result.ok || result.name != nil, !result.consentRequired else { return .unavailable }
-            } catch { return .unavailable }
+                // Always force first-party HQ add-ons so Hermes's community-source "caution" scan doesn't block
+                // first-time setup with RPC 5026 (Hermes still rejects "dangerous" scans server-side).
+                let result = try await store.plugin(.install(identifier: pluginSource, force: true, enable: true, ref: nil), profile: "default")
+                guard result.ok || result.name != nil, !result.consentRequired else {
+                    AppLog.note("push", "setup: main install rejected (ok=\(result.ok), consent=\(result.consentRequired))")
+                    return .unavailable
+                }
+            } catch {
+                AppLog.note("push", "setup: main install failed (\(CapabilitiesStore.detail(error).prefix(200)))")
+                return .unavailable
+            }
             if listed.contains(where: { $0.name == oldPlugin }) { _ = try? await store.plugin(.remove(name: oldPlugin), profile: "default") }
             probe = "default"
         }
@@ -825,10 +836,15 @@ import UserNotifications
             index += 1
             progress(.bot(profile, index: index, total: total))
             guard let theirs = try? await store.plugins(profile), !PushPolicy.botHasPlugin(theirs, minimum: botMinimum) else { continue }
-            let present = theirs.contains { $0.name == PushPolicy.pluginName }
-            guard let result = try? await store.plugin(.install(identifier: pluginSource, force: present, enable: true, ref: nil), profile: profile),
-                  result.ok || result.name != nil, !result.consentRequired else {
-                AppLog.note("push", "setup: a bot's own copy not installed")
+            do {
+                let result = try await store.plugin(.install(identifier: pluginSource, force: true, enable: true, ref: nil), profile: profile)
+                guard result.ok || result.name != nil, !result.consentRequired else {
+                    AppLog.note("push", "setup: a bot's own copy not installed (ok=\(result.ok), consent=\(result.consentRequired))")
+                    missed += 1
+                    continue
+                }
+            } catch {
+                AppLog.note("push", "setup: a bot's own copy failed (\(CapabilitiesStore.detail(error).prefix(200)))")
                 missed += 1
                 continue
             }
@@ -848,7 +864,7 @@ import UserNotifications
             if !PushPolicy.versionAtLeast(copy.version, want) { return .notOut(have: copy.version, want: want) }
         }
         progress(.loading)
-        for _ in 0..<4 {
+        for _ in 0..<max(0, routeChecks) {
             let live = await PushRegistrar.shared.pluginState()
             if live.state == .ready,
                pushVersionSatisfied(liveVersion: PushRegistrar.shared.lastPluginVersion, minimum: minimumVersion),
@@ -874,12 +890,18 @@ import UserNotifications
     }
 
     /// [setup-browser] Watch Browser's add-on, enabled, for the main profile only: once the server restarts, it adds
-    /// itself to every other bot. False when the manager refused or wants consent (Watch Browser can still ask the bot).
+    /// itself to every other bot. Forced so Hermes's community-source "caution" scan doesn't block first-time setup
+    /// (Hermes still rejects "dangerous" scans server-side). False when the manager refused or wants consent.
     static func installBrowser(store: CapabilitiesStore?) async -> Bool {
-        guard let store,
-              let result = try? await store.plugin(.install(identifier: BrowserSetupPrompt.source, force: false, enable: true, ref: nil), profile: "default"),
-              result.ok || result.name != nil, !result.consentRequired else {
-            AppLog.note("push", "setup: browser add-on not installed")
+        guard let store else { AppLog.note("push", "setup: browser add-on not installed (no store)"); return false }
+        do {
+            let result = try await store.plugin(.install(identifier: BrowserSetupPrompt.source, force: true, enable: true, ref: nil), profile: "default")
+            guard result.ok || result.name != nil, !result.consentRequired else {
+                AppLog.note("push", "setup: browser add-on not installed (ok=\(result.ok), consent=\(result.consentRequired))")
+                return false
+            }
+        } catch {
+            AppLog.note("push", "setup: browser add-on not installed (\(CapabilitiesStore.detail(error).prefix(200)))")
             return false
         }
         AppLog.note("push", "setup: browser add-on installed")

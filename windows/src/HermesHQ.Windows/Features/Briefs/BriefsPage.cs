@@ -35,6 +35,9 @@ public sealed partial class BriefsPage : Page
     private readonly HashSet<string> _expandedEntries = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loadingEntries = new(StringComparer.Ordinal);
     private BriefsStore? _store;
+    private bool _open;
+    private bool Owns(BriefsStore? store) => _open && !AppShutdown.Stopping && store != null &&
+        ReferenceEquals(_store, store) && ReferenceEquals(store, BriefsHub.Current);
     private IDisposable? _veil;
 
     public BriefsPage()
@@ -76,7 +79,7 @@ public sealed partial class BriefsPage : Page
             Margin = new Thickness(0, 0, 4, 0),
         };
         AutomationProperties.SetAutomationId(_markAllButton, "briefs.mark-all-read");
-        _markAllButton.Click += (_, _) => _store?.MarkAllRead();
+        _markAllButton.Click += (_, _) => { if (Owns(_store)) _store?.MarkAllRead(); };
         Grid.SetColumn(_markAllButton, 2);
         _header.Children.Add(_markAllButton);
 
@@ -200,6 +203,7 @@ public sealed partial class BriefsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _open = true;
         AppState.ClientChanged -= OnClientChanged;
         AppState.ClientChanged += OnClientChanged;
         BriefsHub.SyncStateChanged -= OnSyncStateChanged;
@@ -212,6 +216,7 @@ public sealed partial class BriefsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        _open = false;
         AppState.ClientChanged -= OnClientChanged;
         BriefsHub.SyncStateChanged -= OnSyncStateChanged;
         // Detach before marking read so the leaving page does not queue an extra Render().
@@ -219,7 +224,7 @@ public sealed partial class BriefsPage : Page
         AttachStore(null);
         // Leaving Briefs marks everything shown during this visit as read, so only newer entries
         // light up per-job unread badges on the next visit.
-        leaving?.MarkAllRead();
+        if (leaving != null && ReferenceEquals(leaving, BriefsHub.Current)) leaving.MarkAllRead();
     }
 
     private void OnClientChanged(Hermes.Core.HermesClient? client)
@@ -227,7 +232,7 @@ public sealed partial class BriefsPage : Page
         if (AppShutdown.Stopping) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (AppShutdown.Stopping) return;
+            if (!_open || AppShutdown.Stopping || !ReferenceEquals(client, AppState.Client)) return;
             AttachStore(BriefsHub.Current);
             Render();
             _ = BriefsHub.RefreshAsync(force: false);
@@ -236,7 +241,7 @@ public sealed partial class BriefsPage : Page
 
     private void OnSyncStateChanged()
     {
-        if (AppShutdown.Stopping) return;
+        if (AppShutdown.Stopping || !_open) return;
         if (DispatcherQueue.HasThreadAccess)
         {
             Render();
@@ -244,7 +249,7 @@ public sealed partial class BriefsPage : Page
         }
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!AppShutdown.Stopping) Render();
+            if (_open && !AppShutdown.Stopping) Render();
         });
     }
 
@@ -252,6 +257,8 @@ public sealed partial class BriefsPage : Page
     {
         if (ReferenceEquals(_store, store)) return;
         if (_store != null) _store.Changed -= OnStoreChanged;
+        _collapsedJobs.Clear();
+        _expandedDigests.Clear();
         _store = store;
         if (_store != null) _store.Changed += OnStoreChanged;
     }
@@ -261,7 +268,7 @@ public sealed partial class BriefsPage : Page
         if (AppShutdown.Stopping) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!AppShutdown.Stopping) Render();
+            if (Owns(_store)) Render();
         });
     }
 
@@ -273,8 +280,9 @@ public sealed partial class BriefsPage : Page
         _refreshButton.IsEnabled = !syncing;
 
         _groupsPanel.Children.Clear();
-        var groups = _store?.Groups() ?? [];
-        var totalUnread = _store?.TotalUnreadCount ?? 0;
+        var active = Owns(_store) ? _store : null;
+        var groups = active?.Groups() ?? [];
+        var totalUnread = active?.TotalUnreadCount ?? 0;
         _markAllButton.Visibility = totalUnread > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (groups.Count == 0)
@@ -400,10 +408,12 @@ public sealed partial class BriefsPage : Page
         AutomationProperties.SetName(headerButton, group.UnreadCount > 0
             ? $"{group.JobName}, {group.UnreadCount} new"
             : group.JobName);
+        var store = _store;
         headerButton.Click += (_, _) =>
         {
+            if (!Owns(store)) return;
             if (!_collapsedJobs.Add(group.JobName)) _collapsedJobs.Remove(group.JobName);
-            _store?.MarkJobRead(group.JobName);
+            store?.MarkJobRead(group.JobName);
             Render();
         };
         return headerButton;
@@ -458,8 +468,10 @@ public sealed partial class BriefsPage : Page
             Content = grid,
         };
         AutomationProperties.SetName(button, digest.Summary);
+        var store = _store;
         button.Click += (_, _) =>
         {
+            if (!Owns(store)) return;
             if (!_expandedDigests.Add(digest.CollapseKey)) _expandedDigests.Remove(digest.CollapseKey);
             Render();
         };

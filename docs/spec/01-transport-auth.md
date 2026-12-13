@@ -223,7 +223,7 @@ Every request and socket asks `admitTransport` (`HermesNative.swift:1606-1610`);
 
 The native rebuild needs **A and B**.
 
-**[own-login] Mode F in HQ Native** (tester, 2026-11-12: "not working with a self-hosted OIDC"). When `/api/status`
+**[own-login] Mode F in HQ Native** (a tester, 2026-11-12: self-hosted OIDC login). When `/api/status`
 lists `native_pkce` but no `nous` provider, the probe reads `GET /api/auth/providers` and takes the first provider that
 is neither `nous` nor a password one (`NousGatewayProtocol.ownLogin`). The form's browser button then reads "Sign in
 with Single Sign-On" (or "Sign in with <display_name>" for a provider the gateway named itself), and the sign-in is

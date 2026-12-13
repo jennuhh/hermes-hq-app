@@ -4,11 +4,14 @@
 <!-- [mac] The Mac app (Mac Catalyst) of the Hermes HQ record: HermesHQ-original.entitlements under macOS's key names,
      plus the sandbox rules of HermesHQ-native-mac.entitlements. -->
 <dict>
-	<!-- The app's own Keychain group, which is its default one on iOS. The Mac reaches the data protection Keychain only
-	     with it (else every saved sign-in fails with errSecMissingEntitlement). -->
+	<!-- Role-scoped Keychain access groups: primary app group first (app-only secrets + legacy migration source),
+	     plus scoped groups shared only with the extensions that need them (.push, .widgets, .share). -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).push</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).widgets</string>
+		<string>$(AppIdentifierPrefix)$(HQ_APP_BUNDLE_ID).share</string>
 	</array>
 	<key>com.apple.developer.aps-environment</key>
 	<string>$(HQ_APS_ENVIRONMENT)</string>

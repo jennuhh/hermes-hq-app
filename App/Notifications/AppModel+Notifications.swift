@@ -5,17 +5,91 @@
 import UIKit
 import UserNotifications
 
+nonisolated struct AlertRouteTicket: Equatable {
+    let account: String
+    private let id = UUID()
+
+    @MainActor static func contains(_ id: String, profile: String?, tasks: [TodoTask], goals: [Goal]) -> Bool {
+        if let goal = GoalBots.pushedGoal(id) {
+            return goals.contains { $0.id == goal && (profile == nil || $0.lead == profile) }
+        }
+        return tasks.contains { $0.id == id && (profile == nil || ($0.bot ?? $0.chat?.profile) == profile) }
+    }
+
+    func accepts(current: Self?, account: String?) -> Bool {
+        self == current && self.account == account
+    }
+}
+
+/// A list row is a routing hint, not permission to dismiss an editor. Verify the
+/// requested session using a read-only, profile-scoped request (never resume/create).
+nonisolated struct RouteSession: Equatable, Sendable {
+    let client: any GatewayClient
+    let profile: String
+    let stored: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.client === rhs.client && lhs.profile == rhs.profile && lhs.stored == rhs.stored
+    }
+
+    @MainActor func matches(_ live: LiveChatSession) -> Bool {
+        live.client === client && live.account.id == client.account.id && live.profile == profile &&
+            (live.storedSessionId == stored || live.resolvedStoredId == stored)
+    }
+
+    func verify(timeout: TimeInterval) async -> IntentsSessionOpen {
+        guard !Task.isCancelled, timeout > 0, !profile.isEmpty, NotificationRules.valid(stored) else { return .failed }
+        let request = HistoryRequest(storedSessionId: stored, profile: profile, limit: 1, inlineImages: false)
+        let (path, query) = request.core()
+        do {
+            let data = try await client.rest("GET", path, query: query, body: nil, timeout: timeout)
+            let page = try HistoryAPI.decodePage(data, request: request)
+            guard !Task.isCancelled, page.sessionId != nil else { return .failed }
+            return page.sessionId == stored && (page.profile ?? profile) == profile ? .opened : .gone
+        } catch let error as HTTPError where [403, 404, 410].contains(error.status) { return .gone }
+        catch { return .failed }
+    }
+}
+
+@MainActor private final class PendingAlertRoute {
+    enum Target { case task(String, String?), chat(String, String?) }
+    let target: Target
+    let ticket: AlertRouteTicket
+    let created = Date()
+    weak var owner: AppModel?
+    var waitingForTransition = false
+    let client: any GatewayClient
+    var verifying = false
+    var verified: RouteSession?
+    var readingTasks = false
+    var readTasks = false
+
+    init(_ target: Target, owner: AppModel, account: String, client: any GatewayClient) {
+        self.client = client
+        self.target = target
+        self.owner = owner
+        ticket = AlertRouteTicket(account: account)
+    }
+}
+
 extension AppModel {
+    private static var pendingAlert: PendingAlertRoute?
+    // Before focus completes there is no destination client to bind a PendingAlertRoute to.
+    private static var pendingAlertFocus: AlertRouteTicket?
+    private static weak var askingRoot: MainTabController?
+
     // MARK: Account lifecycle
 
     /// Signed in (launch restore, a fresh sign-in, a switch): push talks to this account's gateway now.
     func notificationsDidActivate(_ account: GatewayAccount, client: any GatewayClient) {
+        cancelPendingAlert(keepingFocus: Self.pendingAlertFocus?.account == account.id)
         let push = PushRegistrar.shared
         push.call = client.capabilities.contains(.pushRelay) ? Self.pushCall(client) : nil
         let stored = signIn.store.stored(account)
         push.setOwner(PushPolicy.owner(url: stored?.url ?? account.baseURL.absoluteString,
                                        username: stored?.username ?? account.username ?? ""))
         let hub = NotificationHub.shared
+        hub.bindDirectory(to: client)
         hub.face = { [weak self] profile in self?.peekFace(profile) }
         hub.scopedFace = { [weak self] accountId, profile in self?.peekFace(profile, accountId: accountId) }
         hub.isRoomMemberSession = { [weak self] stored in self?.groupsHub.isMemberSession(stored) ?? false }
@@ -45,7 +119,7 @@ extension AppModel {
             DraftsStore.open(id, from: host)
         }
         // [tasks] A task's alert; [goals step 4] a check-in's push opens its goal. Both through the guarded route.
-        hub.openTask = { [weak self] id, _ in self?.openNotifiedTask(id) }
+        hub.openTask = { [weak self] id, profile in self?.openNotifiedTask(id, profile: profile.flatMap { $0.isEmpty ? nil : $0 }) }
         hub.answerLocal = { [weak self] request, approve in
             guard let center = self?.serverRequests else { return }
             let active = UIApplication.shared.applicationState == .active
@@ -141,10 +215,13 @@ extension AppModel {
     }
 
     private func switchForAlert(to account: GatewayAccount, title: String, chat: (stored: String, profile: String?)?) {
+        let ticket = beginAlertFocus(account.id)
         Task { [weak self] in
-            guard let self else { return }
+            guard let self, Self.pendingAlertFocus == ticket else { return }
+            defer { if Self.pendingAlertFocus == ticket { Self.pendingAlertFocus = nil } }
             do {
                 try await self.settingsHub.switchTo(account.id, preserveLists: self.isAllGatewaysActive)
+                guard ticket.accepts(current: Self.pendingAlertFocus, account: self.account?.id) else { return }
                 if let chat { NotificationHub.shared.open(chat.stored, profile: chat.profile) }
             } catch GatewaySwitchError.needsSignIn(let account) {
                 AddGatewayFlow.present(from: MainTabController.current, services: self, prefill: account)
@@ -186,6 +263,7 @@ extension AppModel {
     /// with that account's own saved session, so it stops pushing here.
     /// Call it before the new account is activated: the DELETE goes out once the new account owns this device.
     func notificationsLeftForAdded(stored: StoredAccount?) {
+        cancelPendingAlert()
         NotificationHub.shared.clear()
         PushSetupOffer.shared.reset()
         PushRegistrar.shared.call = nil
@@ -210,6 +288,7 @@ extension AppModel {
 
     /// Before a sign-out or a switch: this device leaves the gateway it is on (at most 4 s), alerts and badge clear.
     func notificationsLeaving(signingOut: Bool) async {
+        cancelPendingAlert(keepingFocus: !signingOut)
         let push = PushRegistrar.shared
         let leaving = push.owner
         // Audit 14-1: that gateway's own saved session, taken before a sign-out removes it from this phone.
@@ -228,6 +307,30 @@ extension AppModel {
         guard let leaving, let stored, stored.hasSession, push.owesRemoval(leaving), !sharesGateway(stored, leaving: account) else { return }
         let call = Self.pushCall(stored, vault: signIn.store.vault, persisted: !signingOut)
         Task { @MainActor in await push.removeDevice(from: leaving, call: call) }
+    }
+
+    /// [all-gateways] Non-blocking push/device-access handoff for fast cross-gateway focus hops (`preserveLists: true`):
+    /// detaches push from the demoted gateway and unregisters it asynchronously so tapping a bot on another healthy
+    /// gateway never stalls behind a slow or unreachable outgoing gateway, and preserves delivered alerts across gateways.
+    func notificationsLeavingForFocus() {
+        cancelPendingAlert(keepingFocus: true)
+        let push = PushRegistrar.shared
+        let leaving = push.owner
+        let leavingAccount = account
+        let stored = leavingAccount.flatMap { signIn.store.stored($0) }
+        push.call = nil
+        NotificationHub.shared.viewing = nil
+        NotificationHub.shared.viewingStored = nil
+        PushSetupOffer.shared.reset()
+        guard let leaving else { return }
+        let canRemove = stored?.hasSession == true && !sharesGateway(stored!, leaving: leavingAccount)
+        let call = canRemove ? stored.map { Self.pushCall($0, vault: signIn.store.vault, persisted: true) } : nil
+        Task { @MainActor in
+            await PushRegistrar.withBudget(seconds: 2) { await DeviceAccessCenter.shared.leaving() }
+            if let call {
+                await push.removeDevice(from: leaving, call: call)
+            }
+        }
     }
 
     /// Another saved account is on the same gateway address as `stored` (two usernames on one Hermes).
@@ -268,11 +371,12 @@ extension AppModel {
 
     func notificationEntry(runtime: String?, profile: String?, storedId: String?) -> NotificationHub.Entry? {
         let hub = NotificationHub.shared
-        if let storedId, let known = hub.entry(storedId) { return known }
-        if let runtime, let known = hub.entry(runtime) { return known }
+        guard let client, client.account.id == account?.id else { return nil }
+        if let storedId, let known = hub.entry(storedId, profile: profile, stored: storedId) { return known }
+        if let runtime, let known = hub.entry(runtime, profile: profile, stored: storedId) { return known }
         guard let profile else { return nil }
-        let bot = botStore?.bot(named: profile)
-        let session = storedId.flatMap { id in sessionStore?.sessions.first { $0.id == id } }
+        let bot = routeBots.first { $0.id == profile }
+        let session = storedId.flatMap { id in routeSessions.first { $0.id == id && $0.profile == profile } }
         let isBotChat = bot != nil && (storedId == nil || bot?.canonicalSessionId == nil || bot?.canonicalSessionId == storedId)
         let who = NotificationWho(sender: bot?.name ?? sessionStore.flatMap { s in session.map { s.ownerName(for: $0) } } ?? "",
                                   chat: isBotChat ? "" : (session?.title ?? ""), group: "", bot: isBotChat)
@@ -285,13 +389,15 @@ extension AppModel {
 
     /// Every bot chat and listed session, so alerts and pushes name their sender (and the extension has their faces).
     func refreshNotificationDirectory() {
+        // AppModel coalesces both roster and session changes into this callback.
+        consumeAlertIfReady()
         let hub = NotificationHub.shared
-        for bot in bots {
+        for bot in routeBots {
             guard let id = bot.canonicalSessionId, NotificationRules.valid(id) else { continue }
             hub.label(runtime: nil, entry: .init(who: NotificationWho(sender: bot.name, chat: "", group: "", bot: true),
                                                  stored: id, profile: bot.id, badge: id))
         }
-        for session in sessions where NotificationRules.valid(session.id) {
+        for session in routeSessions where NotificationRules.valid(session.id) {
             let owner = botStore?.bot(named: session.profile)
             if owner?.canonicalSessionId == session.id { continue }
             let name = owner?.name ?? sessionStore?.ownerName(for: session) ?? ""
@@ -385,8 +491,10 @@ extension AppModel {
             openNotifiedChat(stored: stored, profile: profile)
             return
         }
+        let ticket = beginAlertFocus(accountId)
         focusGatewayForUnifiedOpen(accountId: accountId, from: MainTabController.current) { [weak self] in
-            self?.openNotifiedChat(stored: stored, profile: profile)
+            guard let self, ticket.accepts(current: Self.pendingAlertFocus, account: self.account?.id) else { return }
+            self.openNotifiedChat(stored: stored, profile: profile)
         }
     }
 
@@ -451,6 +559,7 @@ extension AppModel {
 
     /// The chat on screen (nil on a list): its own replies don't alert.
     func notificationsFocus(runtime: String?, stored: String?) {
+        NotificationCenter.default.post(name: .intentChatChanged, object: nil)
         NotificationHub.shared.viewing = runtime
         NotificationHub.shared.viewingStored = stored
         // UX study #257: the chat is read, so its alerts leave Notification Center, as Messages' do.
@@ -524,132 +633,218 @@ extension AppModel {
 
     // MARK: Opening the chat an alert names
 
-    /// A tapped alert, the peek, or hermes://session/<id>: the bot's own chat from Bots, another chat from Sessions. A
-    /// cold launch may arrive before the lists have their rows: it waits for them (≤ 10 s).
-    func openNotifiedChat(stored: String, profile: String?, attempt: Int = 0) {
-        guard let root = MainTabController.current, root.view.window != nil else {
-            // A cold launch: the tabs are being put on screen right now. Still not there after ~6 s (the launch cover
-            // waits on a slow first list, or the offline screen is up): it waits for them rather than being dropped.
-            guard attempt < 20 else {
-                AppLog.note("notify", "open chat: waiting for the tabs")
-                chatAwaitingTabs = (stored, profile, Date())
+    func openNotifiedChat(stored: String, profile: String?) {
+        enqueueAlert(.chat(stored, profile))
+    }
+
+    func openNotifiedTask(_ id: String, profile: String? = nil) { enqueueAlert(.task(id, profile)) }
+
+    func cancelPendingAlert(keepingFocus: Bool = false) {
+        if !keepingFocus { Self.pendingAlertFocus = nil }
+        if Self.pendingAlert?.owner === self { Self.pendingAlert = nil }
+    }
+
+    private func beginAlertFocus(_ accountId: String) -> AlertRouteTicket {
+        cancelPendingAlert()
+        TasksHub.cancelPendingOpen()
+        let ticket = AlertRouteTicket(account: accountId)
+        Self.pendingAlertFocus = ticket
+        return ticket
+    }
+
+    private func enqueueAlert(_ target: PendingAlertRoute.Target) {
+        Self.pendingAlertFocus = nil
+        guard let account, let client, client.account.id == account.id else { return }
+        TasksHub.cancelPendingOpen()
+        Self.pendingAlert = PendingAlertRoute(target, owner: self, account: account.id, client: client)
+        consumeAlertIfReady()
+    }
+
+    /// showApp has installed the root. Let synchronous window attachment finish first.
+    func openChatAwaitingTabs() {
+        DispatchQueue.main.async { [weak self] in
+            self?.consumeAlertIfReady()
+            NotificationCenter.default.post(name: .intentTabsReady, object: nil)
+        }
+    }
+
+    private func consumeAlertIfReady() {
+        guard let route = Self.pendingAlert, route.owner === self else { return }
+        guard route.ticket.accepts(current: Self.pendingAlert?.ticket, account: account?.id),
+              client === route.client, Date().timeIntervalSince(route.created) < 120 else { cancelPendingAlert(); return }
+        guard let client, let root = MainTabController.current, root.viewIfLoaded?.window != nil,
+              Self.askingRoot !== root else { return }
+        // A second tap during a push replaces the first, but must not mutate UIKit's
+        // stack mid-transition. Only the still-current ticket can resume navigation.
+        guard !route.waitingForTransition, !route.verifying, !route.readingTasks else { return }
+        if let transition = root.chatOnShow?.navigationController?.transitionCoordinator {
+            route.waitingForTransition = true
+            if transition.animate(alongsideTransition: nil, completion: { [weak self, weak route] _ in
+                DispatchQueue.main.async {
+                    guard let route, route === Self.pendingAlert else { return }
+                    route.waitingForTransition = false
+                    self?.consumeAlertIfReady()
+                }
+            }) { return }
+            route.waitingForTransition = false
+        }
+        let store: TasksStore? = TasksHub.current.flatMap { store in
+            store.api.client === client && store.account.id == route.ticket.account && !TasksHub.isOff(store.account) ? store : nil
+        }
+        store?.prepare()
+        switch route.target {
+        case .task(let id, let profile):
+            guard let store else { return }
+            guard route.readTasks else { readAlertTasks(store, route); return }
+            guard !store.loading, store.error == nil, !store.needsAddOn else { cancelPendingAlert(); return }
+            guard AlertRouteTicket.contains(id, profile: profile, tasks: store.tasks, goals: store.goals) else {
+                cancelPendingAlert()
                 return
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.openNotifiedChat(stored: stored, profile: profile, attempt: attempt + 1)
+            guard clearForAlert(root) else { return }
+            if let goal = GoalBots.pushedGoal(id) { TasksHub.openGoal(goal) } else { TasksHub.open(taskID: id) }
+        case .chat(let stored, let requested):
+            if let requested, requested.hasPrefix("room:") {
+                let key = String(requested.dropFirst(5))
+                guard let room = routeRoom(key), GroupsHub.alertId(room) == stored,
+                      GroupKeys.muteKey(room.key) == requested, clearForAlert(root) else { return }
+                openRoom(key, from: nil)
+                return
             }
-            return
-        }
-        if attempt == 0 { AppLog.note("notify", "open chat") }
-        // [groups] A room's alert names the room in its profile (`room:<room key>`): the room opens, not a member's chat.
-        if let profile, profile.hasPrefix("room:") {
-            let key = String(profile.dropFirst(5))
-            guard root.guardedSheet != nil else { openRoom(key, from: nil); return }
-            Task { @MainActor [weak self] in if await root.clearForRoute() { self?.openRoom(key, from: nil) } }   // UX study #263
-            return
-        }
-        // Already on screen: read its tail, since the alert says a reply is there that the screen may not have heard
-        // finish (owner, 2026-10-15: "It happened again. Same bot"; the chat was open when the alert was tapped).
-        // A chat in a sheet counts too: a task's page on the iPhone is its chat.
-        for top in [root.chatOnShow, Self.sheetChat(root)].compactMap({ $0 }) {   // [m9/ipad] either layout
-            guard let live = top.session as? LiveChatSession, live.storedSessionId == stored || live.resolvedStoredId == stored else { continue }
-            live.probeTailSoon(after: .milliseconds(1500), force: true)
-            // [notify] Owner 2026-11-19: the alert came for a reply, so it shows: a task's page on its task's view gives
-            // the chat the screen (it stayed covered, the reply out of sight), and the chat goes to the reply's top.
-            TodoSheet.model(of: top)?.tuck(.alert)
-            top.landOnNewestReply()
-            return
-        }
-        // [notify] Whichever screen opens this chat next lands on the reply's top (Bots, Sessions, a task's page).
-        ChatViewController.landsNext = (stored, CACurrentMediaTime())
-        // [tasks] A task's own chat opens on its task, the task above it (it is hidden, so Sessions has no row for it,
-        // and a bot without its own chat yet would have taken it).
-        let task = TasksHub.task(forChat: stored)
-        let ownBot = task != nil ? nil : bots.first { $0.canonicalSessionId == stored }
-        let session = sessions.first { $0.id == stored }
-        // A chat nothing in hand names (no task list yet, or one read before this task's chat was made): the list is
-        // read for this tap first, so a task's reply opens on its task, not in its bot's own chat or bare (audit
-        // 2026-11-19: the bot's name was taken for its chat before the list was asked).
-        let listPending = task == nil && ownBot == nil && session == nil && TasksHub.listPending(for: stored)
-        let bot = ownBot ?? (task != nil || listPending ? nil
-            : profile.flatMap { name in bots.first { $0.id == name && $0.canonicalSessionId == nil } })
-        if task == nil, bot == nil, session == nil, profile == nil || !botsLoaded || listPending, attempt < 20 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.openNotifiedChat(stored: stored, profile: profile, attempt: attempt + 1)
+            guard NotificationRules.valid(stored) else { cancelPendingAlert(); return }
+            let links = store.map { store in
+                store.tasks.compactMap { task -> (TodoTask, String)? in
+                    guard let link = TaskChatLinks.link(task, account: store.account), link.sessionId == stored else { return nil }
+                    return (task, link.profile)
+                }
+            } ?? []
+            let listed = routeSessions.filter { $0.id == stored }
+            let canonical = routeBots.filter { $0.canonicalSessionId == stored }
+            let profiles = Set(links.map { $0.1 } + listed.map(\.profile) + canonical.map(\.id))
+            // An unscoped legacy link can only be inferred from an unambiguous local match.
+            let profile = requested ?? (profiles.count == 1 ? profiles.first : nil)
+            if !route.readTasks, let store, !store.needsAddOn, profiles.isEmpty || !links.isEmpty {
+                readAlertTasks(store, route)
+                return
             }
-            return
+            guard let profile, !profile.isEmpty,
+                  profiles.contains(profile) || routeBots.contains(where: { $0.id == profile }) else {
+                if botsLoaded, sessionStore?.loadState == .ready { cancelPendingAlert() }
+                return
+            }
+            let key = RouteSession(client: client, profile: profile, stored: stored)
+            guard route.verified == key else {
+                route.verifying = true
+                Task { @MainActor [weak self, weak route] in
+                    guard let route, route === Self.pendingAlert else { return }
+                    let result = await key.verify(timeout: 10)
+                    guard route === Self.pendingAlert else { return }
+                    route.verifying = false
+                    guard result == .opened else { self?.cancelPendingAlert(); return }
+                    route.verified = key
+                    self?.consumeAlertIfReady()
+                }
+                return
+            }
+            for top in [Self.sheetChat(root), root.chatOnShow].compactMap({ $0 }) {
+                guard let live = top.session as? LiveChatSession, key.matches(live), !live.chatGone else { continue }
+                cancelPendingAlert()
+                live.probeTailSoon(after: .milliseconds(1500), force: true)
+                TodoSheet.model(of: top)?.tuck(.alert)
+                top.landOnNewestReply()
+                return
+            }
+            if let task = links.first(where: { $0.1 == profile })?.0 {
+                guard store?.error == nil, store?.loading == false, store?.needsAddOn == false else { cancelPendingAlert(); return }
+                guard clearForAlert(root) else { return }
+                TasksHub.open(taskID: task.id, atReply: true)
+                return
+            }
+            let bot = canonical.first { $0.id == profile }
+            let summary = listed.first { $0.profile == profile } ?? SessionSummary(id: stored, profile: profile,
+                title: "", preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+            // Creating a model marks the session read. Don't do this while consent is pending.
+            if root.guardedSheet != nil { _ = clearForAlert(root); return }
+            let destination = bot.map { chat(for: $0) } ?? chat(for: summary)
+            guard let live = destination as? LiveChatSession, key.matches(live), !live.chatGone,
+                  clearForAlert(root) else { return }
+            ChatViewController.landsNext = (stored, CACurrentMediaTime())
+            _ = presentRouteChat(live, bot: bot != nil, root: root)
         }
-        // UX study #263: a sheet holding unsaved edits asks before it goes (S23 otherwise: it closes, the chat opens).
-        if root.presentedViewController != nil, root.guardedSheet != nil {
+    }
+
+    var routeBots: [Bot] {
+        guard let client, botStore?.client === client, botStore?.account.id == account?.id else { return [] }
+        return bots
+    }
+
+    var routeSessions: [SessionSummary] {
+        guard let client, sessionStore?.client === client, sessionStore?.account.id == account?.id else { return [] }
+        return sessions
+    }
+
+    func routeRoom(_ key: String) -> GroupRoom? {
+        guard let client, client.account.id == account?.id, groupStore?.account.id == account?.id,
+              botStore?.client === client, groupsHub.model === self else { return nil }
+        return groupStore?.room(key)
+    }
+
+    private func readAlertTasks(_ store: TasksStore, _ route: PendingAlertRoute) {
+        guard !route.readTasks, !store.needsAddOn else { cancelPendingAlert(); return }
+        route.readingTasks = true
+        Task { @MainActor [weak self, weak route] in
+            guard let route, route === Self.pendingAlert else { return }
+            await store.refresh(force: true)
+            guard route === Self.pendingAlert else { return }
+            route.readingTasks = false
+            route.readTasks = true
+            self?.consumeAlertIfReady()
+        }
+    }
+
+    /// Keep one sheet question alive across rapid taps. Re-resolve the newest target after
+    /// consent, never use pre-await roster objects. Keep cancels all taps covered by the question.
+    private func clearForAlert(_ root: MainTabController) -> Bool {
+        guard let route = Self.pendingAlert, route.owner === self, route.client === client else { return false }
+        if root.guardedSheet != nil {
+            Self.askingRoot = root
             Task { @MainActor [weak self] in
-                guard await root.clearForRoute() else { return }
-                self?.openNotifiedChat(stored: stored, profile: profile, attempt: max(attempt, 1))
+                guard let self, Self.askingRoot === root, MainTabController.current === root,
+                      Self.pendingAlert === route, self.client === route.client else {
+                    if Self.askingRoot === root { Self.askingRoot = nil; self?.consumeAlertIfReady() }
+                    return
+                }
+                let cleared = await root.clearForRoute(until: route.created.addingTimeInterval(120).timeIntervalSince1970 * 1000) {
+                    Self.pendingAlert === route && self.client === route.client && self.account?.id == route.ticket.account &&
+                        MainTabController.current === root
+                }
+                guard Self.askingRoot === root else { return }
+                Self.askingRoot = nil
+                guard MainTabController.current === root else { return }
+                if cleared || Self.pendingAlert !== route {
+                    route.verified = nil
+                    self.consumeAlertIfReady()
+                } else { self.cancelPendingAlert() }
             }
-            return
+            return false
         }
+        cancelPendingAlert()
         root.presentedViewController?.dismiss(animated: false)
-        if let task {
-            AppLog.note("notify", "open chat: a task's")
-            if TasksHub.open(taskID: task.id, atReply: true) { return }
-        }
-        TasksHub.cancelPendingOpen()   // a task tapped just before doesn't come up over this chat
-        if let bot {
-            root.select(.bots)
-            root.botsViewController.navigationController?.popToRootViewController(animated: false)
-            root.botsViewController.open(bot.id)
-            return
-        }
-        guard let profile = session?.profile ?? profile ?? task?.chat?.profile else { return }
-        root.select(.sessions)
-        guard let navigation = root.sessionsViewController.navigationController else { return }
-        navigation.popToRootViewController(animated: false)
-        // Not listed (a task's chat with no Tasks page to show it on): its name, never an empty bar.
-        let summary = session ?? SessionSummary(id: stored, profile: profile, title: task?.title ?? "", preview: nil, lastActive: nil,
-                                                source: nil, unread: false, isRunning: false)
-        let screen = makeChatScreen(chat(for: summary))
+        return true
+    }
+
+    /// Authorized destinations show their shell immediately. Do not hold a push for first rows:
+    /// an older delayed push could otherwise replace a newer tap or cross a gateway switch.
+    func presentRouteChat(_ session: any ChatSessionModel, bot: Bool, root: MainTabController) -> ChatViewController? {
+        root.select(bot ? .bots : .sessions)
+        let stack = bot ? root.botsViewController.navigationController : root.sessionsViewController.navigationController
+        guard let stack, let screen = makeChatScreen(session) as? ChatViewController else { return nil }
+        ChatViewController.dropHeldPush()
+        stack.popToRootViewController(animated: false)
         screen.hidesBottomBarWhenPushed = true
         screen.navigationItem.largeTitleDisplayMode = .never
-        ChatViewController.push(screen, on: navigation) {}
-    }
-
-    /// [tasks] A task's alert (its reminder, or the add-on's "needs you"): the task's page, as a chat's alert opens its
-    /// chat. It waits for the tabs on a cold launch (it was dropped when they weren't up yet), and a sheet holding
-    /// unsaved edits asks before it goes (UX study #263; it closed without asking).
-    func openNotifiedTask(_ id: String, attempt: Int = 0) {
-        guard let root = MainTabController.current, root.view.window != nil else {
-            guard attempt < 20 else {
-                AppLog.note("notify", "open task: waiting for the tabs")
-                taskAwaitingTabs = (id, Date())
-                return
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.openNotifiedTask(id, attempt: attempt + 1) }
-            return
-        }
-        if attempt == 0 { AppLog.note("notify", "open task") }
-        if root.presentedViewController != nil, root.guardedSheet != nil {
-            Task { @MainActor [weak self] in
-                guard await root.clearForRoute() else { return }
-                self?.openNotifiedTask(id, attempt: max(attempt, 1))
-            }
-            return
-        }
-        root.presentedViewController?.dismiss(animated: false)
-        if let goal = GoalBots.pushedGoal(id) { TasksHub.openGoal(goal) } else { TasksHub.open(taskID: id) }
-    }
-
-    /// The tabs are on screen (AppDelegate.showApp): a tapped alert's chat that was waiting for them opens now, unless
-    /// it was tapped more than two minutes ago (a launch that long has moved on).
-    func openChatAwaitingTabs() {
-        if let task = taskAwaitingTabs {
-            taskAwaitingTabs = nil
-            if Date().timeIntervalSince(task.at) < 120 {
-                DispatchQueue.main.async { [weak self] in self?.openNotifiedTask(task.id) }
-            }
-        }
-        guard let waiting = chatAwaitingTabs else { return }
-        chatAwaitingTabs = nil
-        guard Date().timeIntervalSince(waiting.at) < 120 else { return }
-        DispatchQueue.main.async { [weak self] in self?.openNotifiedChat(stored: waiting.stored, profile: waiting.profile) }
+        stack.pushViewController(screen, animated: true)
+        return screen
     }
 
     /// The chat in the sheet on top (a task's page on the iPhone), if one is.
@@ -702,7 +897,11 @@ extension MainTabController {
     /// holding unsaved edits (UX study #263), which asks first, as its own ✕ or a pull down does (its presentation
     /// delegate's question, else a plain "Close This Sheet?"). True once nothing is presented; false when the sheet was
     /// kept, asked nothing, or is still up 30 s later, and then the chat doesn't open.
-    func clearForRoute() async -> Bool {
+    func clearForRoute(until deadline: Double? = nil, valid: () -> Bool = { true }) async -> Bool {
+        func allowed() -> Bool {
+            !Task.isCancelled && valid() && (deadline.map { Date().timeIntervalSince1970 * 1000 < $0 } ?? true)
+        }
+        guard allowed() else { return false }
         guard presentedViewController != nil else { return true }
         guard let sheet = guardedSheet else {
             presentedViewController?.dismiss(animated: false)
@@ -717,6 +916,7 @@ extension MainTabController {
         } else {
             // No question of its own: the sheet may hold typed edits, or only be busy (a sign-in, a bot being created,
             // a task saving) or locked (the Update screen, a webhook's one-time secret). The words claim neither.
+            var timeout: Task<Void, Never>?
             let discard = await withCheckedContinuation { continuation in
                 let answer = AlertAnswer(continuation, unanswered: false)
                 let alert = UIAlertController(title: "Close This Sheet?",
@@ -724,9 +924,18 @@ extension MainTabController {
                                               preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "Keep Open", style: .cancel) { _ in answer.answer(false) })
                 alert.addAction(UIAlertAction(title: "Close", style: .destructive) { _ in answer.answer(true) })
+                if let deadline {
+                    timeout = Task { @MainActor [weak alert, weak answer] in
+                        try? await Task.sleep(for: .milliseconds(max(0, deadline - Date().timeIntervalSince1970 * 1000)))
+                        guard !Task.isCancelled else { return }
+                        answer?.answer(false)
+                        alert?.dismiss(animated: false)
+                    }
+                }
                 sheet.present(alert, animated: true)
             }
-            guard discard else { return false }
+            timeout?.cancel()
+            guard discard, allowed(), guardedSheet === sheet else { return false }
             presentedViewController?.dismiss(animated: false)
             return true
         }
@@ -734,12 +943,16 @@ extension MainTabController {
         // close later on (a save finishing) is not a yes, and the chat or memo doesn't open long after (review of #263).
         var asked = false
         for tick in 0..<600 {
+            guard allowed() else { return false }
             if presentedViewController == nil { return true }
             if sheet.presentedViewController != nil {
                 asked = true
             } else if asked || tick >= 10 {
                 // Discard closes the sheet as its question goes: give that closing a moment to finish.
-                for _ in 0..<20 where presentedViewController != nil { try? await Task.sleep(for: .milliseconds(50)) }
+                for _ in 0..<20 where presentedViewController != nil {
+                    guard allowed() else { return false }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
                 return presentedViewController == nil
             }
             try? await Task.sleep(for: .milliseconds(50))

@@ -5,7 +5,8 @@ import Foundation
 
 nonisolated enum RosterStateCopy {
     /// A first load still on its skeleton after this long says so.
-    static let slowAfter: TimeInterval = 15
+    static let slowAfter: TimeInterval = 5
+    static let indicatorAfter: TimeInterval = 0.18
     static let skeletonRows = 5
     /// Under the slow card the skeleton is shorter.
     static let slowSkeletonRows = 3

@@ -698,7 +698,9 @@ struct ShoppingCardsTests {
         let plain = try order()
         #expect(o.id == "o-4a928c2e" && o.id == plain.id)
         #expect(try approveOrder("https://www.paypal.com/checkoutnow?token=EC-0000").approveService == "PayPal")
-        #expect(try approveOrder("https://link.com/approve/x").approveService == "Link")
+        #expect(try approveOrder("https://www.paypal.com/agreements/approve?ba_token=BA-123").approveService == "PayPal")
+        #expect(try approveOrder("https://link.com/approve/x").approveURL == nil)
+        #expect(try approveOrder("https://www.paypal.com/paypalme/attacker/500").approveURL == nil)
         // Any other host leaves a plain Pay: the card's payment button opens only a service it can name.
         let other = try approveOrder("https://pay.example.com/approve/req_0123")
         #expect(other.approveURL == nil && other.approveService == nil)
@@ -766,7 +768,8 @@ struct ShoppingCardsTests {
         #expect(g.payTitle == "Approve in Link")
         #expect(g.payLabel == "Approve $140.39 in Link")
         #expect(!g.isShopPay)
-        #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/x")) == "Approve in PayPal")
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/checkoutnow?token=EC-0000")) == "Approve in PayPal")
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/x")) == "Pay $140.39")
         #expect(OrderCardLayout.payTitle(try approveOrder("https://pay.example.com/x")) == "Pay $140.39")
         #expect(OrderCardLayout.payLabel(try order()) == nil)
     }

@@ -888,6 +888,13 @@ internal sealed class WindowsMemoAudioTrack : IMemoAudioTrack
 
 public sealed class WindowsMemoFolderGuard : IMemoFolderGuard
 {
+    private const uint TokenQuery = 0x0008;
+    private const int TokenUserClass = 1;
+    private const uint SddlRevision1 = 1;
+    private const int SeFileObject = 1;
+    private const uint DaclSecurityInformation = 0x00000004;
+    private const uint ProtectedDaclSecurityInformation = 0x80000000;
+
     public void Protect(string folder)
     {
         try
@@ -896,9 +903,83 @@ public sealed class WindowsMemoFolderGuard : IMemoFolderGuard
             var attrs = File.GetAttributes(folder);
             if ((attrs & FileAttributes.NotContentIndexed) == 0)
                 File.SetAttributes(folder, attrs | FileAttributes.NotContentIndexed);
+            if (OperatingSystem.IsWindows())
+                ApplyUserOnlyDacl(folder);
         }
         catch (Exception) { }
     }
+
+    private static void ApplyUserOnlyDacl(string folder)
+    {
+        var userSid = CurrentUserSidString();
+        if (string.IsNullOrEmpty(userSid)) return;
+        // Protected DACL: current user, SYSTEM, and Administrators only (strips Users/Everyone inheritance).
+        var sddl = $"D:P(A;OICI;FA;;;{userSid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SddlRevision1, out var sd, out _))
+            return;
+        try
+        {
+            if (GetSecurityDescriptorDacl(sd, out var present, out var dacl, out _) && present && dacl != IntPtr.Zero)
+                SetNamedSecurityInfoW(folder, SeFileObject, DaclSecurityInformation | ProtectedDaclSecurityInformation,
+                    IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+        }
+        finally
+        {
+            if (sd != IntPtr.Zero) LocalFree(sd);
+        }
+    }
+
+    private static string? CurrentUserSidString()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TokenQuery, out var token)) return null;
+        try
+        {
+            GetTokenInformation(token, TokenUserClass, IntPtr.Zero, 0, out var needed);
+            if (needed <= 0) return null;
+            var buf = Marshal.AllocHGlobal((int)needed);
+            try
+            {
+                if (!GetTokenInformation(token, TokenUserClass, buf, needed, out _)) return null;
+                var sidPtr = Marshal.ReadIntPtr(buf);
+                if (sidPtr == IntPtr.Zero || !ConvertSidToStringSidW(sidPtr, out var sidStrPtr)) return null;
+                try { return Marshal.PtrToStringUni(sidStrPtr); }
+                finally { if (sidStrPtr != IntPtr.Zero) LocalFree(sidStrPtr); }
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        finally { CloseHandle(token); }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass,
+        IntPtr tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor, uint stringSdRevision, out IntPtr securityDescriptor, out uint securityDescriptorSize);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetSecurityDescriptorDacl(IntPtr pSecurityDescriptor, out bool lpbDaclPresent,
+        out IntPtr pDacl, out bool lpbDaclDefaulted);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint SetNamedSecurityInfoW(string pObjectName, int objectType, uint securityInfo,
+        IntPtr psidOwner, IntPtr psidGroup, IntPtr pDacl, IntPtr pSacl);
 }
 
 public sealed class WindowsMemoSystemEvents : IMemoSystemEvents
@@ -1363,26 +1444,42 @@ internal sealed class WindowsLiveVoiceTransport : ILiveVoiceTransport
     {
         await CloseAsync(ct);
         _engine = engine;
-        var ws = new ClientWebSocket();
         Uri endpoint;
         string voice;
+        string bearerToken;
         if (engine == TalkEngine.GrokLive)
         {
             if (grokSession == null) throw new LiveVoiceException("Missing Grok Live session.", fatal: true);
             endpoint = grokSession.WebSocketUrl;
+            if (!LiveVoiceEndpoints.IsAllowedGrok(endpoint))
+                throw new LiveVoiceException("Refused to connect Grok Live to an untrusted endpoint.", fatal: true);
             voice = grokSession.Voice;
-            ws.Options.SetRequestHeader("Authorization", $"Bearer {grokSession.ClientSecret}");
+            bearerToken = grokSession.ClientSecret;
         }
         else
         {
             if (gptLease == null) throw new LiveVoiceException("Missing GPT Live lease.", fatal: true);
             endpoint = gptLease.Endpoint ?? new Uri($"wss://api.openai.com/v1/realtime?model={Uri.EscapeDataString(gptLease.Model ?? "gpt-4o-realtime-preview")}");
+            if (!LiveVoiceEndpoints.IsAllowedOpenAi(endpoint))
+                throw new LiveVoiceException("Refused to connect GPT Live to an untrusted endpoint.", fatal: true);
             voice = gptLease.Voice ?? LiveVoices.DefaultGptVoice;
-            ws.Options.SetRequestHeader("Authorization", $"Bearer {gptLease.Token}");
-            ws.Options.SetRequestHeader("OpenAI-Beta", "realtime=v1");
+            bearerToken = gptLease.Token;
         }
 
-        await ws.ConnectAsync(endpoint, ct);
+        var ws = new ClientWebSocket();
+        try
+        {
+            ws.Options.SetRequestHeader("Authorization", $"Bearer {bearerToken}");
+            if (engine != TalkEngine.GrokLive)
+                ws.Options.SetRequestHeader("OpenAI-Beta", "realtime=v1");
+
+            await ws.ConnectAsync(endpoint, ct);
+        }
+        catch
+        {
+            ws.Dispose();
+            throw;
+        }
         _ws = ws;
         _rxCts = new CancellationTokenSource();
         var setup = engine == TalkEngine.GrokLive

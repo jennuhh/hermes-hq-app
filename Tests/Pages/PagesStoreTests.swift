@@ -4,7 +4,64 @@
 import Foundation
 import Synchronization
 import Testing
+import UIKit
 @testable import HermesHQNative
+
+// UIKit ignores beginRefreshing on a detached scroll view. Keep a real, non-key
+// window visible for the entire pull, including the delayed completions.
+@MainActor struct PullTestHost {
+    let window: UIWindow
+    let scroll = UIScrollView()
+    let control = UIRefreshControl()
+
+    init() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        root.view = scroll
+        scroll.alwaysBounceVertical = true
+        scroll.refreshControl = control
+        window.rootViewController = root
+        window.isHidden = false
+        window.layoutIfNeeded()
+        scroll.layoutIfNeeded()
+    }
+
+    func close() {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+
+@MainActor struct ListPullCycleTests {
+    @Test func oldCompletionAndTimeoutCannotEndTheNextPull() async throws {
+        let host = try PullTestHost()
+        defer { host.close() }
+        let scroll = host.scroll, refresh = host.control
+        let cycle = ListPullCycle()
+        refresh.beginRefreshing()
+        try #require(refresh.isRefreshing)
+        let old = cycle.begin(scroll, timeout: 0.02)
+        let current = cycle.begin(scroll)
+        cycle.finish(old)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(refresh.isRefreshing)
+        cycle.finish(current)
+        #expect(!refresh.isRefreshing)
+    }
+
+    @Test func successfulEmptyLoadDisarmsTheIndicator() async throws {
+        let delay = HQDelayedShow(after: RosterStateCopy.indicatorAfter)
+        delay.update(waiting: true)
+        try await Task.sleep(for: .milliseconds(50))
+        delay.update(waiting: false)
+        #expect(!delay.isArmed && !delay.isShown)
+        delay.update(waiting: true)
+        #expect(await waitUntil(timeout: .milliseconds(500)) { delay.isShown })
+        delay.update(waiting: false)
+        #expect(!delay.isShown)
+    }
+}
 
 struct KanbanAvailabilityTests {
     @Test func boardsWithTasksTurnKanbanOn() async {
@@ -24,6 +81,22 @@ struct KanbanAvailabilityTests {
 
 @MainActor
 struct JobsStoreTests {
+    @Test func detailInvalidationTracksOnlyTheWrittenJobAndReconnects() {
+        let client = PagesFakeClient { _ in Self.jobs([]) }
+        let store = JobsStore(client: client, account: client.account, directory: nil)
+        defer { store.stop() }
+        #expect(!store.eventsHealthy)
+        let tick = store.changeTick
+        store.acknowledge("inbox/a")
+        #expect(store.detailRevision("inbox/a") == 1)
+        #expect(store.detailRevision("inbox/b") == 0)
+        store.cronChanged()
+        #expect(store.eventsHealthy)
+        store.gatewayReady(changeEvents: true)
+        #expect(!store.eventsHealthy)
+        #expect(store.changeTick == tick + 2)
+    }
+
     nonisolated static func jobs(_ ids: [String]) -> JSONValue {
         .array(ids.map { ["id": .string($0), "name": .string("Job \($0)"), "profile": "inbox", "enabled": true, "state": "scheduled"] })
     }
@@ -148,7 +221,10 @@ struct JobsStoreTests {
         }
         let store = JobsStore(client: client, account: client.account, directory: nil)
         await store.refresh()
+        let key = store.jobs[0].key
+        let before = store.detailRevision(key)
         #expect(await store.setPaused(store.jobs[0], true) == .done)
+        #expect(store.detailRevision(key) == before + 1)
         #expect(JobWords.jobState(store.jobs[0]) == "paused")
         #expect(client.log.contains { $0.description == "POST /api/cron/jobs/a/pause?profile=inbox" })
     }
@@ -321,12 +397,20 @@ struct ArtifactFilesTests {
         #expect(!ArtifactFiles.opensAsText(.quickLook, bytes: 10))
     }
 
-    @Test func failuresSayWhyInWords() {
+    @MainActor @Test func failuresSayWhyInWords() {
         #expect(ArtifactFiles.failureText(httpError(404, "File not found"), image: false)
                 == "This file is no longer on the computer running Hermes. It may have been moved or deleted.")
         #expect(ArtifactFiles.failureText(httpError(403, "no"), image: false) == "The computer running Hermes does not allow reading this file.")
         #expect(ArtifactFiles.failureText(httpError(413, "big"), image: true) == "This image is too large to preview.")
-        #expect(ArtifactFiles.failureText(GatewayFailure.responseTooLarge, image: false) == "This file is too large to open on this iPhone.")
+        #if targetEnvironment(macCatalyst)
+        let tooLarge = "This file is too large to open on this Mac."
+        #else
+        let tooLarge = UIDevice.current.userInterfaceIdiom == .pad
+            ? "This file is too large to open on this iPad."
+            : "This file is too large to open on this iPhone."
+        #endif
+        #expect(ArtifactFiles.failureText(GatewayFailure.responseTooLarge, image: false) == tooLarge)
+        #expect(ArtifactFiles.failureText(httpError(413, "big"), image: false) == tooLarge)
         #expect(ArtifactFiles.failureText(httpError(400, "Session working directory is unavailable"), image: false)
                 == "From an older session whose folder is unknown.")
         #expect(ArtifactFiles.failureText(httpError(400, "bad"), image: false) == "The gateway can't open this file path.")

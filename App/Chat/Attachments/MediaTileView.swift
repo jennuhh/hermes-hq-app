@@ -1,7 +1,7 @@
 import UIKit
 
 // One photo in a bubble or a reply (docs/spec/1x-attachments.md §7.3, §7.4, §7.7): its exact frame from the layout,
-// a Fill 3 placeholder (an indicator only after 0.6 s), the picture decoded off the main thread, the retry tile when it
+// a Fill 3 photo placeholder with a delayed indicator, the picture decoded off the main thread, the retry tile when it
 // can't load, "Photo too large to load", the upload ring while your send uploads, and the generated image's
 // "Rendering image" shimmer. Loads start when the tile is configured and stop when it is reused or leaves the window
 // (the download itself stops once no tile or viewer waits for it: `MediaLoader` counts its waiters, spec §8.2); a
@@ -42,6 +42,7 @@ final class MediaTileView: UIView {
     private let failure = PhotoRetryTile()
     private let scrim = UIView()
     private let ring = ProgressRingView()
+    private let stageLabel = UILabel()
     /// "Rendering image": the whole tile as one placeholder bar, with the one light (`HQSkeleton`).
     private let shimmer = HQSkeletonView()
     private lazy var shimmerBar = shimmer.addBar(radius: 0)
@@ -88,12 +89,20 @@ final class MediaTileView: UIView {
         failure.isHidden = true
         failure.isUserInteractionEnabled = false
         addSubview(failure)
-        scrim.backgroundColor = UIColor(white: 0, alpha: 0.32)
+        scrim.backgroundColor = HQPalette.attachmentScrim
         scrim.isHidden = true
         scrim.isUserInteractionEnabled = false
         addSubview(scrim)
         ring.isHidden = true
         addSubview(ring)
+        stageLabel.font = HQFont.scaled(12, weight: .semibold, like: .caption1, cap: 20)
+        stageLabel.textColor = .white
+        stageLabel.backgroundColor = HQPalette.attachmentBadge
+        stageLabel.textAlignment = .center
+        stageLabel.adjustsFontSizeToFitWidth = true
+        stageLabel.minimumScaleFactor = 0.65
+        stageLabel.isHidden = true
+        addSubview(stageLabel)
         isAccessibilityElement = true
         accessibilityTraits = [.image, .button]
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -123,6 +132,7 @@ final class MediaTileView: UIView {
         scrim.frame = bounds
         moreScrim?.frame = bounds
         moreLabel?.frame = bounds
+        stageLabel.frame = CGRect(x: 0, y: bounds.maxY - dp(22), width: bounds.width, height: dp(22))
         ring.frame = CGRect(x: bounds.midX - dp(12), y: bounds.midY - dp(12), width: dp(24), height: dp(24))
         shimmer.frame = bounds
         shimmerBar.frame = shimmer.bounds
@@ -159,6 +169,9 @@ final class MediaTileView: UIView {
         loadInFlight = false
         suspended = false
         spinnerWork?.cancel()
+        spinner.stopAnimating()
+        glyph.isHidden = true
+        showRing(nil)
         progressToken = nil
         itemObservation = nil
         item = nil
@@ -268,18 +281,22 @@ final class MediaTileView: UIView {
             imageView.image = cached
             phase = .loaded
             // A smaller cached copy shows at once; the display size follows without a placeholder.
-            if MediaMemoryCache.shared.exact(MediaLoader.shared.key(item.attachment, context) ?? "", bucket: MediaMemoryCache.bucket(maxPixel)) != nil {
+            if MediaMemoryCache.shared.image(MediaLoader.shared.key(item.attachment, context) ?? "", bucket: MediaMemoryCache.bucket(maxPixel), fallback: false) != nil {
                 return
             }
         } else {
             imageView.image = nil
             phase = .loading
+            // Keep the aspect-correct frame supplied by layout; a local upload already has a ring.
+            glyph.isHidden = !ring.isHidden
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.phase == .loading else { return }
+                guard let self, self.phase == .loading, self.ring.isHidden,
+                      self.item?.attachment.source == item.attachment.source else { return }
+                self.glyph.isHidden = true
                 self.spinner.startAnimating()
             }
             spinnerWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         }
         let pixel = maxPixel
         let started = CACurrentMediaTime()
@@ -292,6 +309,7 @@ final class MediaTileView: UIView {
                 guard let self, !Task.isCancelled, self.item?.attachment.source == item.attachment.source else { return }
                 self.spinnerWork?.cancel()
                 self.spinner.stopAnimating()
+                self.glyph.isHidden = true
                 let hadImage = self.imageView.image != nil
                 self.imageView.image = loaded.image
                 self.phase = .loaded
@@ -317,6 +335,7 @@ final class MediaTileView: UIView {
     }
 
     private func showFailure() {
+        glyph.isHidden = true
         phase = .failed
         imageView.image = nil
         failure.isHidden = false
@@ -335,6 +354,7 @@ final class MediaTileView: UIView {
     var opensAsLink: Bool { item?.generated != nil && item?.rendering == false }
 
     private func showTooLarge() {
+        glyph.isHidden = true
         phase = .tooLarge
         imageView.image = nil
         failure.isHidden = false
@@ -401,25 +421,27 @@ final class MediaTileView: UIView {
         let update: () -> Void = { [weak self, weak center] in
             guard let self, let center else { return }
             switch center.items[draftId]?.upload {
-            case .uploading?, .waiting?, .preparing?:
-                self.showRing(TransferProgressCenter.shared.fraction(draftId) ?? 0)
-            default:
+            case .waiting? where center.directPhotosReady && center.items[draftId]?.kind == .image:
                 self.showRing(nil)
+            case .uploading?, .waiting?, .preparing?:
+                self.showRing(TransferProgressCenter.shared.fraction(draftId) ?? 0, stage: center.sendStage[draftId])
+            default:
+                self.showRing(nil, stage: center.sendStage[draftId])
             }
         }
         itemObservation = center.observeItems { id in if id == draftId { update() } }
-        progressToken = TransferProgressCenter.shared.observe(draftId) { [weak self] fraction in
-            guard let self, fraction != nil else { update(); return }
-            self.showRing(fraction)
-        }
+        progressToken = TransferProgressCenter.shared.observe(draftId) { _ in update() }
         update()
     }
 
-    private func showRing(_ fraction: Double?) {
+    private func showRing(_ fraction: Double?, stage: String? = nil) {
+        stageLabel.text = stage
+        stageLabel.isHidden = stage == nil
+        if stage != nil { bringSubviewToFront(stageLabel) }
         scrim.isHidden = fraction == nil
         ring.isHidden = fraction == nil
         if let fraction { ring.progress = fraction }
-        accessibilityValue = fraction.map { "Uploading, \(Int($0 * 100)) percent" }
+        accessibilityValue = stage ?? fraction.map { "Uploading, \(Int($0 * 100)) percent" }
     }
 
     // MARK: Shimmer (a generated image still rendering)

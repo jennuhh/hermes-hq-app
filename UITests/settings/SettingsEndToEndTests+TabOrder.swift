@@ -31,6 +31,32 @@ extension SettingsEndToEndTests {
         (inner.exists ? inner : toggle).tap()
     }
 
+    /// More opens the editor directly. A full bar lets a page replace another tab without an intermediate removal.
+    @MainActor func testS39b_EditTabsFromMoreReplacesATabInPlace() throws {
+        guard ProcessInfo.processInfo.environment["HQN_UI_DESKTOPLOOK"] != "1" else { throw XCTSkip("reads the system tab bar") }
+        let app = launchSignedIn(["-HQDebugResetTabs", "YES"])
+        app.tabBars.buttons["More"].tap()
+        let edit = app.buttons["more.edit-tabs"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["more.search"].exists)
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["Tabs"].waitForExistence(timeout: 5))
+        let add = app.buttons["tab-order.page.settings"]
+        m9ScrollTo(add, in: app)
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        let replace = app.buttons["Replace Jobs"]
+        XCTAssertTrue(replace.waitForExistence(timeout: 5))
+        replace.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.tabTitles(app).dropFirst(2).first == "Settings" })
+        app.navigationBars["Tabs"].buttons.firstMatch.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "Back goes straight to More")
+        XCTAssertFalse(app.cells["more-row-settings"].exists)
+        XCTAssertTrue(app.cells["more-row-jobs"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testS39_TabOrderPutsSessionsFirst() throws {
         guard ProcessInfo.processInfo.environment["HQN_UI_DESKTOPLOOK"] != "1" else { throw XCTSkip("reads the system tab bar") }
         var app = launchSignedIn(["-HQDebugResetTabs", "YES"])

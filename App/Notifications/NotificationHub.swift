@@ -47,23 +47,24 @@ import UIKit
     /// [tasks] A task's alert (`kind: "task"`, pushed or this phone's own due reminder): that task's sheet.
     var openTask: ((_ id: String, _ profile: String?) -> Void)? { didSet { deliverPending() } }
 
-    private var pending: (stored: String, profile: String?)?
-    private var pendingScoped: (accountId: String, stored: String, profile: String?)?
-    /// The push account of a tap that came before this phone knew whose gateway it is on (a cold launch): checked
-    /// once the owner is set, before the chat opens (UX study #262).
-    private var pendingAccount: String?
+    /// A cold launch has one navigation request, not a chat and a task that can replay
+    /// in handler-installation order. Carry the push owner until the gateway is known.
+    private enum PendingTap {
+        case chat(String, String?, String?)
+        case task(String, String?, String?)
+        case scopedChat(String, String, String?)
+    }
+    private var pending: PendingTap?
     private var pendingOther: (account: String, chat: (stored: String, profile: String?)?)?
     private var pendingAnswer: (request: String, approve: Bool)?
     private var pendingDraft: String?
-    private var pendingTask: (id: String, profile: String?)?
-    /// Push account tag of a task alert tapped during cold launch before `PushRegistrar.shared.owner` was set.
-    private var pendingTaskAccount: String?
     private(set) var epoch = 0
     private var seen = Set<String>()
     private var order: [String] = []
     /// The chat on screen (nil on a list), by runtime id and by stored id.
     var viewing: String?
     var viewingStored: String?
+    private weak var directoryClient: (any GatewayClient)?
     private var directory: [String: Entry] = [:]
     private var directoryOrder: [String] = []
     private var badge = NotificationBadge()
@@ -105,32 +106,27 @@ import UIKit
     static let taskPushed = Notification.Name("hq.tasks.pushed")
 
     private func deliverPending() {
-        if let pending, let openChat {
-            self.pending = nil
-            let account = pendingAccount
-            pendingAccount = nil
-            // UX study #262: a cold launch's tap is checked now that the owner is known.
-            if let account, let owner = PushRegistrar.shared.owner, account != owner {
-                AppLog.note("notify", "alert from another gateway (launch)")
-                pendingOther = (account, pending)
-            } else {
-                openChat(pending.stored, pending.profile)
+        switch pending {
+        case let .chat(stored, profile, account):
+            if let openChat {
+                pending = nil
+                if let account, let owner = PushRegistrar.shared.owner, account != owner {
+                    pendingOther = (account, (stored, profile))
+                } else { openChat(stored, profile) }
             }
-        }
-        if let pendingTask, let openTask {
-            self.pendingTask = nil
-            let account = pendingTaskAccount
-            pendingTaskAccount = nil
-            if let account, let owner = PushRegistrar.shared.owner, account != owner {
-                AppLog.note("notify", "task alert from another gateway (launch)")
-                pendingOther = (account, nil)
-            } else {
-                openTask(pendingTask.id, pendingTask.profile)
+        case let .task(id, profile, account):
+            if let openTask {
+                pending = nil
+                if let account, let owner = PushRegistrar.shared.owner, account != owner {
+                    pendingOther = (account, nil)
+                } else { openTask(id, profile) }
             }
-        }
-        if let pendingScoped, let openScopedChat {
-            self.pendingScoped = nil
-            openScopedChat(pendingScoped.accountId, pendingScoped.stored, pendingScoped.profile)
+        case let .scopedChat(accountId, stored, profile):
+            if let openScopedChat {
+                pending = nil
+                openScopedChat(accountId, stored, profile)
+            }
+        case nil: break
         }
         if let pendingAnswer, let answerLocal {
             self.pendingAnswer = nil
@@ -142,6 +138,13 @@ import UIKit
 
     // MARK: Directory
 
+    func bindDirectory(to client: any GatewayClient) {
+        guard directoryClient !== client else { return }
+        directoryClient = client
+        directory.removeAll()
+        directoryOrder.removeAll()
+    }
+
     func label(runtime: String?, entry: Entry) {
         for key in [runtime, entry.stored].compactMap({ $0 }) where NotificationRules.valid(key) {
             if directory[key] == entry { continue }
@@ -152,7 +155,11 @@ import UIKit
         while directoryOrder.count > 512 { directory[directoryOrder.removeFirst()] = nil }
     }
 
-    func entry(_ session: String) -> Entry? { directory[session] }
+    func entry(_ session: String, profile: String? = nil, stored: String? = nil) -> Entry? {
+        guard let entry = directory[session], profile == nil || entry.profile == profile,
+              stored == nil || entry.stored == stored else { return nil }
+        return entry
+    }
 
     private static let savedFacesKey = "hqn.pushFaces.signatures"
     private var persistsFaceSignatures = false
@@ -409,7 +416,7 @@ import UIKit
         }
         var final: UNNotificationContent = content
         let resolvedFace: BotFaces.Face? = entry.flatMap { e in
-            if let aid = e.accountId, let scoped = scopedFace?(aid, e.profile) { return scoped }
+            if let aid = e.accountId { return scopedFace?(aid, e.profile) }
             return face?(e.profile)
         }
         let png = resolvedFace.flatMap { Self.roundPNG($0.image) }   // [intents] made once: the alert's and the donation's
@@ -435,26 +442,33 @@ import UIKit
         guard NotificationPrefs.banners(), let window = window?() else { return }
         // The same words the system's banner would carry: the reply as plain text (masked, clipped) and the chat's title.
         let copy = NotificationText.notification(kind: "message.complete", who: entry.who, text: body)
-        let resolvedFace = entry.accountId.flatMap { scopedFace?($0, entry.profile) } ?? face?(entry.profile)
+        let resolvedFace = entry.accountId == nil ? face?(entry.profile) : entry.accountId.flatMap { scopedFace?($0, entry.profile) }
         let alert = PeekAlert(name: name.isEmpty ? "New reply" : name, body: body.isEmpty ? "" : copy.body, chat: copy.subtitle,
                               session: entry.stored, profile: entry.profile, accountId: entry.accountId, face: resolvedFace)
         PresenceNotice.shared.dismiss(up: true)   // [presence] one banner at the banner spot: the newer one wins
-        ReplyPeek.shared.show(alert, in: window) { [weak self] alert in
-            if let aid = alert.accountId {
-                self?.openScoped(accountId: aid, stored: alert.session, profile: alert.profile)
+        showRoutePeek(alert, in: window)
+        AppLog.note("notify", "peek")
+    }
+
+    private func showRoutePeek(_ alert: PeekAlert, in window: UIWindow) {
+        let client = directoryClient
+        ReplyPeek.shared.show(alert, in: window) { [weak self, weak client] alert in
+            guard let self, let client, self.directoryClient === client else { return }
+            if let accountId = alert.accountId {
+                self.openScoped(accountId: accountId, stored: alert.session, profile: alert.profile)
             } else {
-                self?.open(alert.session, profile: alert.profile)
+                self.open(alert.session, profile: alert.profile)
             }
         }
-        AppLog.note("notify", "peek")
     }
 
     // MARK: Sign-out
 
     func clear() {
         epoch += 1
+        directoryClient = nil
         seen.removeAll(); order.removeAll(); directory.removeAll(); directoryOrder.removeAll(); savedFaces.removeAll()
-        badge = NotificationBadge(); badgeCount = 0; pending = nil; pendingScoped = nil; pendingAccount = nil; pendingAnswer = nil; pendingOther = nil; pendingDraft = nil; pendingTask = nil; pendingTaskAccount = nil; viewing = nil; viewingStored = nil
+        badge = NotificationBadge(); badgeCount = 0; pending = nil; pendingAnswer = nil; pendingOther = nil; pendingDraft = nil; viewing = nil; viewingStored = nil
         ReplyPeek.shared.dismiss(up: true)
         INInteraction.deleteAll { _ in }
         let center = UNUserNotificationCenter.current()
@@ -547,10 +561,16 @@ import UIKit
             kind = info["kind"] as? String ?? ""
             muteKind = kind
         }
+        if let owner = NotificationRules.account(info), owner != PushRegistrar.shared.owner {
+            return [.banner, .list, .sound, .badge]
+        }
         let target = NotificationRules.target(info)
         let session = target?.session ?? ""
+        // Only local notifications carry a trusted gateway id. Remote taps use the push owner check.
+        let gatewayAccountId = notification.request.trigger is UNPushNotificationTrigger || info["dispatch"] != nil
+            ? nil : (info["gatewayAccountId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Per-bot Mute: a muted bot's finished reply shows nothing while the app is open (the extension already made it quiet).
-        if let profile = target?.profile ?? directory[session]?.profile, !BotMuteCenter.shared.allows(kind: muteKind, profile: profile) {
+        if let profile = target?.profile ?? (gatewayAccountId == nil ? directory[session]?.profile : nil), !BotMuteCenter.shared.allows(kind: muteKind, profile: profile) {
             AppLog.trace("notify", "incoming \(kind) \(AppLog.tag(session)) presented as nothing: bot muted")
             return []
         }
@@ -564,7 +584,6 @@ import UIKit
         // here only while the app is on screen.
         // [viewing] 2026-11-19: UIKit's state stays "active" on the Mac with another app in front (measured), so the
         // Mac's own frontmost state is asked; a covered window showed nothing for its chat's replies.
-        let gatewayAccountId = (info["gatewayAccountId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let looking = !DeviceWord.isMac || ViewingBeat.inFront
         // [all-gateways] A secondary gateway's alert never matches the primary gateway's currently viewed chat.
         if gatewayAccountId == nil {
@@ -584,23 +603,17 @@ import UIKit
         // While the app is on screen another chat's finished reply is the app's own notice (the peek): iOS's banner
         // would cover the chat's title. The sound and Notification Center stay; approvals keep the banner.
         if kind == "message.complete", looking, NotificationPrefs.banners(), let target, let window = window?() {
-            let entry = gatewayAccountId == nil ? directory[target.session] : nil
+            let entry = gatewayAccountId == nil ? self.entry(target.session, profile: target.profile, stored: target.session) : nil
             let name = entry?.who.sender.isEmpty == false ? entry!.who.sender : content.title
             let profile = target.profile ?? entry?.profile
             let resolvedFace: BotFaces.Face? = profile.flatMap { p in
-                if let gatewayAccountId, let scoped = scopedFace?(gatewayAccountId, p) { return scoped }
+                if let gatewayAccountId { return scopedFace?(gatewayAccountId, p) }
                 return face?(p)
             }
             let alert = PeekAlert(name: name, body: content.body, chat: content.subtitle, session: target.session, profile: profile,
                                   accountId: gatewayAccountId, face: resolvedFace)
             PresenceNotice.shared.dismiss(up: true)   // [presence] one banner at the banner spot
-            ReplyPeek.shared.show(alert, in: window) { [weak self] alert in
-                if let aid = alert.accountId {
-                    self?.openScoped(accountId: aid, stored: alert.session, profile: alert.profile)
-                } else {
-                    self?.open(alert.session, profile: alert.profile)
-                }
-            }
+            showRoutePeek(alert, in: window)
             AppLog.note("notify", "peek")
             return [.list, .sound, .badge]
         }
@@ -647,7 +660,7 @@ import UIKit
             // UX study #260: a follow-up about this answer names the bot and the command the alert showed.
             let shown = response.notification.request.content
             let session = remote["session"] as? String ?? "", profile = remote["profile"] as? String ?? ""
-            let known = directory[session]?.who.sender ?? ""
+            let known = self.entry(session, profile: profile, stored: session)?.who.sender ?? ""
             let about = PushRegistrar.About(who: known.isEmpty && delivered["seal"] == nil ? shown.title : known,
                                             command: NotificationText.shownCommand(shown.body), profile: profile)
             if action == "approve", !PushPolicy.mayAnswer(action, delivered: delivered) {
@@ -661,7 +674,8 @@ import UIKit
         // doesn't have; it says where it came from instead.
         let target = NotificationRules.target(info)
         // [all-gateways] A local alert from a pooled secondary gateway routes straight to that gateway + chat.
-        if let gatewayAccountId = info["gatewayAccountId"] as? String, !gatewayAccountId.isEmpty, let target {
+        if !(response.notification.request.trigger is UNPushNotificationTrigger), remote == nil,
+           let gatewayAccountId = info["gatewayAccountId"] as? String, !gatewayAccountId.isEmpty, let target {
             openScoped(accountId: gatewayAccountId, stored: target.session, profile: target.profile)
             return
         }
@@ -689,11 +703,8 @@ import UIKit
         if taskInfo["kind"] as? String == "task", let id = (taskInfo["task_id"] as? String) ?? (taskInfo["request"] as? String), !id.isEmpty {
             let profile = taskInfo["profile"] as? String
             AppLog.note("notify", "response task")
-            if let openTask { openTask(id, profile) }
-            else {
-                pendingTask = (id, profile)
-                pendingTaskAccount = PushRegistrar.shared.owner == nil ? account : nil
-            }
+            pending = .task(id, profile, account)
+            deliverPending()
             return
         }
         // No owner yet (a cold launch): the account goes with the waiting tap and is checked when the app is up.
@@ -703,12 +714,13 @@ import UIKit
     func open(_ stored: String, profile: String?) { open(stored, profile: profile, account: nil) }
 
     func openScoped(accountId: String, stored: String, profile: String?) {
-        if let openScopedChat { openScopedChat(accountId, stored, profile) }
-        else { pendingScoped = (accountId, stored, profile) }
+        pending = .scopedChat(accountId, stored, profile)
+        deliverPending()
     }
 
     private func open(_ stored: String, profile: String?, account: String?) {
-        if let openChat { openChat(stored, profile) } else { pending = (stored, profile); pendingAccount = account }
+        pending = .chat(stored, profile, account)
+        deliverPending()
     }
 
     /// A link or tap that arrived before the app was up.
@@ -717,8 +729,7 @@ import UIKit
     #if DEBUG
     /// A task's alert tapped before the app was up (AlertDebugHooks): kept, as `respond` keeps one.
     func queueTask(_ id: String, profile: String?, account: String? = nil) {
-        pendingTask = (id, profile)
-        pendingTaskAccount = account
+        pending = .task(id, profile, account)
     }
     #endif
 }

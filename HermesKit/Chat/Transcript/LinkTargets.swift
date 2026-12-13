@@ -9,7 +9,7 @@ nonisolated enum LinkTarget: Equatable, Sendable {
     case page(URL)
     /// mailto:, tel:, sms:, facetime: — the system's own app.
     case system(URL)
-    /// A `file://` link: a file on the gateway computer, by its path. It opens in the app's own viewer (a page runs
+    /// A file or sandbox link names a path on the gateway. It opens in the app's own viewer (a page runs
     /// live there) and never in a browser, whichever one links are set to open in (`LinkRoute`).
     case file(String)
     /// A page on the gateway computer itself (localhost, 127.0.0.0/8, ::1, 0.0.0.0).
@@ -54,6 +54,7 @@ nonisolated enum LinkTargets {
             return isLoopback(host: host) ? .loopback : .page(url)
         case "mailto", "tel", "sms", "facetime", "facetime-audio": return .system(url)
         case "file": return filePath(url).map(LinkTarget.file) ?? .refused
+        case "sandbox": return SandboxFileLink.path(url.absoluteString).map(LinkTarget.file) ?? .refused
         default: return .refused
         }
     }
@@ -71,6 +72,27 @@ nonisolated enum LinkTargets {
     }
 
     private static let windowsDrive = TRx(#"^[A-Za-z]:[\\/]"#)
+}
+
+/// A model can wrap its output path in sandbox:/… or sandbox:///…. This is a gateway
+/// path, never a file on this device. Check the original spelling before URL normalization.
+nonisolated enum SandboxFileLink {
+    static func matches(_ value: String) -> Bool {
+        value.prefix(8).lowercased() == "sandbox:"
+    }
+
+    static func path(_ value: String) -> String? {
+        guard matches(value), value.utf8.count <= 4096 else { return nil }
+        var raw = value.dropFirst(8)
+        if raw.hasPrefix("///") { raw = raw.dropFirst(2) }
+        guard raw.hasPrefix("/"), !raw.hasPrefix("//"), !raw.contains("?"), !raw.contains("#"),
+              !raw.lowercased().contains("%2f"), let path = raw.removingPercentEncoding,
+              !path.contains("\\"), !path.contains(":"),
+              path.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        return path
+    }
 }
 
 /// A file path a bot names in inline code (`/Users/me/.hermes/profiles/otto/research/report.md`): a link in its reply

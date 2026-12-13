@@ -228,6 +228,15 @@ import Foundation
             + "Read the scan before deciding whether to trust the author."
     }
 
+    /// True when `plugins.manage install` threw RPC 5026 because Hermes's security scanner returned a `CAUTION`
+    /// advisory (never a hard-blocked `DANGEROUS` verdict).
+    nonisolated static func isCautionScanBlock(_ error: Error) -> Bool {
+        guard let rpc = error as? RPCError, rpc.code == 5026 else { return false }
+        let lower = rpc.message.lowercased()
+        guard !lower.contains("dangerous") else { return false }
+        return lower.contains("caution verdict") || lower.contains("verdict: caution")
+    }
+
     // MARK: Connectors
 
     func mcpServers(_ profile: String) async throws -> [McpServer] {

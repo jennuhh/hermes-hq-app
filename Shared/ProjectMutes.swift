@@ -81,33 +81,64 @@ nonisolated enum ProjectMutes {
     static func stored() -> Levels { decode(ProjectMuteKeychain.read()) }
 }
 
-/// The list in the Keychain group the app and its notification extension share, beside the bot mutes.
+/// The list in the dedicated `.push` Keychain group shared by the app and its notification extension.
 nonisolated enum ProjectMuteKeychain {
     static let service = "ai.hermes.hq.project-mutes"
     static let account = "levels"
-    private static var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private static func item(group: String? = KeychainGroups.group(for: .push)) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]
+        if let group { q[kSecAttrAccessGroup as String] = group }
+        return q
     }
 
     static func read() -> Data? {
-        var query = item
+        var query = item()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
+            return data
+        }
+        guard let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) else { return nil }
+        var legacyQuery = item(group: legacy)
+        legacyQuery[kSecReturnData as String] = true
+        legacyQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        var legacyOut: CFTypeRef?
+        guard SecItemCopyMatching(legacyQuery as CFDictionary, &legacyOut) == errSecSuccess,
+              let data = legacyOut as? Data else { return nil }
+        var add = item()
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(add as CFDictionary, nil)
+        if added == errSecSuccess || added == errSecDuplicateItem {
+            SecItemDelete(item(group: legacy) as CFDictionary)
+        }
+        return data
     }
 
     /// Replaces the list (nil or empty data removes it). Returns whether the Keychain holds what was asked.
     @discardableResult static func write(_ data: Data?) -> Bool {
+        let target = item()
         guard let data, !data.isEmpty else {
-            let status = SecItemDelete(item as CFDictionary)
+            let status = SecItemDelete(target as CFDictionary)
+            if let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) {
+                SecItemDelete(item(group: legacy) as CFDictionary)
+            }
             return status == errSecSuccess || status == errSecItemNotFound
         }
-        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess { return true }
-        var add = item
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let saved: Bool
+        if SecItemUpdate(target as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess {
+            saved = true
+        } else {
+            var add = target
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            saved = SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        }
+        if saved, let legacy = KeychainGroups.legacyAppGroup(migratingTo: .push) {
+            SecItemDelete(item(group: legacy) as CFDictionary)
+        }
+        return saved
     }
 }

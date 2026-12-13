@@ -7,6 +7,73 @@ import UIKit
 // reloadInputViews, and the composer's frame is untouched (the panel overlays the transcript). What it shows is
 // `ComposerDrawerModel`'s; this file draws it and runs the calls.
 
+/// loadCommandsCatalog can fall back to another runtime on the same profile, even
+/// after a denial. Reuse only reads verified against this chat and its current access.
+@MainActor struct CommandScope: Equatable {
+    let account, profile: String
+    let runtime, stored, folder: String?
+    let bot, readOnly: Bool
+    let gateway: ObjectIdentifier?
+    let capabilities: GatewayCapabilities
+
+    init(_ live: LiveChatSession) {
+        account = live.account.id
+        profile = live.profile
+        runtime = live.runtimeSessionId
+        stored = live.account.isOpenClaw ? live.readSessionId : live.storedSessionId
+        folder = live.completionFolder
+        bot = live.isBotChat
+        readOnly = MorePages.context?.readOnly ?? false
+        gateway = MorePages.context.map { ObjectIdentifier($0.client) }
+        capabilities = live.client.capabilities
+    }
+
+    private final class Proof {
+        let scope: CommandScope
+        let revision: CommandRevision?
+        init(_ scope: CommandScope, _ revision: CommandRevision?) {
+            self.scope = scope
+            self.revision = revision
+        }
+    }
+    private static let verified = NSMapTable<LiveChatSession, Proof>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
+    func cached(_ live: LiveChatSession) -> CommandsCatalog? {
+        guard let proof = Self.verified.object(forKey: live), proof.scope == self,
+              let cached = CommandsCatalogCache.shared.fresh(live.commandsCatalogKey),
+              proof.revision == CommandRevision(cached) else { return nil }
+        return cached
+    }
+
+    static func revoke(_ live: LiveChatSession) {
+        // A tombstone also invalidates reads that started with no cached value.
+        verified.setObject(Proof(CommandScope(live), nil), forKey: live)
+    }
+
+    func load(_ live: LiveChatSession, fresh: Bool) async throws -> CommandsCatalog {
+        guard self == CommandScope(live), !Task.isCancelled,
+              MorePages.context.map({ $0.account.id == account }) ?? true else { throw CancellationError() }
+        if !fresh, let catalog = cached(live) { return catalog }
+        let key = live.commandsCatalogKey
+        let prior = Self.verified.object(forKey: live)
+        do {
+            let catalog = try await live.requestCommandsCatalog()
+            guard !Task.isCancelled, self == CommandScope(live) else { throw CancellationError() }
+            guard prior === Self.verified.object(forKey: live) else {
+                if let newer = cached(live) { return newer }
+                throw CancellationError()
+            }
+            CommandsCatalogCache.shared.store(catalog, for: key, profile: profile)
+            Self.verified.setObject(Proof(self, CommandRevision(catalog)), forKey: live)
+            return catalog
+        } catch {
+            if !Task.isCancelled, self == CommandScope(live), prior === Self.verified.object(forKey: live),
+               error is RPCError || error is HTTPError { Self.revoke(live) }
+            throw error
+        }
+    }
+}
+
 /// What the drawer needs from its chat screen.
 @MainActor struct ComposerDrawerHost {
     /// The commands catalog (cached for 1 h by the chat), and the newest one this profile has seen.
@@ -18,6 +85,7 @@ import UIKit
     var isBotChat: () -> Bool
     /// This chat's bot (its profile; "" for the main bot).
     var ownProfile: () -> String
+    var permissionRevision: () -> Int = { 0 }
     /// The Bots list (profile, display name, head record).
     var bots: () -> [(bot: ComposerDrawerModel.BotEntry, head: JSONValue?)]
     /// This bot's recent chats for "/resume <q>".
@@ -62,9 +130,29 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
     private var catalogTask: Task<Void, Never>?
     private var catalogRead = false
     private var catalogFailed = false
+    private var needsFreshCatalog = false
 
     // Gateway answers
-    private var gate = CompletionGate()
+    private struct Scope: Equatable {
+        var profile: String
+        var folder: String?
+        var bot, online, enabled: Bool
+        var permission: Int
+        var live: CommandScope?
+        var latest: CommandRevision?
+    }
+    private var scope: Scope?
+    private var currentScope: Scope {
+        let live = completing as? LiveChatSession
+        let access = live.map { CommandScope($0) }
+        let latest: CommandsCatalog?
+        if let live { latest = access?.cached(live) } else { latest = host.latestCatalog() }
+        return Scope(profile: host.ownProfile(), folder: completing.completionFolder, bot: host.isBotChat(),
+                     online: completing.completionsOnline, enabled: host.enabled(), permission: host.permissionRevision(),
+                     live: access, latest: latest.map(CommandRevision.init))
+    }
+    private var requestKey: String?
+    private var folderTask: Task<Void, Never>?
     private var memory = CompletionMemory()
     private var unsupported: Set<String> = []
     private var debounce: Task<Void, Never>?
@@ -84,7 +172,8 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
         panel.isHidden = true
         panel.table.dataSource = self
         panel.table.delegate = self
-        catalog = host.latestCatalog()
+        scope = currentScope
+        catalog = scope?.latest?.value
         let field = composer.textView as? ComposerTextView
         field?.drawerOpen = { [weak self] in self?.isOpen ?? false }
         field?.onDrawerKey = { [weak self] key in self?.key(key) }
@@ -138,7 +227,7 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
     private func refreshFromInput() {
         guard let composer else { return }
         let key = InputKey(text: composer.text, caret: composer.textView.selectedRange, enabled: host.enabled(), closedFor: closedFor)
-        guard key != lastInput else { return }
+        guard key != lastInput || (mode.isOpen && scope != currentScope) else { return }
         refresh()
     }
 
@@ -153,8 +242,33 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
         if host.enabled(), closedFor == nil, caret.length == 0 {
             next = ComposerDrawerModel.mode(text: text, caret: caret.location)
         }
-        // A command or skill drawer that opens again after the catalog failed tries it again.
-        if catalogFailed, Self.wantsCatalog(next), !Self.wantsCatalog(mode) { catalogFailed = false }
+        // Reopening revalidates the same-scope preview once, not on each keystroke.
+        if Self.wantsCatalog(next), !Self.wantsCatalog(mode) {
+            catalogFailed = false
+            if completing.completionsOnline, catalog != nil {
+                needsFreshCatalog = true
+                catalogRead = false
+            }
+        }
+        if !next.isOpen, !mode.isOpen { return }
+        let current = currentScope
+        if scope != current {
+            var prior = scope
+            prior?.latest = current.latest
+            scope = current
+            catalogTask?.cancel()
+            catalogTask = nil
+            catalog = prior == current ? current.latest?.value : nil
+            catalogRead = false
+            catalogFailed = false
+            needsFreshCatalog = prior != current || current.latest == nil
+            unsupported.removeAll()
+            folderTask?.cancel()
+            folderChecks.removeAll()
+            memory = CompletionMemory()
+            debounce?.cancel()
+            requestKey = nil
+        }
         mode = next
         wantRemote()
         show(content())
@@ -177,7 +291,7 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
             return "slash|" + text
         case .at(let word, _):
             guard !word.isEmpty else { return nil }
-            if ComposerDrawerModel.isFolderQuery(word), folderMissing(for: word) { return nil }
+            if (completing.completionFolder != nil || ComposerDrawerModel.isFolderQuery(word)), folderMissing(for: word) { return nil }
             return "path|@" + word
         case .skill, .closed:
             return nil
@@ -189,42 +303,54 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
     private func wantRemote() {
         let key = remoteKey
         let usable = key.map { !unsupported.contains(method($0)) && completing.completionsOnline } ?? false
-        gate.want(usable ? key : nil)
+        if usable, key == requestKey { return }
         debounce?.cancel()
-        guard usable, let key, memory.wantsAsk(key) else { return }
-        debounce = Task { [weak self] in
-            try? await Task.sleep(for: Self.debounceDelay)
-            guard !Task.isCancelled else { return }
-            self?.pump()
+        requestKey = nil
+        guard usable, let key, memory.wantsAsk(key, revalidate: true) else { return }
+        requestKey = key
+        let method = method(key)
+        let query = String(key.drop(while: { $0 != "|" }).dropFirst())
+        debounce = Task { [weak self, completing, scope] in
+            do {
+                try await Task.sleep(for: Self.debounceDelay)
+                guard !Task.isCancelled else { return }
+                guard self?.currentScope == scope else { self?.refresh(); return }
+                let answer = method == "complete.slash" ? try await completing.completeSlash(query) : try await completing.completePath(query)
+                guard !Task.isCancelled, let self else { return }
+                guard self.currentScope == scope else { self.refresh(); return }
+                self.memory.remember(key, answer)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                guard self.currentScope == scope else { self.refresh(); return }
+                self.failed(key, method: method, error: error)
+            }
+            self?.requestKey = nil
+            if let self { self.show(self.content()) }
         }
     }
 
-    /// Sends the wanted query when nothing is out (one call in flight).
-    private func pump() {
-        guard let key = gate.next(skip: { [memory] in !memory.wantsAsk($0) }) else { return }
-        let method = method(key)
-        let query = String(key.drop(while: { $0 != "|" }).dropFirst())
-        Task { [weak self, completing] in
-            var answer: ComposerDrawerModel.Answer?
-            var failure: Error?
-            do {
-                answer = method == "complete.slash" ? try await completing.completeSlash(query) : try await completing.completePath(query)
-            } catch {
-                failure = error
-            }
-            guard let self else { return }
-            let current = self.gate.finished(key)
-            if let answer {
-                self.memory.remember(key, answer)
-            } else if let failure {
-                self.failed(key, method: method, error: failure)
-            }
-            if current { self.show(self.content()) }
-            self.pump()
-        }
+    private func revokeSuggestions() {
+        if let live = completing as? LiveChatSession { CommandScope.revoke(live) }
+        catalogTask?.cancel()
+        catalogTask = nil
+        catalog = nil
+        catalogRead = false
+        catalogFailed = true
+        needsFreshCatalog = true
+        memory = CompletionMemory()
+        debounce?.cancel()
+        requestKey = nil
+        scope = currentScope
     }
 
     private func failed(_ key: String, method: String, error: Error) {
+        if error is RPCError || error is HTTPError {
+            if method == "complete.path" { memory.discardPaths() }
+            else { memory.discardSlash() }
+            if (error as? RPCError)?.code != -32601 {
+                revokeSuggestions()
+            }
+        }
         if let rpc = error as? RPCError, rpc.code == -32601 {
             unsupported.insert(method)   // an older gateway: local rows only from now on, never an error
         } else {
@@ -242,25 +368,50 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
 
     private func ensureCatalog(fresh: Bool = false) {
         guard !catalogRead, catalogTask == nil, !catalogFailed else { return }
-        let load = fresh ? host.loadFreshCatalog ?? host.loadCatalog : host.loadCatalog
-        catalogTask = Task { [weak self] in
-            guard let self else { return }
+        let bypass = fresh || needsFreshCatalog
+        let load = bypass ? host.loadFreshCatalog ?? host.loadCatalog : host.loadCatalog
+        let live = completing as? LiveChatSession
+        catalogTask = Task { [weak self, scope] in
             do {
-                let fresh = try await load()
-                self.catalog = fresh
-            } catch is CancellationError {
-            } catch {
-                AppLog.note("composer", "Commands didn’t load: \(error)")
-                // Not read: the next "/" asks again (a gateway that was briefly away left the drawer dead for the
-                // whole chat). Until then the drawer says it failed, or keeps the catalog it already had.
+                let value: CommandsCatalog
+                if let live, let access = scope?.live { value = try await access.load(live, fresh: bypass) }
+                else { value = try await load() }
+                guard !Task.isCancelled, let self else { return }
                 self.catalogTask = nil
+                let current = self.currentScope
+                var expected = scope
+                if current.latest == CommandRevision(value) { expected?.latest = current.latest }
+                guard expected == current else { self.refresh(); return }
+                let changed = self.catalog.map(CommandRevision.init) != CommandRevision(value)
+                self.catalog = value
+                self.catalogRead = true
+                self.needsFreshCatalog = false
+                if changed || self.scope != current {
+                    self.scope = current
+                    self.invalidateSlash()
+                    if Self.wantsCatalog(self.mode) { self.wantRemote() }
+                }
+                if self.mode.isOpen { self.show(self.content()) }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.catalogTask = nil
+                guard self.currentScope == scope else { self.refresh(); return }
                 self.catalogFailed = true
-                if self.catalog == nil, self.mode.isOpen { self.show(self.content()) }
-                return
+                if error is HTTPError || error is RPCError {
+                    self.catalog = nil
+                    self.needsFreshCatalog = true
+                    self.invalidateSlash()
+                }
+                if self.mode.isOpen { self.show(self.content()) }
             }
-            self.catalogRead = true
-            self.catalogTask = nil
-            if self.mode.isOpen { self.show(self.content()) }
+        }
+    }
+
+    private func invalidateSlash() {
+        memory.discardSlash()
+        if requestKey?.hasPrefix("slash|") == true {
+            debounce?.cancel()
+            requestKey = nil
         }
     }
 
@@ -271,13 +422,29 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
             return check.readable == false
         }
         folderChecks[folder] = (now, nil)
-        Task { [weak self, completing] in
+        folderTask?.cancel()
+        folderTask = Task { [weak self, completing, scope] in
             let readable = await completing.completionFolderReadable(folder)
-            guard let self else { return }
+            guard !Task.isCancelled, let self else { return }
+            guard self.currentScope == scope else { self.refresh(); return }
             self.folderChecks[folder] = (Date(), readable)
-            if !readable { self.refresh() }
+            if !readable { self.revokeSuggestions() }
+            self.refresh()
         }
         return false
+    }
+
+    private func suggestion(_ key: String) -> ComposerDrawerModel.Answer? {
+        guard scope == currentScope, !unsupported.contains(method(key)) else { return nil }
+        if key.hasPrefix("path|"), let folder = scope?.folder {
+            guard folderChecks[folder]?.readable == true else { return nil }
+        }
+        return memory.suggestion(key)
+    }
+
+    private func marked(_ rows: [ComposerDrawerModel.Section]?, _ answer: ComposerDrawerModel.Answer?) -> [ComposerDrawerModel.Section]? {
+        guard let rows, answer?.incomplete == true else { return rows }
+        return rows + ComposerDrawerModel.note("Cached suggestions · results may be incomplete")
     }
 
     private func content() -> [ComposerDrawerModel.Section]? {
@@ -286,24 +453,24 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
             return nil
         case .slash(let text):
             ensureCatalog()
-            let remote = remoteKey.flatMap { memory.answer($0) }
-            return ComposerDrawerModel.slashSections(text: text, catalog: catalog,
+            let remote = catalog == nil ? nil : remoteKey.flatMap { suggestion($0) }
+            return marked(ComposerDrawerModel.slashSections(text: text, catalog: catalog,
                                                      catalogLoading: catalog == nil && !catalogFailed, catalogFailed: catalogFailed,
                                                      isBotChat: host.isBotChat(),
                                                      remote: remote, recent: host.recentChats(), favorites: host.favoriteCommands(),
-                                                     starredOnce: DeviceWord.isMac)   // [Mac UI check 2026-11-13] V22
+                                                     starredOnce: DeviceWord.isMac), remote)   // [Mac UI check 2026-11-13] V22
         case .skill(let word, let range):
             ensureCatalog()
             return ComposerDrawerModel.skillSections(word: word, range: range, catalog: catalog, isBotChat: host.isBotChat())
         case .at(let word, let range):
             let key = remoteKey
-            let remote = key.flatMap { memory.answer($0) }
+            let remote = key.flatMap { suggestion($0) }
             let failed = key.map { (remote == nil && memory.failed($0)) || unsupported.contains(method($0)) } ?? false
             let offline = !completing.completionsOnline
             let missing = ComposerDrawerModel.isFolderQuery(word) && folderMissing(for: word)
-            return ComposerDrawerModel.atSections(word: word, range: range, bots: host.bots().map(\.bot), own: host.ownProfile(),
+            return marked(ComposerDrawerModel.atSections(word: word, range: range, bots: host.bots().map(\.bot), own: host.ownProfile(),
                                                   remote: remote, waiting: key != nil, failed: failed || offline,
-                                                  folderMissing: missing, previous: isOpen ? sections : nil)
+                                                  folderMissing: missing, previous: nil), remote)
         }
     }
 
@@ -444,6 +611,10 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
 
     private func pick(_ row: ComposerDrawerModel.Row) {
         guard row.tappable, let composer else { return }
+        guard currentScope == scope else { refresh(); return }
+        if case .slash = mode, content()?.flatMap(\.rows).contains(row) != true { refresh(); return }
+        if case .at = mode, row.id.hasPrefix("item."),
+           remoteKey.flatMap({ suggestion($0) }) == nil { refresh(); return }
         Haptics.play(.selection)
         highlighted = nil
         switch row.action {
@@ -482,6 +653,7 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
             catalog = nil
             catalogRead = false
             catalogFailed = false
+            invalidateSlash()
             ensureCatalog(fresh: true)
             show(content())
         case .none:
@@ -547,7 +719,8 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
         let favorited = host.favoriteCommands().map(SlashCatalog.normalize).contains(command)
         let wording = ComposerDrawerModel.favoriteAction(favorited: favorited)
         let id = sections[indexPath.section].rows[indexPath.row].id
-        return (command, wording.title, wording.image, wording.short, { [weak self] in
+        return (command, wording.title, wording.image, wording.short, { [weak self, scope] in
+            guard self?.currentScope == scope else { self?.refresh(); return }
             toggle(command)
             AppLog.trace("composer", "drawer: \(command) \(favorited ? "unstarred" : "starred")")
             Haptics.play(.selection)

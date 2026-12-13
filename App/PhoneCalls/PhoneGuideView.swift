@@ -12,7 +12,7 @@ struct PhoneGuideView: View {
                 guideStep(
                     number: "1",
                     title: "Add credit & get a samplehost number",
-                    detail: "In portal.samplehost.com, add a few dollars of credit under Billing and buy an active voice number under Numbers › Buy Numbers."
+                    detail: "Open the samplehost portal, check your available credit under Billing and get an active voice number under Numbers › Buy Numbers."
                 )
                 guideStep(
                     number: "2",
@@ -22,13 +22,16 @@ struct PhoneGuideView: View {
                 guideStep(
                     number: "3",
                     title: "Create your Voice API connection & AI Assistant",
-                    detail: "Use Create Voice Connection and Create Assistant right in HQ. One tap configures an Outbound Voice Profile, a Voice API (Call Control) application, your number assignment, and a tuned voice assistant."
+                    detail: "Choose your number, a Voice API connection and an assistant, then save. If you need a connection or assistant, HQ can create them here. Linking the number can change incoming call routing."
                 )
                 guideStep(
                     number: "4",
                     title: "Run Check my setup",
-                    detail: "Tap Check my setup in Phone Calls (Beta) to confirm your key, number, Voice API connection, outbound profile, assistant, and balance all pass."
+                    detail: "Check My Setup reads your samplehost account without placing a call. Use Refresh from samplehost after making changes in the portal."
                 )
+                Link(destination: URL(string: "https://portal.samplehost.invalid/")!) {
+                    Label("Open samplehost Portal", systemImage: "arrow.up.right.square")
+                }
             } header: {
                 Text("Quick Setup")
             }
@@ -42,18 +45,18 @@ struct PhoneGuideView: View {
                 guideRow(
                     symbol: "phone.fill",
                     title: "Start a Call Manually",
-                    detail: "Open any chat, tap ⋯ (More) › Phone Call, pick Someone else or Myself, enter the phone number and purpose, then tap Review call to check the exact opening line before dialing."
+                    detail: "In a chat, choose ⋯ › Phone Call. Enter the number and purpose, then review the opening line, recording and sharing before placing the call. samplehost bills your calls."
                 )
                 guideRow(
                     symbol: "bubble.left.and.exclamationmark.bubble.right.fill",
                     title: "Follow & steer live",
-                    detail: "Watch the live transcript as they speak (a few seconds behind while samplehost streams batches). If the assistant needs a decision only you have, an orange Waiting on you card appears with tap-to-answer choices. You can also type into Tell the assistant… at any point to guide it mid-call."
+                    detail: "Keep HQ open to see questions and send instructions. The transcript arrives in batches and can lag. Closing the call screen leaves the call running. Tap the call notice in chat to return."
                 )
                 guideRow(
                     symbol: "text.Append",
                     symbolFallback: "doc.text",
                     title: "Automatic Chat Summary",
-                    detail: "When the call ends, HQ posts a summary card, any questions you answered, and the transcript back into the chat so your bot knows what happened."
+                    detail: "If sharing is on, HQ sends the outcome, answers and transcript to the original chat. If that chat is closed, the result waits until you open it. Manage this in Phone Calls settings."
                 )
             } header: {
                 Text("How to use Phone Calls")
@@ -63,10 +66,10 @@ struct PhoneGuideView: View {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Use Voice API (Call Control), not TeXML")
                         .font(Font.hq(.subheadline, weight: .semibold))
-                    Text("When an AI Assistant turns on telephony in samplehost, samplehost automatically creates a TeXML Application for it. Outbound calls from HQ use samplehost's Voice API (POST /v2/calls), which rejects TeXML and SIP connections with “connection_id (Call Control App ID) is either invalid or does not exist.”")
+                    Text("Choose a Voice API application with an HTTPS webhook and an enabled outbound profile. The TeXML application samplehost creates for an assistant can’t place these outbound calls.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                    Text("Use Create Voice Connection in Settings › Voice & Calls › Phone Calls (Beta) so HQ sets up a real Voice API application and links your number to it. If you create one manually in the samplehost portal, go to Voice › Programmable Voice › Voice API Applications (not TeXML), attach an enabled Outbound Voice Profile allowing your country, assign your phone number to it, and set an https:// webhook URL.")
+                    Text("If the portal needs a webhook, use the no-server address below when accepted. Only enter a live address you control. samplehost sends call details there.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                 }
@@ -92,19 +95,16 @@ struct PhoneGuideView: View {
                 }
                 .accessibilityIdentifier("phone.guide.copy-webhook")
             } header: {
-                Text("Troubleshooting connection_id & TeXML errors")
+                Text("Voice Connection Troubleshooting")
             } footer: {
                 Text("HQ reads call status, events, and transcripts directly from samplehost with your API key, so no webhook server is needed.")
             }
 
             Section {
                 VStack(alignment: .leading, spacing: dp(6)) {
-                    Text("Why a new samplehost account may only call your Verified Number")
+                    Text("If you can only call verified numbers")
                         .font(Font.hq(.subheadline, weight: .semibold))
-                    Text("Brand-new samplehost accounts start at Level 1 verification. At Level 1, samplehost often restricts outbound calls to numbers you have verified under Verified Numbers in the samplehost portal, caps hourly call volume, or plays a brief automated-call notice.")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                    Text("To call businesses and other people freely, complete Level 2 verification in the samplehost portal and make sure your Outbound Voice Profile lists the destination country (such as US).")
+                    Text("Check your account verification, available credit and the destination countries allowed by your outbound voice profile. Your number’s country may differ from the country you’re calling.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                 }

@@ -86,7 +86,9 @@ public sealed partial class ChatSession
                     }
                 }
             }
-            if (snapshot.Get("queued") is JsonObject queuedTurn && queuedTurn.Text("user") is { } queued)
+            // Authority admissions already supply their own input IDs, presentation and automation flags.
+            if (!(_client.Rpc.SessionAuthority && snapshot.Arr("pending") is { Count: > 0 })
+                && snapshot.Get("queued") is JsonObject queuedTurn && queuedTurn.Text("user") is { } queued)
             {
                 var key = DisplayKey(queued);
                 if (!_t.Messages.TakeLast(3).Any(m => m.Role == Role.User && IsPrompt(m, key)))

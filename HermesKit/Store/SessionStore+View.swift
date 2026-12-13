@@ -5,7 +5,7 @@
 import Foundation
 
 extension SessionStore {
-    /// `recents_limit` of a full read: 50, and 300 while a filter narrows the list (`V/store/layout.ts:41,45`).
+    /// `recents_limit` of a full read: 50, and 300 while a filter or a bot's drawer narrows the list.
     static let recentsLimit = 50
     static let deepRecentsLimit = 300
     /// [perf-returns] The short top page a reconnect reads instead of the full list (docs/spec/3x-sessions.md §11.5):
@@ -21,7 +21,11 @@ extension SessionStore {
     /// chip's bot; when set, only that bot's projects (a tester 2026-11-03: other bots' projects narrow nothing there).
     func projectEntries(order: [String] = [], bot: String? = nil) -> [SessionProjectEntry] {
         guard let bot else { return SessionProjects.menuEntries(projectsByProfile, order: order) }
-        return SessionProjects.menuEntries(projectsByProfile[bot].map { [bot: $0] } ?? [:], order: order)
+        guard let owned = projectsByProfile[bot], !owned.isEmpty else { return [] }
+        let keys = Set(owned.map { SessionProjects.key($0, profile: bot) })
+        // Compute duplicate-name hints against the whole account before narrowing to this bot.
+        let all = SessionProjects.menuEntries(projectsByProfile, order: [bot] + order.filter { $0 != bot })
+        return all.filter { $0.key == SessionProjects.homeKey || keys.contains($0.key) }
     }
 
     /// C-07: a project the list does not have narrows nothing.
@@ -30,14 +34,38 @@ extension SessionStore {
     }
 
     /// "A filter searches the loaded page, so switching one on has to deepen the page" (§3.6). Archived has its own read.
-    var wantsDeepRead: Bool { !view.statusFilter.isEmpty || botFilter != nil || statusChip != nil || !effectiveProjects.isEmpty }
+    var wantsDeepRead: Bool {
+        !botChatsDrawers.isEmpty || !view.statusFilter.isEmpty || botFilter != nil || statusChip != nil || !effectiveProjects.isEmpty
+    }
+
+    /// The drawer filters the same recent chats as the bot chip. Only the first open drawer needs to request them.
+    func setBotChatsDrawer(_ owner: AnyObject, shown: Bool) {
+        guard !account.isOpenClaw else { return }
+        let id = ObjectIdentifier(owner)
+        guard shown else { botChatsDrawers.remove(id); return }
+        let wasDeep = wantsDeepRead
+        guard botChatsDrawers.insert(id).inserted, !wasDeep else { return }
+        // A shorter refresh may be replacing a deep page. readInFull checks the limit again when it finishes.
+        if isRefreshing || lastFullLimit < Self.deepRecentsLimit { readInFull() }
+    }
 
     /// Everything the menu, the button and the strip read.
     func filterState(order: [String], botCount: Int) -> SessionFilterState {
-        SessionFilterState(prefs: view, showBackgroundRuns: showBackgroundRuns, showOutsideChats: showOutsideChats, botFilter: botFilter,
-                           projects: projectEntries(order: order, bot: botFilter), botCount: botCount, anySpend: anySpend, hasUnread: anyUnread,
-                           openClaw: account.isOpenClaw,
-                           anyOpenClawRepo: account.isOpenClaw && sessions.contains { ($0.openClawRepo?.isEmpty == false) })
+        let projects = projectEntries(order: order, bot: botFilter)
+        return SessionFilterState(prefs: view, showBackgroundRuns: showBackgroundRuns, showOutsideChats: showOutsideChats, botFilter: botFilter,
+                                  projects: projects, botCount: botCount, anySpend: anySpend, hasUnread: anyUnread,
+                                  openClaw: account.isOpenClaw,
+                                  anyOpenClawRepo: account.isOpenClaw && sessions.contains { ($0.openClawRepo?.isEmpty == false) },
+                                  statusCounts: statusCounts(projects: projects))
+    }
+
+    /// Live counts per `SessionStatus` under the active scope, for Filter › Status.
+    func statusCounts(projects: [SessionProjectEntry]? = nil) -> [SessionStatus: Int] {
+        SessionListPipeline.statusCounts(SessionListInput(live: sessions, archived: archivedSessions, prefs: view, botFilter: botFilter,
+                                                          projectsByProfile: displayProjectsByProfile,
+                                                          projects: projects ?? projectEntries(bot: botFilter),
+                                                          archivedProjects: archivedProjects, keptProjects: keptProjects,
+                                                          openClaw: account.isOpenClaw))
     }
 
     /// Takes the menu's (or the strip's, or a chip's) new choices: kept on the device, the list redrawn, and the page
@@ -116,9 +144,11 @@ extension SessionStore {
     /// [sessions-fresh] The chips' counts under the bot chip.
     var chipCounts: [SessionStatusChip: Int] {
         SessionListPipeline.chipCounts(SessionListInput(live: sessions, archived: archivedSessions, prefs: view, botFilter: botFilter,
-                                                        projectsByProfile: projectsByProfile,
+                                                        projectsByProfile: displayProjectsByProfile,
                                                         projects: view.pills == .projects ? projectEntries(bot: botFilter) : [],
-                                                        archivedProjects: archivedProjects, keptProjects: keptProjects))
+                                                        keepNew: keepNew, archivedProjects: archivedProjects,
+                                                        projectPins: projectPinKeys, keptProjects: keptProjects,
+                                                        projectAutoDone: projectAutoDoneRules))
     }
 
     /// [project-pills] The project pills, in their order (`SessionProjects.pillEntries`): every bot's projects, Home
@@ -127,12 +157,12 @@ extension SessionStore {
         var newest: [String: Double] = [:]
         let mine = sessions.filter { botFilter == nil || $0.profile == botFilter }
         for session in mine {
-            let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile)
+            let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: displayProjectsByProfile)
             newest[key] = max(newest[key] ?? -.infinity, SessionListPipeline.recency(session))
         }
         let defaults = SessionProjects.pillEntries(projectEntries(order: order, bot: botFilter), newest: newest,
                                            order: device.projectOrder, favorites: Set(device.favoriteProjects),
-                                           states: SessionProjects.states(mine, projectsByProfile: projectsByProfile),
+                                           states: SessionProjects.states(mine, projectsByProfile: displayProjectsByProfile),
                                            archived: archivedProjects, showArchived: view.showArchived)
         return SessionManualOrder.ordered(defaults, id: { $0.key }, by: device.projectPillOrder)
     }
@@ -210,7 +240,7 @@ extension SessionStore {
         let kept = keptProjects
         guard !kept.isEmpty else { return sessions }
         return sessions.filter {
-            $0.id == id || !SessionListPipeline.isKeptAway($0, kept: kept, projectsByProfile: projectsByProfile)
+            $0.id == id || !SessionListPipeline.isKeptAway($0, kept: kept, projectsByProfile: displayProjectsByProfile)
         }
     }
 
@@ -256,7 +286,7 @@ extension SessionStore {
         // The newest first, so the cap (`ProjectMutes.limit`) drops the chats least likely to speak again.
         let newestFirst = (sessions + archivedSessions).sorted { SessionListPipeline.recency($0) > SessionListPipeline.recency($1) }
         for session in newestFirst where out.count < ProjectMutes.limit {
-            let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile)
+            let key = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: displayProjectsByProfile)
             if let level = quiet[key] { out[session.id] = level }
         }
         return out
@@ -374,12 +404,13 @@ extension SessionStore {
     func listGroups(order: [String] = [], botNames: [String: String] = [:], now: Date = Date(),
                     calendar: Calendar = .current) -> [SessionGroup] {
         SessionListPipeline.groups(SessionListInput(live: sessions, archived: archivedSessions, prefs: view, botFilter: botFilter,
-                                                    projectsByProfile: projectsByProfile, projects: projectEntries(order: order, bot: botFilter),
+                                                    projectsByProfile: displayProjectsByProfile, projects: projectEntries(order: order, bot: botFilter),
                                                     outside: outsideRows,
                                                     collapsedGroups: collapsedGroups, openGroups: shownOpenGroups, keepNew: keepNew,
                                                     expandedGroups: expandedGroups[groupScope] ?? [],
                                                     chatOrder: device.chatOrder, projectOrder: device.projectOrder,
                                                     botOrder: device.botGroupOrder, favoriteProjects: Set(device.favoriteProjects),
+                                                    favoriteOrder: device.favoriteProjects,
                                                     archivedProjects: archivedProjects, projectPins: projectPinKeys,
                                                     projectsByNewest: Set(device.projectSorts.filter { $0.value == ProjectPageSort.newest.rawValue }.keys),
                                                     projectsByStatus: Set(device.projectSorts.filter { $0.value == ProjectPageSort.byStatus.rawValue }.keys),
@@ -388,7 +419,7 @@ extension SessionStore {
                                                     codingProjects: Set(device.codingProjects.filter(\.value).keys),
                                                     projectPRState: projectPRFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.state : nil },
                                                     projectPipelineBucket: projectPipelineFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.bucket : nil },
-                                                    liveUnderProjects: false,
+                                                    liveUnderProjects: false, projectRowsOpenPages: projectRowsOpenPages,
                                                     openClaw: account.isOpenClaw, openClawGroups: openClawGroups,
                                                     automations: account.isOpenClaw ? cronSessions : [],
                                                     now: now, calendar: calendar))
@@ -403,8 +434,9 @@ extension SessionStore {
     /// becomes Manual (as the desktop: dragging is how Manual is picked). `drawn`: every chat on the list in its order,
     /// where a drag under another sort starts Manual from (so nothing but the dragged chat moves; the order a Manual
     /// before it left is replaced).
-    func reorderChats(_ keys: [String], drawn: [String] = []) {
-        let base = view.sortBy == .manual ? device.chatOrder : drawn
+    func reorderChats(_ keys: [String], drawn: [String] = [], changeSort: Bool = true) {
+        // Reordering from a drawer retains the Sessions tab's own sort and any unrelated saved rows.
+        let base = !changeSort || view.sortBy == .manual ? device.chatOrder : drawn
         var order = SessionManualOrder.merged(base, with: keys)
         if order.count > Self.chatOrderLimit {
             let run = Set(keys)
@@ -413,7 +445,7 @@ extension SessionStore {
         }
         device.chatOrder = order
         AppLog.trace("sessions", "manual order: \(keys.count) chats in a group rearranged (\(order.count) kept)")
-        if view.sortBy != .manual {
+        if changeSort && view.sortBy != .manual {
             setView { $0.sortBy = .manual }        // persists and redraws
         } else {
             persistState()
@@ -673,9 +705,11 @@ extension SessionStore {
     /// A read-only gateway gets no write: the dots clear on this device.
     /// [read-sync] A chat only this device called unread is written too (the other device may show the same dot); a
     /// chat neither calls unread is not, so a long list costs no writes.
+    /// A drawer opened for one bot must never clear the other bots' unread marks.
     @discardableResult
-    func markAllRead(only failed: [SessionWriteFailure]? = nil) async -> [SessionWriteFailure] {
+    func markAllRead(profile: String? = nil, only failed: [SessionWriteFailure]? = nil) async -> [SessionWriteFailure] {
         var targets = listedRows
+        if let profile { targets.removeAll { $0.profile != profile } }
         if let failed {
             let keys = Set(failed.map { Self.writeKey(id: $0.id, profile: $0.profile) })
             targets = targets.filter { keys.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }

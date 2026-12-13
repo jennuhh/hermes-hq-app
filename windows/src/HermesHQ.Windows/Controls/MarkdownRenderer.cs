@@ -25,14 +25,16 @@ public static class MarkdownRenderer
     /// `trailing`: words drawn small and quiet after the last line (the reply's time, as the Mac puts it after its
     /// last words: "I read the big file.  11:13 AM").
     /// `onLink`: [artifacts] every link in the text goes here as written (a note's links to other notes, its `#fragment`
-    /// headings and web links: Artifacts' linked notes). Null: web links open as before, others are plain words.
+    /// headings and web links: Artifacts' linked notes). Null: the chat can handle its own links.
     public static void Render(string markdown, Panel into, Brush? foreground = null, string? trailing = null, Action<string>? onLink = null,
-        ChatVisualTokens.TypeRamp? chatType = null, bool streaming = false, Brush? emphasisInk = null)
+        ChatVisualTokens.TypeRamp? chatType = null, bool streaming = false, Brush? emphasisInk = null,
+        Hermes.Core.Chat.ChatSession? phoneChat = null)
     {
-        var previous = (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk);
+        var previous = (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk, _assistantChat);
         (_onLink, _chatType, _streaming, _emphasisInk) = (onLink, chatType, streaming || StreamingContext, emphasisInk);
+        _assistantChat = onLink == null && !_streaming ? phoneChat : null;
         try { RenderBlocks(markdown, into, foreground); }
-        finally { (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk) = previous; }
+        finally { (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk, _assistantChat) = previous; }
         if (trailing == null) return;
         var time = new Run
         {
@@ -49,6 +51,41 @@ public static class MarkdownRenderer
     /// Ambient streaming flag set by `MessageView.Rebuild` while rendering an in-flight assistant turn so Mermaid
     /// fences stay as code cards until the turn settles, even when routed through `ReplyWords.Render`.
     [ThreadStatic] internal static bool StreamingContext;
+    // Only a settled assistant reply can propose a call or offer a gateway download. Capture its exact chat.
+    [ThreadStatic] private static Hermes.Core.Chat.ChatSession? _assistantChat;
+
+    // Keep completed, context-free prose blocks in the same message view. Markdig
+    // still parses the full source, so new syntax can reclassify a previous block.
+    // Links, formulas, the mutable tail and styled containers are always rebuilt.
+    internal sealed class StreamBlocks
+    {
+        private readonly Dictionary<int, (string Source, RichTextBlock Owner, XamlBlock Block)> _blocks = [];
+        private int _position;
+
+        public void Begin() => _position = 0;
+        public void End()
+        {
+            foreach (var key in _blocks.Keys.Where(i => i >= _position).ToArray()) _blocks.Remove(key);
+        }
+
+        public void Add(string source, RichTextBlock owner, Func<XamlBlock> build)
+        {
+            var position = _position++;
+            XamlBlock block;
+            if (_blocks.TryGetValue(position, out var saved) && source == saved.Source)
+            {
+                saved.Owner.Blocks.Remove(saved.Block);
+                block = saved.Block;
+            }
+            else block = build();
+            if (_chatType != null && block is Paragraph p && p.LineHeight > 0)
+                p.Margin = new Thickness(p.Margin.Left, owner.Blocks.Count == 0 ? 0 : _chatType.ParagraphGap, p.Margin.Right, 0);
+            owner.Blocks.Add(block);
+            _blocks[position] = (source, owner, block);
+        }
+    }
+
+    [ThreadStatic] internal static StreamBlocks? CurrentBlocks;
     [ThreadStatic] private static bool _streaming;
     [ThreadStatic] private static Brush? _emphasisInk;
 
@@ -88,6 +125,14 @@ public static class MarkdownRenderer
     /// back to its readable text or source.
     private static readonly Hermes.Core.Transcripts.MathMeasure Measure = Hermes.Typeset.MathEngine.Measurer;
     private static readonly Hermes.Core.Transcripts.MathMeasure NoPicture = (_, _, _) => null;
+
+    private static Hermes.Core.PhoneCalls.PhoneProposal? LonePhoneLink(ContainerInline inline)
+    {
+        // Only the entire paragraph can become a card. Keep surrounding text and other links intact.
+        while (inline.FirstChild is EmphasisInline emphasis && emphasis.NextSibling == null) inline = emphasis;
+        return inline.FirstChild is LinkInline { IsImage: false, NextSibling: null } link
+            ? Hermes.Core.PhoneCalls.PhoneProposal.TryParse(link.Url, fromChat: true) : null;
+    }
 
     private static void RenderBlocks(string markdown, Panel into, Brush? foreground)
     {
@@ -130,6 +175,12 @@ public static class MarkdownRenderer
 
         foreach (var block in doc)
         {
+            if (_assistantChat is { } chat && block is ParagraphBlock { Inline: { } content } && LonePhoneLink(content) is { } proposal)
+            {
+                prose = null;
+                into.Children.Add(HermesHQ.Features.PhoneCalls.PhoneCallsFeature.BuildProposalCard(proposal, chat));
+                continue;
+            }
             // [WIN-MATH-UI] A display formula nothing can draw (no picture, no readable text): its source as a code
             // card, which scrolls sideways (the Mac's `appendCodeText`).
             if (block is ParagraphBlock { Inline: { } only } && DisplayFormula(only) is { Kind: Hermes.Core.Transcripts.MathRunKind.Source } card)
@@ -153,6 +204,15 @@ public static class MarkdownRenderer
             {
                 prose = null;
                 into.Children.Add(TableGrid(table));
+                continue;
+            }
+            if (_streaming && CurrentBlocks is { } cache && block is ParagraphBlock { Inline: { } inline }
+                && block != doc[^1] && _onLink == null && extracted.Formulas.Count == 0
+                && inline.All(node => node is LiteralInline or LineBreakInline)
+                && block.Span.Start >= 0 && block.Span.End < extracted.Text.Length && block.Span.End >= block.Span.Start)
+            {
+                var source = extracted.Text[block.Span.Start..(block.Span.End + 1)];
+                cache.Add(source, Prose(), () => Blocks(block, 0).Single());
                 continue;
             }
             foreach (var b in Blocks(block, 0))
@@ -339,20 +399,30 @@ public static class MarkdownRenderer
                 if (!anyWords) fh.Inlines.Add(new Run { Text = destination });
                 yield return fh;
                 break;
-            case LinkInline { IsImage: false } phoneLink when Uri.TryCreate(phoneLink.Url, UriKind.Absolute, out var phoneUri)
-                                                            && phoneUri.Scheme.Equals("hermes", StringComparison.OrdinalIgnoreCase):
+            case LinkInline { IsImage: false } phoneLink when _assistantChat is { } phoneChat
+                && Hermes.Core.PhoneCalls.PhoneProposal.TryParse(phoneLink.Url, fromChat: true) is { } phone:
                 var ph = new Hyperlink();
-                var rawPhoneUrl = phoneLink.Url ?? "";
-                ph.Click += (_, _) => HermesHQ.Features.PhoneCalls.PhoneCallsFeature.TryHandleProposalUri(rawPhoneUrl);
-                var anyPhone = false;
-                _inLink = true;
-                foreach (var x in Inlines(phoneLink)) { ph.Inlines.Add(x); anyPhone = true; }
-                _inLink = false;
-                if (!anyPhone) ph.Inlines.Add(new Run { Text = rawPhoneUrl });
+                ph.Click += (_, _) => HermesHQ.Features.PhoneCalls.PhoneCallsFeature.ReviewProposal(phone, phoneChat);
+                ph.Inlines.Add(new Run { Text = "Review call to " + Hermes.Core.PhoneCalls.PhoneFormatting.FormatShown(phone.To) });
                 yield return ph;
                 break;
             case Markdig.Extensions.TaskLists.TaskList task:
                 yield return new Run { Text = task.Checked ? "☑ " : "☐ " };
+                break;
+            case LinkInline download when !_inLink && _assistantChat is { } chat
+                                          && Hermes.Core.Transcripts.LinkTargets.SandboxPath(download.Url) is { } file:
+                var fileLink = Download(chat, file);
+                _inLink = true;
+                foreach (var word in Inlines(download)) fileLink.Inlines.Add(word);
+                _inLink = false;
+                if (fileLink.Inlines.Count == 0) fileLink.Inlines.Add(new Run { Text = Path.GetFileName(file) });
+                yield return fileLink;
+                break;
+            case AutolinkInline { IsEmail: false } address when !_inLink && _assistantChat is { } owner
+                                          && Hermes.Core.Transcripts.LinkTargets.SandboxPath(address.Url) is { } path:
+                var bareFile = Download(owner, path);
+                bareFile.Inlines.Add(new Run { Text = address.Url });
+                yield return bareFile;
                 break;
             case LinkInline { IsImage: false } link when Uri.TryCreate(link.Url, UriKind.Absolute, out var uri)
                                                        && uri.Scheme is "http" or "https" or "mailto":
@@ -408,6 +478,13 @@ public static class MarkdownRenderer
                 yield return new Run { Text = ent.Transcoded.ToString() };
                 break;
         }
+    }
+
+    private static Hyperlink Download(Hermes.Core.Chat.ChatSession chat, string path)
+    {
+        var link = new Hyperlink();
+        link.Click += async (_, _) => await Features.Attachments.AttachmentRenderers.OpenDownloadAsync(chat, path);
+        return link;
     }
 
     /// Plain words, with any math token drawn as its formula in the math font.

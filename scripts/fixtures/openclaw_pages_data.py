@@ -118,10 +118,10 @@ def question_get(params):
     return {"question": next((row for row in rows if row["id"] == params.get("id")), rows[0])}
 
 
-READS["sessions.groups.list"] = {"groups": [{"name": "Work", "position": 0, "cwd": HOME + "/code/hq-app", "worktree": True},
+READS["sessions.groups.list"] = {"groups": [{"name": "Work", "position": 0},
                                             {"name": "Trips", "position": 1}, {"name": "Home", "position": 2}],
                                  "sectionOrder": []}
-READS["sessions.groups.defaults"] = {"groups": ["Work", "Home"]}
+READS["sessions.groups.defaults"] = {"defaults": [{"name": "Work", "cwd": HOME + "/code/hq-app", "worktree": True}]}
 
 CONFIG = {
     "meta": {"lastTouchedVersion": VERSION},
@@ -808,38 +808,79 @@ READS["taskSuggestions.list"] = {"suggestions": [
      "sessionKey": "agent:juno:main", "createdAtMs": NOW - 5 * HOUR, "source": "calendar", "status": "open"}]}
 
 
+def _widget(tab, name, title, *, blocks=None, kind="session:report", props=None, position=0, width=12):
+    return {"name": name, "tabId": tab, "title": title, "contentKind": "plugin", "contentOwner": "plugin",
+            "heightMode": "fixed", "pluginKind": kind, "sizeW": width, "sizeH": 4, "position": position,
+            "grantState": "none", "revision": 2, "instanceId": hexid("widget-" + name, 32),
+            "props": {"blocks": blocks} if blocks is not None else (props or {})}
+
+
+def _dashboard(tabs, widgets):
+    # OpenClaw orders widget rows by tab id, not the visible tab order.
+    return {"revision": 7,
+            "tabs": [{"tabId": tab, "title": title, "position": i, "chatDock": "right"}
+                     for i, (tab, title) in enumerate(tabs)],
+            "widgets": sorted(widgets, key=lambda w: (w["tabId"], w["position"]))}
+
+
+DASHBOARDS = {
+    "agent:otto:hq-demo1": _dashboard(
+        [("overview", "Overview"), ("checks", "Checks"), ("progress", "Progress")],
+        [_widget("overview", "release", "Release readiness", width=6, blocks=[
+            {"type": "metrics", "items": [
+                {"label": "Checks passed", "value": "18 of 20", "detail": "Two reviews left"},
+                {"label": "Regressions", "value": "0", "detail": "Since the last build"}]},
+            {"type": "text", "text": "Test the sign-in flow and review the release notes."}]),
+         _widget("overview", "trend", "Build history", width=6, position=1, blocks=[
+             {"type": "chart", "style": "line", "title": "Passing checks",
+              "points": [{"label": day, "value": value} for day, value in
+                         [("Mon", 9), ("Tue", 13), ("Wed", 12), ("Thu", 16), ("Fri", 18)]]}]),
+         _widget("checks", "reviews", "Final reviews", blocks=[
+             {"type": "table", "columns": ["Check", "Reviewer", "Status"],
+              "rows": [["Sign-in flow", "Wren", "In review"], ["Release notes", "Ivy", "Queued"]]},
+             {"type": "links", "title": "Reference", "items": [
+                 {"label": "Review guide", "url": "https://example.com/guide", "detail": "Testing instructions"}]}]),
+         _widget("progress", "status", "Task progress", kind="session:progress")]),
+    "agent:wren:cron:nightly": _dashboard(
+        [("audit", "Audit"), ("resources", "Resources")],
+        [_widget("audit", "diff", "Open issues", blocks=[
+            {"type": "chart", "title": "Daily change", "style": "bar",
+             "points": [{"label": day, "value": value} for day, value in
+                        [("Mon", 3), ("Tue", -4), ("Wed", 0), ("Thu", 1), ("Fri", -2)]]}]),
+         _widget("resources", "docs", "Audit handbook", kind="session:website", props={"url": "https://example.com/audit"})]),
+    "agent:wren:hq-old-review": _dashboard(
+        [("review", "Review")],
+        [_widget("review", "summary", "Review complete", blocks=[
+            {"type": "text", "text": "Both reviewers approved the changes."}])]),
+}
+
+
+def dashboard_row(row, params):
+    agent = row["agentId"]
+    result = {**row, "createdActor": {"type": "agent", "id": agent, "label": agent.title()}}
+    if result["kind"] == "cron":
+        result.update({"kind": "direct", "classification": "cron"})
+    if params.get("rowMode") == "compact":
+        result["rowMode"] = "compact"
+    return result
+
+
 @read("board.get")
 def board_get(params):
     key = params.get("sessionKey", "agent:otto:main")
-    return {"sessionKey": key, "revision": 7,
-            "tabs": [{"tabId": "overview", "title": "Overview", "position": 0, "chatDock": "right"},
-                     {"tabId": "trip", "title": "Lisbon trip", "position": 1, "chatDock": "right"},
-                     {"tabId": "numbers", "title": "Numbers", "position": 2, "chatDock": "bottom"}],
-            "widgets": [
-                {"name": "today", "tabId": "overview", "contentKind": "plugin", "contentOwner": "plugin", "heightMode": "fixed",
-                 "pluginKind": "session.blocks", "title": "Today", "sizeW": 6, "sizeH": 4, "position": 0, "grantState": "none",
-                 "revision": 2, "instanceId": hexid("widget-today", 32),
-                 "props": {"blocks": [
-                     {"type": "text", "title": "Today", "text": "Three meetings, one deadline: the release notes go out at 4."},
-                     {"type": "list", "title": "Open tasks",
-                      "items": [{"label": "Send the agenda", "detail": "Before 10:00"},
-                                {"label": "Book the Harbour Room", "detail": "Thursday"},
-                                {"label": "Check the weekly report", "detail": "Juno, failing"}]}]}},
-                {"name": "tokens", "tabId": "overview", "contentKind": "plugin", "contentOwner": "plugin", "heightMode": "fixed",
-                 "pluginKind": "session.blocks", "title": "Tokens this week", "sizeW": 6, "sizeH": 4, "position": 1,
-                 "grantState": "none", "revision": 1, "instanceId": hexid("widget-tokens", 32),
-                 "props": {"blocks": [
-                     {"type": "chart", "title": "Tokens this week", "style": "bar",
-                      "points": [{"label": d, "value": v} for d, v in
-                                 [("Mon", 3.1), ("Tue", 4.4), ("Wed", 2.9), ("Thu", 5.2), ("Fri", 4.8), ("Sat", 1.2), ("Sun", 0.9)]]},
-                     {"type": "table", "title": "By bot", "columns": ["Bot", "Runs", "Tokens", "Cost"],
-                      "rows": [["Otto", "41", "12.4M", "$18.20"], ["Wren", "17", "6.1M", "$9.40"],
-                               ["Ivy", "9", "3.9M", "$6.10"]]}]}},
-                {"name": "trip-plan", "tabId": "trip", "contentKind": "plugin", "contentOwner": "plugin", "heightMode": "fixed",
-                 "pluginKind": "session.blocks", "title": "Plan", "sizeW": 12, "sizeH": 5, "position": 0,
-                 "grantState": "none", "revision": 1, "instanceId": hexid("widget-trip", 32),
-                 "props": {"blocks": [{"type": "text", "title": "Three days in Lisbon",
-                                       "text": "Alfama on day one, Chiado on day two, Belém on day three."}]}}]}
+    return {"sessionKey": key, **DASHBOARDS.get(key, {"revision": 0, "tabs": [], "widgets": []})}
+
+
+@read("progressCard.get")
+def progress_card_get(params):
+    key = params.get("sessionKey")
+    if key != "agent:otto:hq-demo1":
+        return {"card": None}
+    return {"card": {"sessionKey": key, "revision": 3, "updatedAt": NOW - MIN,
+                     "markdown": "Finish the two reviews before publishing.",
+                     "steps": [{"step": "Build the app", "status": "completed"},
+                               {"step": "Review the changes", "status": "in_progress"},
+                               {"step": "Publish the update", "status": "pending"}]}}
 
 
 READS["dashboards.list"] = {"dashboards": []}
@@ -1238,7 +1279,10 @@ def plugins_catalog_browse(params):
 READS["plugins.uiDescriptors"] = {"ok": True, "generation": 2, "descriptors": [], "methods": [],
                                   "controlUiTabs": [{"pluginId": "workboard", "id": "workboard", "label": "Workboard",
                                                      "icon": "kanban", "placement": "sidebar", "group": "control"}],
-                                  "controlUiWidgetKinds": [{"pluginId": "session", "kind": "session.blocks", "label": "Blocks"}],
+                                  "controlUiWidgetKinds": [
+                                      {"pluginId": "session", "kind": "session:progress", "label": "Session progress"},
+                                      {"pluginId": "session", "kind": "session:report", "label": "Report"},
+                                      {"pluginId": "session", "kind": "session:website", "label": "Website"}],
                                   "controlUiLinkReaders": [], "pluginSurfaceUrls": {}}
 READS["mcp.app.discover"] = {"apps": [
     {"id": "calendar:week", "serverName": "calendar", "name": "Week view", "title": "Week view",
@@ -1582,7 +1626,14 @@ def agents_workspace_list(params):
 
 
 READS["agent.identity.get"] = {"agentId": "otto", "name": "Otto", "emoji": "🦦", "avatar": None}
-READS["themes.list"] = {"themes": []}
+READS["themes.list"] = {
+    "current": {"id": "tide", "mode": "light", "scope": "profile"},
+    "themes": [
+        {"id": "claw", "name": "Claw", "source": "builtin"},
+        {"id": "tide", "name": "Tide", "source": "builtin"},
+        {"id": "user/dawn", "name": "Dawn", "source": "user"},
+    ],
+}
 READS["themes.get"] = {"theme": None}
 READS["profiles.list"] = {"profiles": []}
 READS["subagent.list"] = {"subagents": []}

@@ -297,6 +297,11 @@ struct KanbanLiveUpdatesTests {
         let socket = try #require(socketBox.withLock { $0 })
         let task = try #require(store.board?.task("t_a"))
 
+        var acknowledged: Set<String> = []
+        let observer = store.addLiveObserver { batch in
+            if batch.kinds.contains("ack") { acknowledged.formUnion(batch.taskIds) }
+        }
+        defer { store.removeLiveObserver(observer) }
         let move = Task { await store.move(task, to: "ready") }
         #expect(await waitUntil(timeout: .seconds(2)) { patchStarted.withLock { $0 } })
         #expect(store.board?.task("t_a")?.status == "ready", "optimistically moved")
@@ -308,8 +313,10 @@ struct KanbanLiveUpdatesTests {
         #expect(client.log.filter { $0.path == Self.boardPath }.count == readsDuringWrite)
         #expect(store.board?.task("t_a")?.status == "ready")
 
+        #expect(acknowledged.isEmpty)
         patchGate.continuation.yield(())
         await move.value
+        #expect(acknowledged == ["t_a"])
         #expect(await waitUntil(timeout: .seconds(2)) { client.log.filter { $0.path == Self.boardPath }.count > readsDuringWrite })
         #expect(store.board?.task("t_a")?.status == "ready")
     }
@@ -373,9 +380,13 @@ struct KanbanLiveUpdatesTests {
         store.setVisible(true)
         #expect(await waitUntil(timeout: .seconds(2)) { dialCount.withLock { $0 } == 1 })
         try await Task.sleep(for: .milliseconds(350))
+        // Power saving triples the 120 ms poll period. Keep the no-spin window
+        // and wait for the actual fallback read before reconnecting.
+        #expect(await waitUntil(timeout: .seconds(2)) {
+            client.log.filter { $0.path == Self.boardPath }.count >= 2
+        }, "polling fallback stays active")
         #expect(dialCount.withLock { $0 } == 1, "does not spin on 404")
         #expect(!store.eventsLive)
-        #expect(client.log.filter { $0.path == Self.boardPath }.count >= 2, "polling fallback stays active")
 
         // Gateway reconnects (e.g. plugin updated): socket is tried again and goes live.
         allowLive.withLock { $0 = true }
@@ -515,6 +526,7 @@ struct KanbanLiveUpdatesTests {
         #expect(await waitUntil(timeout: .seconds(2)) { store.eventsLive })
         let socket = try #require(socketBox.withLock { $0 })
 
+        #expect(!store.eventsHealthy, "the initial pong cannot prove event delivery")
         model.start()
         #expect(await waitUntil(timeout: .seconds(2)) { model.detail?.task.status == "ready" })
         let taskReadsBefore = client.log.filter { $0.path == "/api/plugins/kanban/tasks/t_a" }.count
@@ -533,5 +545,14 @@ struct KanbanLiveUpdatesTests {
         let readsBeforeParent = client.log.filter { $0.path == "/api/plugins/kanban/tasks/t_a" }.count
         socket.push(#"{"events":[{"id":4,"task_id":"t_parent","kind":"completed"}],"cursor":4}"#)
         #expect(await waitUntil(timeout: .seconds(2)) { client.log.filter { $0.path == "/api/plugins/kanban/tasks/t_a" }.count > readsBeforeParent })
+
+        // Event 5 disappeared; the socket still pings and the next event is unrelated.
+        taskStatus.withLock { $0 = "done" }
+        socket.push(#"{"events":[{"id":6,"task_id":"t_other","kind":"completed"}],"cursor":6}"#)
+        #expect(await waitUntil(timeout: .seconds(2)) { model.detail?.task.status == "done" })
+        #expect(store.eventsLive && !store.eventsHealthy)
+        taskStatus.withLock { $0 = "ready" }
+        store.acknowledge(task: "t_a", board: store.slug)
+        #expect(await waitUntil(timeout: .seconds(2)) { model.detail?.task.status == "ready" })
     }
 }

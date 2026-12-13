@@ -18,7 +18,7 @@ XN = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
 
 def method(text, signature):
     # read_text normalizes physical CRLF. Use the real body or fail closed when its shape changes.
-    match = re.search(r'^    ' + re.escape(signature) + r'(?: =>\s*[^\n]+;|\n    \{.*?^    \})$', text, re.M | re.S)
+    match = re.search(r'^    ' + re.escape(signature) + r'(?: =>\s*[^\n]+(?:\n        \.[^\n]+)*;|\n    \{.*?^    \})$', text, re.M | re.S)
     if not match:
         raise AssertionError(f'No production method: {signature}')
     return match[0]

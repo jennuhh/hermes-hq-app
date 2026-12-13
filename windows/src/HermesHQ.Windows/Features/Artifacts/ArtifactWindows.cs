@@ -251,6 +251,7 @@ internal sealed partial class ArtifactFileWindow : Window
         {
             Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
             File.Copy(path, copy, overwrite: true);
+            Hermes.Core.Shell.ZoneIdentifier.TryMarkInternet(copy);
             opened = await Launcher.LaunchFileAsync(await global::Windows.Storage.StorageFile.GetFileFromPathAsync(copy));
         }
         catch (Exception e) { ArtifactActions.Log($"file window: couldn't hand it to another app ({e.GetType().Name})"); }

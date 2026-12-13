@@ -14,4 +14,6 @@ public static class ArtifactsFeature
         // [mac-files] [mac-pages] Files, pages and notes opened from a chat, a tile or a bot's files: a window of their own.
         FileWindows.Open = ArtifactFileWindow.OpenRouted;
     }
+
+    public static Task SignedOutAsync(string accountId) => ArtifactsHub.PurgeAsync(accountId);
 }

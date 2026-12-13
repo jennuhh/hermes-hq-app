@@ -43,7 +43,7 @@ struct OpenClawGatewayStatusTab: View {
     private var hostName: String { model.account.baseURL.host ?? model.account.baseURL.absoluteString }
 
     private var connectionSection: some View {
-        OpenClawGatewaySection("Connection", hint: "Connected to \(hostName)") {
+        OpenClawGatewaySection("Connection", hint: hostName) {
             HStack(spacing: dp(6)) {
                 OCDot(model.healthOk ? .ok : .warn)
                 Text(model.healthOk ? "Connected" : (model.loading ? "Checking…" : "Unavailable"))
@@ -66,7 +66,7 @@ struct OpenClawGatewayStatusTab: View {
             Button {
                 if HQMotion.reduced { detailsOpen.toggle() } else { withAnimation(.easeOut(duration: HQMotion.fade)) { detailsOpen.toggle() } }
             } label: {
-                OCRow("Connection details", value: "handshake · protocol · sign-in", leading: {
+                OCRow("Connection details", subtitle: "Protocol, sign-in and permissions", leading: {
                     Image(systemName: "arrowtriangle.right.fill")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
@@ -115,7 +115,7 @@ struct OpenClawGatewayStatusTab: View {
                 dot: true
             )
             Button("Probe") {
-                Task { await model.loadStatusAndVitals(probeHealth: true) }
+                Task { await model.loadAll(probeHealth: true) }
             }
             .ocButton()
             .disabled(model.loading)
@@ -134,7 +134,7 @@ struct OpenClawGatewayStatusTab: View {
         if let auth = model.handshake?.authMethod, !auth.isEmpty {
             OCRow("Auth method", value: auth, monoValue: true)
         }
-        OCRow("Active sessions", value: "\(model.activeSessions)", monoValue: true)
+        OCRow("Sessions", value: model.sessionCount.map { $0.formatted() } ?? "—", monoValue: true)
         if let chosen = model.defaultModel, !chosen.isEmpty {
             OCRow("Default model", value: chosen, monoValue: true)
         }
@@ -157,8 +157,8 @@ struct OpenClawGatewayStatusTab: View {
                         if let cpu = model.gatewayCpuRatio {
                             activityCell(
                                 "CPU gateway",
-                                value: "\(Int((cpu * 100).rounded()))%",
-                                note: model.hostCpuUtilization.map { "Host \(Int(($0 * 100).rounded()))%" },
+                                value: "\(SafeInt.clamped((cpu * 100).rounded(), min: 0))%",
+                                note: model.hostCpuUtilization.map { "Host \(SafeInt.clamped(($0 * 100).rounded(), min: 0))%" },
                                 samples: model.cpuHistory,
                                 floorMax: 1
                             )
@@ -255,21 +255,23 @@ struct OpenClawGatewayStatusTab: View {
             if let stats = host.stats {
                 if let load = stats.load {
                     hostFigure("CPU", value: String(format: "%.1f", load), unit: "load", fraction: stats.loadFraction,
-                               detail: stats.cpuCount == 1 ? "1 core" : "\(stats.cpuCount) cores")
+                               detail: stats.cpuCount > 0 ? (stats.cpuCount == 1 ? "1 core" : "\(stats.cpuCount) cores") : nil)
                 } else if stats.cpuCount > 0 {
                     hostFigure("CPU", value: "\(stats.cpuCount)", unit: stats.cpuCount == 1 ? "core" : "cores", fraction: nil, detail: nil)
                 }
                 if let share = stats.memoryFraction {
                     hostFigure(
-                        "Memory", value: "\(Int((share * 100).rounded()))%", unit: "used", fraction: share,
+                        "Memory", value: "\(SafeInt.clamped((share * 100).rounded(), min: 0, max: 100))%", unit: "used", fraction: share,
                         detail: "\(OpenClawGatewayText.bytes(stats.memoryFree)) of \(OpenClawGatewayText.bytes(stats.memoryTotal)) free"
                     )
                 }
             }
             ForEach(Array(host.disks.prefix(2).enumerated()), id: \.offset) { _, disk in
-                let share = 1 - disk.available / disk.total
+                let share = disk.total > 0 && disk.total.isFinite && disk.available.isFinite
+                    ? max(0, min(1, 1 - disk.available / disk.total))
+                    : 0
                 hostFigure(
-                    disk.path.map { "Disk \($0)" } ?? "Disk", value: "\(Int((share * 100).rounded()))%", unit: "used", fraction: share,
+                    disk.path.map { "Disk \($0)" } ?? "Disk", value: "\(SafeInt.clamped((share * 100).rounded(), min: 0, max: 100))%", unit: "used", fraction: share,
                     detail: "\(OpenClawGatewayText.bytes(disk.available)) of \(OpenClawGatewayText.bytes(disk.total)) free"
                 )
             }
@@ -322,7 +324,7 @@ struct OpenClawGatewayStatusTab: View {
 
     @ViewBuilder
     private var usageSection: some View {
-        if !model.providerWindows.isEmpty {
+        if model.usageRefreshing || !model.providerWindows.isEmpty {
             OCSection("Provider usage windows") {
                 OCRows {
                     if model.usageRefreshing {
@@ -347,12 +349,12 @@ struct OpenClawGatewayStatusTab: View {
         }
     }
 
-    private func providerTitle(_ provider: OpenClawGatewayControlModel.ProviderWindow) -> String {
+    private func providerTitle(_ provider: OpenClawProviderQuota) -> String {
         provider.plan.map { "\(provider.displayName) · \($0)" } ?? provider.displayName
     }
 
-    private func usageWindow(_ provider: OpenClawGatewayControlModel.ProviderWindow,
-                             _ window: OpenClawGatewayControlModel.UsageWindowItem) -> some View {
+    private func usageWindow(_ provider: OpenClawProviderQuota,
+                             _ window: OpenClawProviderQuotaWindow) -> some View {
         let used = min(100, max(0, window.usedPercent))
         return VStack(alignment: .leading, spacing: dp(6)) {
             HStack(alignment: .firstTextBaseline) {
@@ -363,7 +365,7 @@ struct OpenClawGatewayStatusTab: View {
                     .foregroundStyle(window.usedPercent >= 90 ? Color.hqRed : Color.hqLabel)
             }
             OpenClawGatewayBar(fraction: used / 100, tone: used >= 90 ? .bad : (used >= 75 ? .warn : .neutral))
-            Text(window.resetAt.map { "\(window.label) · Resets \($0)" } ?? window.label)
+            Text(window.resetAt.map { "\(window.label) · Resets \($0.formatted(date: .abbreviated, time: .shortened))" } ?? window.label)
                 .font(Font.hq(.caption))
                 .foregroundStyle(Color.hqLabel2)
         }
@@ -395,38 +397,40 @@ private struct OpenClawPingBlock: View {
     var body: some View {
         let stats = model.latencyStats
         VStack(alignment: .leading, spacing: dp(10)) {
-            HStack(alignment: .top, spacing: dp(8)) {
-                figure("Avg ping", stats?.avgMs)
-                figure("p50", stats?.p50Ms)
-                figure("p95", stats?.p95Ms)
-                figure("p99", stats?.p99Ms)
+            if let stats {
+                HStack(alignment: .top, spacing: dp(8)) {
+                    figure("Avg ping", stats.avgMs)
+                    figure("p50", stats.p50Ms)
+                    figure("p95", stats.p95Ms)
+                    figure("p99", stats.p99Ms)
+                }
+                if model.latencySamplesMs.count > 1 {
+                    OpenClawGatewaySparkline(samples: model.latencySamplesMs, floorMax: 100)
+                        .frame(height: dp(44))
+                }
+                OCHint(String(format: "Latest ping %.1f ms", stats.latestMs) + " · \(model.latencySamplesMs.count)/\(OpenClawGatewayControlModel.pingSampleLimit) samples")
+            } else {
+                Text("Latency").font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                OCHint("Check once or turn on Live to measure every 2 seconds while this page is open.")
             }
-            VStack(alignment: .leading, spacing: dp(2)) {
-                OCLabel("Latest ping")
-                Text(stats.map { String(format: "%.1f ms", $0.latestMs) } ?? "—")
-                    .font(OCLook.mono)
-                    .foregroundStyle(Color.hqLabel)
-            }
-            OpenClawGatewaySparkline(samples: model.latencySamplesMs, floorMax: 100)
-                .frame(height: dp(44))
+            if let error = model.pingError { OCNotice(error, tone: .bad) }
             HStack(spacing: dp(8)) {
-                Text("Samples: \(model.latencySamplesMs.count)/\(OpenClawGatewayControlModel.pingSampleLimit) · every 2 s while visible")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Toggle("Live", isOn: $model.pingMonitorActive)
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-                    .fixedSize()
-                    .ocSwitch()
-                    .accessibilityIdentifier("openclaw.status.ping.live")
-            }
-            if stats == nil {
-                Button("Ping once") {
+                Button {
                     Task { await model.pingLatencyOnce() }
+                } label: {
+                    Label(model.pingInProgress ? "Pinging…" : "Ping once", systemImage: "waveform.path.ecg")
                 }
                 .ocButton()
+                .disabled(model.pingInProgress)
+                .accessibilityIdentifier("openclaw.status.ping")
+                Spacer(minLength: 0)
+                Toggle("Live", isOn: $model.pingMonitorActive)
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize()
+                    .ocSwitch()
+                    .accessibilityLabel("Live latency monitoring")
+                    .accessibilityIdentifier("openclaw.status.ping.live")
             }
         }
         .padding(.horizontal, dp(16))

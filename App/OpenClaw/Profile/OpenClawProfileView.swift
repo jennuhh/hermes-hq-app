@@ -16,7 +16,7 @@ import UIKit
 enum OpenClawProfileActivityScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, bots: [Bot]) -> UIViewController {
         let model = OpenClawProfileActivityModel(client: client, account: account, bots: bots)
-        let page = MorePageController(title: "Profile", identifier: "openclaw.profile.page", OpenClawProfileActivityView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.profile, identifier: "openclaw.profile.page", OpenClawProfileActivityView(model: model))
         page.retained = [model]
         model.host = page
         if !DeviceWord.isMac {
@@ -99,7 +99,9 @@ final class OpenClawProfileActivityModel {
     var prefsSupported = true
 
     // Personal Instructions (`users.personalFile.*` — decoupled from Display Name!)
-    var personalFileAvailable = true
+    var personalFileAvailable = false
+    private(set) var loadingPersonalFile = false
+    @ObservationIgnored private var personalFileRequest = 0
     var personalFileUnavailableNote: String?
     var personalFileText = ""
     var personalFileHash: String?
@@ -303,10 +305,12 @@ final class OpenClawProfileActivityModel {
     /// The selected agent's GitHub account, for the "GitHub for …" row (admins).
     func loadAgentGitHubStatus() async {
         guard isAdmin else { return }
+        let agent = selectedAgentId
         if let res = try? await client.openClawNativeRequest("tools.github.status", params: .object([
-            "agentId": .string(selectedAgentId),
+            "agentId": .string(agent),
             "selectedScope": .string("agent"),
         ]), timeout: .seconds(12)) {
+            guard agent == selectedAgentId else { return }
             let eff = res["effective"]
             let source = eff?["source"]?.string ?? ""
             if let login = RosterText.trimmed(eff?["account"]?["login"]) {
@@ -443,18 +447,44 @@ final class OpenClawProfileActivityModel {
 
     // MARK: Decoupled Personal Instructions (`users.personalFile.*`)
 
+    func selectAgent(_ agent: String) {
+        guard agent != selectedAgentId, !busy else { return }
+        selectedAgentId = agent
+        agentGitHubLabel = nil
+        personalFileAvailable = false
+        personalFileUnavailableNote = nil
+        personalFileText = ""
+        personalFileSavedText = ""
+        personalFileHash = nil
+        Task {
+            await loadPersonalFile()
+            await loadAgentGitHubStatus()
+        }
+    }
+
     func loadPersonalFile() async {
-        personalFileConflict = false
+        let agent = selectedAgentId
+        personalFileRequest += 1
+        let request = personalFileRequest
+        loadingPersonalFile = true
+        defer { if request == personalFileRequest { loadingPersonalFile = false } }
         do {
             let pf = try await client.openClawNativeRequest("users.personalFile.get", params: .object([
-                "agentId": .string(selectedAgentId),
+                "agentId": .string(agent),
             ]), timeout: .seconds(15))
+            guard agent == selectedAgentId, request == personalFileRequest else { return }
+            personalFileConflict = false
             personalFileAvailable = true
             personalFileUnavailableNote = nil
             personalFileText = pf["content"]?.string ?? ""
             personalFileSavedText = personalFileText
             personalFileHash = RosterText.trimmed(pf["hash"])
         } catch {
+            guard agent == selectedAgentId, request == personalFileRequest else { return }
+            if personalFileDirty {
+                errorMessage = OpenClawErrors.message(for: error)
+                return
+            }
             if OpenClawErrors.isMissingScope(error) {
                 personalFileAvailable = false
                 personalFileUnavailableNote = "Personal instructions are available on multi-user Gateways. On single-user Gateways, edit USER.md in Agent Files."
@@ -466,7 +496,8 @@ final class OpenClawProfileActivityModel {
     }
 
     func savePersonalFile(forceOverwrite: Bool = false) async {
-        guard personalFileAvailable else { return }
+        guard personalFileAvailable, !loadingPersonalFile, !busy else { return }
+        let draft = personalFileText
         guard personalFileText.count <= OpenClawProfileSupport.personalFileMaxLength else {
             errorMessage = "Personal instructions exceed the \(OpenClawProfileSupport.personalFileMaxLength)-character limit."
             return
@@ -486,11 +517,11 @@ final class OpenClawProfileActivityModel {
             }
             let res = try await client.openClawNativeRequest("users.personalFile.set", params: .object([
                 "agentId": .string(selectedAgentId),
-                "content": .string(personalFileText),
+                "content": .string(draft),
                 "expectedHash": expected.map(JSONValue.string) ?? .null,
             ]), timeout: .seconds(15))
             personalFileHash = RosterText.trimmed(res["hash"])
-            personalFileSavedText = personalFileText
+            personalFileSavedText = draft
             noticeMessage = "Saved personal instructions for \(selectedAgentId)."
         } catch {
             if OpenClawProfileSupport.isPersonalFileConflict(error) {
@@ -759,13 +790,15 @@ final class OpenClawProfileActivityModel {
                     OpenClawShareHelper.share(data: data, filename: filename)
                 }
             } else if let rawUrl = RosterText.trimmed(res["url"]),
-                      let resolved = URL(string: rawUrl, relativeTo: account.baseURL)?.absoluteURL {
+                      let resolved = URL(string: rawUrl, relativeTo: account.baseURL)?.absoluteURL,
+                      let scheme = resolved.scheme?.lowercased(), scheme == "https" || scheme == "http" {
                 var req = URLRequest(url: resolved)
                 req.timeoutInterval = 25
-                if OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL) {
+                let isSameOrigin = OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL)
+                if isSameOrigin {
                     for (k, v) in client.openClawHTTPHeaders { req.setValue(v, forHTTPHeaderField: k) }
                 }
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await OpenClawWebSurfacePolicy.noRedirectSession.data(for: req)
                 if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     errorMessage = "Artifact download failed (HTTP \(http.statusCode))."
                     return
@@ -902,16 +935,16 @@ struct OpenClawProfileActivityView: View {
     @State private var accessDetailsOpen = false
     @State private var githubUsesOpen = false
     @State private var confirmReload = false
+    @State private var pendingAgent: String?
 
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
         OCPage {
-            OpenClawLinkedPageHead(
-                title: "Profile",
+            OCPageHead(
                 subtitle: "Your display name, avatar, and identity on this gateway.",
-                link: URL(string: "https://docs.openclaw.ai/web/control-ui"),
-                identifier: "openclaw.profile.learnmore"
+                learnMore: URL(string: "https://docs.openclaw.ai/web/control-ui"),
+                helpIdentifier: "openclaw.profile.learnmore"
             ) {
                 if DeviceWord.isMac {
                     Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
@@ -921,8 +954,8 @@ struct OpenClawProfileActivityView: View {
             }
             strips
             heroCard
-            accessSection
             identitySection
+            accessSection
             accountsSection
             gitHubSection
             instructionsSection
@@ -943,6 +976,14 @@ struct OpenClawProfileActivityView: View {
                             titleVisibility: .visible) {
             Button("Reload", role: .destructive) { Task { await model.loadPersonalFile() } }
             Button("Cancel", role: .cancel) {}
+        }
+        .alert("Discard unsaved instructions?", isPresented: Binding(
+            get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } }
+        ), presenting: pendingAgent) { agent in
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard and Switch", role: .destructive) { model.selectAgent(agent) }
+        } message: { agent in
+            Text("Switching to \(agent) will discard the changes you made for \(model.selectedAgentId).")
         }
         .sheet(isPresented: $model.showAdminUsersSheet) {
             OpenClawAdminUsersSheet(model: model)
@@ -1027,8 +1068,8 @@ struct OpenClawProfileActivityView: View {
         OCSection("Your access") {
             OCRows {
                 OCRow(accessSentence, subtitle: accessNote)
-                OCProfilePageRow(title: "Missing something you need?",
-                           subtitle: "Ask your server administrator to review your access. Reconnect after they make changes.",
+                OCProfilePageRow(title: "Refresh permissions",
+                           subtitle: "Reconnect after a role or permission change.",
                            stacked: !wide) {
                     Button(model.reconnecting ? "Connecting…" : "Reconnect") { Task { await model.reconnect() } }
                         .ocButton()
@@ -1306,22 +1347,22 @@ struct OpenClawProfileActivityView: View {
 
     private var agentMenu: some View {
         Menu {
-            Picker("Agent", selection: $model.selectedAgentId) {
+            Picker("Agent", selection: Binding(get: { model.selectedAgentId }, set: { agent in
+                guard agent != model.selectedAgentId else { return }
+                if model.personalFileDirty { pendingAgent = agent }
+                else { model.selectAgent(agent) }
+            })) {
                 ForEach(model.agentIds, id: \.self) { id in Text(id).tag(id) }
             }
         } label: {
             OCMenuLabel(text: "Agent: \(model.selectedAgentId)")
         }
         .accessibilityLabel("Agent")
-        .onChange(of: model.selectedAgentId) { _, _ in
-            Task {
-                await model.loadPersonalFile()
-                await model.loadAgentGitHubStatus()
-            }
-        }
+        .accessibilityValue(model.selectedAgentId)
+        .disabled(model.busy)
     }
 
-    private var showsAgentMenu: Bool { model.personalFileAvailable && model.agentIds.count > 1 }
+    private var showsAgentMenu: Bool { model.agentIds.count > 1 }
 
     private var instructionsSection: some View {
         OCSection("Personal instructions",
@@ -1333,8 +1374,11 @@ struct OpenClawProfileActivityView: View {
             OCCard {
                 if model.personalFileAvailable {
                     instructionsEditor
+                } else if let note = model.personalFileUnavailableNote, !model.loadingPersonalFile {
+                    OCHint(note)
+                    Button("Retry") { Task { await model.loadPersonalFile() } }.ocButton()
                 } else {
-                    OCHint(model.personalFileUnavailableNote ?? "Personal instructions are unavailable on this gateway.")
+                    ProgressView("Loading instructions…").frame(maxWidth: .infinity)
                 }
             }
         }
@@ -1350,14 +1394,15 @@ struct OpenClawProfileActivityView: View {
     @ViewBuilder private var instructionsEditor: some View {
         if model.personalFileConflict {
             HStack(spacing: dp(8)) {
-                Button("Reload Latest") { Task { await model.loadPersonalFile() } }
+                Button("Reload Latest") { confirmReload = true }
                     .ocButton()
                 Button("Overwrite") { Task { await model.savePersonalFile(forceOverwrite: true) } }
                     .ocButton(.danger)
             }
-            .disabled(model.busy)
+            .disabled(model.busy || model.loadingPersonalFile)
         }
         TextEditor(text: $model.personalFileText)
+            .disabled(model.loadingPersonalFile)
             .font(Font.hq(.footnote))
             .foregroundStyle(Color.hqLabel)
             .scrollContentBackground(.hidden)
@@ -1395,14 +1440,14 @@ struct OpenClawProfileActivityView: View {
     private var instructionsActions: some View {
         HStack(spacing: dp(8)) {
             if model.personalFileDirty { ProfileStatus(text: "Unsaved changes", tone: .warn) }
-            Button("Reload") {
+            Button(model.loadingPersonalFile ? "Reloading…" : "Reload") {
                 if model.personalFileDirty { confirmReload = true } else { Task { await model.loadPersonalFile() } }
             }
             .ocButton()
-            .disabled(model.busy)
+            .disabled(model.busy || model.loadingPersonalFile)
             Button(model.busy && model.personalFileDirty ? "Saving…" : "Save") { Task { await model.savePersonalFile() } }
                 .ocButton(.primary)
-                .disabled(model.busy || instructionsTooLong || !(model.personalFileDirty || model.personalFileMissing))
+                .disabled(model.busy || model.loadingPersonalFile || instructionsTooLong || !(model.personalFileDirty || model.personalFileMissing))
         }
     }
 

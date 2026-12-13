@@ -139,7 +139,9 @@ import Testing
     @Test func copiesTheReconnectsUnderTheGatewaySection() {
         let list = R.RowList(title: "Recent reconnects", rows: R.reconnectRows(R.reconnects(mixed)) { _ in "x" }, empty: "None since launch")
         let text = R.text(sections: [.init(title: "Gateway", rows: [R.Row("Address", "100.101.102.103:9119")], list: list)], errors: [])
-        #expect(text.contains("Gateway\n  Address: 100.101.102.103:9119\n  Recent reconnects:\n    2026-09-27T09:08:40.000Z: Connected in 360 ms\n    2026-09-27T09:08:20.000Z: Failed: no connection ticket after 8.0 s"))
+        let expectedTag = AppLog.tag("100.101.102.103")
+        #expect(text.contains("Gateway\n  Address: \(expectedTag)\n  Recent reconnects:\n    2026-09-27T09:08:40.000Z: Connected in 360 ms\n    2026-09-27T09:08:20.000Z: Failed: no connection ticket after 8.0 s"))
+        #expect(!text.contains("100.101.102.103") && !text.contains("9119"))
         let empty = R.text(sections: [.init(title: "Gateway", rows: [], list: .init(title: "Recent reconnects", rows: [], empty: "None since launch"))], errors: [])
         #expect(empty.contains("  Recent reconnects:\n    None since launch"))
     }

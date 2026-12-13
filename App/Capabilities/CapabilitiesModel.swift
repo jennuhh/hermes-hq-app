@@ -254,6 +254,8 @@ final class CapabilitiesModel {
         locking = []
         toolsets = toolCache[profile]; toolsError = nil; toolUsage = usageCache[profile]?.counts
         plugins = pluginCache[profile]; pluginsError = nil
+        dashboardPages = nil
+        if plugins != nil, fresh("plugins") { Task { await reloadPages() } }
         skillsNotice = nil; serversNotice = nil; pluginNotice = nil; refreshFailed = nil
         hubQuery = nil; hubResults = nil; hubError = nil; hubInstalled = []   // [hub] results belong to one bot
         hubUnsupported = false   // [hub] one bot's older Hermes doesn't speak for another bot's gateway

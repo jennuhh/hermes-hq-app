@@ -23,6 +23,35 @@ internal static class AttachmentRenderers
 {
     private static T Res<T>(string key) => ThemeBrushes.Res<T>(key);
 
+    /// A sandbox link names a gateway file. Only a click initiates a read, using the reply's
+    /// own chat even if a different gateway has since become active.
+    internal static async Task OpenDownloadAsync(Hermes.Core.Chat.ChatSession chat, string path)
+    {
+        try
+        {
+            var store = AttachmentsFeature.CenterFor(chat.Client).Media;
+            var profile = chat.Profile;
+            var session = chat.MediaSessionId;
+            var name = AttachmentCenter.SafeName(path);
+            if (MediaKinds.Kind(name) == MediaKind.Image)
+            {
+                MediaViewerWindow.Show([new ViewerItem(name, () => store.GatewayImageAsync(path, name, profile, session))], 0);
+                return;
+            }
+            var file = await store.GatewayFileAsync(path, name, profile, session);
+            // Never launch a generated URL or file in the shell. Unsupported types can be saved explicitly.
+            var route = Hermes.Core.Artifacts.FileWindowRoute.For(name, new FileInfo(file).Length);
+            if (route is not (Hermes.Core.Artifacts.FileWindowShows.OwnApp or Hermes.Core.Artifacts.FileWindowShows.Page)
+                && Shell.FileWindows.Open?.Invoke(file, name, path) == true) return;
+            await MediaActions.SaveAsAsync(file, name);
+        }
+        catch (Exception e)
+        {
+            await MediaActions.AlertAsync(App.Window?.Content?.XamlRoot, "Couldn’t Open File",
+                e is MediaLoadException load ? load.FileMessage : "Couldn’t load this file from the gateway.");
+        }
+    }
+
     public static UIElement Attachment(ChatPart part, ChatMessage message)
     {
         var a = ((AttachmentPart)part).Attachment;
@@ -340,7 +369,7 @@ internal static class AttachmentRenderers
             if (_a.Kind == AttachmentKind.Link)
             {
                 var target = _a.GatewayPath ?? _a.Name;
-                if (Uri.TryCreate(target.Contains("://") ? target : "https://" + target, UriKind.Absolute, out var url)) await Launcher.LaunchUriAsync(url);
+                await SafeLauncher.TryOpenHttpAsync(target, allowDefaultHttpsPrefix: true);
                 return;
             }
             // A second click while it downloads cancels: "Cancelled" for 1.5 s, then the usual detail.
@@ -454,7 +483,7 @@ internal static class AttachmentRenderers
             var link = new HyperlinkButton { Content = $"Open image: {info.Name}" };
             link.Click += async (_, _) =>
             {
-                if (a.Source is AttachmentSource.Remote r) await Launcher.LaunchUriAsync(r.Url);
+                if (a.Source is AttachmentSource.Remote r) await SafeLauncher.TryOpenHttpAsync(r.Url);
                 else await FileRow.OpenGatewayFileAsync(a, root.XamlRoot, null);
             };
             root.Children.Add(link);

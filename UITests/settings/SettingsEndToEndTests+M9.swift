@@ -98,17 +98,21 @@ extension SettingsEndToEndTests {
         let notes = app.cells["bot-row-notes"]
         m9ScrollTo(notes, in: app)
         XCTAssertTrue(appears(notes, app, "m9b-notes-row"), "Notes has never been talked to")
-        let greeting = app.staticTexts["No messages yet. Say hello."]
+        let greeting = app.staticTexts["chat.intro.title"]
         let blank = app.descendants(matching: .any)["chat.intro.off"]
 
         notes.tap()
         XCTAssertTrue(app.textViews["composer.text"].waitForExistence(timeout: 8), "the chat opens")
         XCTAssertTrue(appears(greeting, app, "m9b-intro-on", timeout: 8), "on by default: the bot's face and greeting")
+        XCTAssertTrue(greeting.label == "Where should we start?" || app.staticTexts["No messages yet. Say hello."].exists)
         XCTAssertFalse(blank.exists)
         shot(app, "m9-intro-splash-on")
         app.navigationBars.buttons.firstMatch.tap()
 
         openSettings(app)
+        let chatSettings = app.buttons["settings.chat-row"]
+        XCTAssertTrue(chatSettings.waitForExistence(timeout: 8))
+        chatSettings.tap()
         let toggle = app.switches["settings.intro-splash"]
         m9ScrollTo(toggle, in: app)
         XCTAssertTrue(appears(toggle, app, "m9b-intro-row"), "Settings › Chat shows Intro Splash")
@@ -124,6 +128,7 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(appears(blank, app, "m9b-intro-off", timeout: 8), "off: the empty chat is blank")
         XCTAssertEqual(blank.label, "No messages yet", "VoiceOver still hears that the chat is empty")
         XCTAssertFalse(greeting.exists, "no greeting")
+        XCTAssertFalse(app.buttons["chat.intro.starter.0"].exists, "no draft suggestions")
         XCTAssertFalse(app.buttons["chat.intro.info"].exists, "no intro capsules")
         shot(app, "m9-intro-splash-off")
         app.navigationBars.buttons.firstMatch.tap()
@@ -138,6 +143,8 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(appears(blank, app, "m9b-intro-off-relaunch", timeout: 10), "still off after a relaunch")
         app.navigationBars.buttons.firstMatch.tap()
         openSettings(app)
+        XCTAssertTrue(chatSettings.waitForExistence(timeout: 8))
+        chatSettings.tap()
         m9ScrollTo(toggle, in: app)
         XCTAssertFalse(m9IsOn(toggle))
         m9Flip(toggle)

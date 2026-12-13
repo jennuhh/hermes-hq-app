@@ -74,6 +74,7 @@ public interface IParkedRosters
 
 public sealed class FileParkedRosters(string root) : IParkedRosters
 {
+    private readonly Dictionary<string, IReadOnlyList<ParkedChat>> _written = [];
     private string PathFor(string key) =>
         System.IO.Path.Combine(root, "parked-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..24] + ".json");
 
@@ -87,15 +88,24 @@ public sealed class FileParkedRosters(string root) : IParkedRosters
     {
         try
         {
-            Directory.CreateDirectory(root);
-            File.WriteAllText(PathFor(accountKey), JsonSerializer.Serialize(chats));
+            lock (_written)
+            {
+                if (_written.TryGetValue(accountKey, out var previous) && previous.SequenceEqual(chats)) return;
+                Directory.CreateDirectory(root);
+                File.WriteAllText(PathFor(accountKey), JsonSerializer.Serialize(chats));
+                _written[accountKey] = chats.ToArray();
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public void Forget(string accountKey)
     {
-        try { File.Delete(PathFor(accountKey)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        lock (_written)
+        {
+            _written.Remove(accountKey);
+            try { File.Delete(PathFor(accountKey)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 }
 
@@ -153,30 +163,40 @@ public sealed class GatewayHub
         MakeReader = makeReader ?? (a => SessionParkedReader.For(a, store, _renewals, () => Now()));
     }
 
+    private readonly object _accountGate = new();
     private SavedAccounts? _cached;
     private long _cachedAt;
 
     /// The saved list. A read of the Credential Locker is kept for a second, so drawing the rows doesn't read it again
     /// and again; the hub's own writes and AccountsChanged() read afresh.
-    public SavedAccounts Saved()
+    public SavedAccounts Saved() => CurrentAccounts().Snapshot();
+
+    // Display-only reads never mutate or expose the cached lists.
+    private SavedAccounts CurrentAccounts()
     {
-        var now = Environment.TickCount64;
-        if (_cached == null || now - _cachedAt > 1000)
+        lock (_accountGate)
         {
-            _cached = SavedAccounts.FromJson(_store.Read());
-            _cachedAt = now;
+            var now = Environment.TickCount64;
+            if (_cached == null || now - _cachedAt > 1000)
+            {
+                _cached = SavedAccounts.FromJson(_store.Read());
+                _cachedAt = now;
+            }
+            return _cached;
         }
-        return SavedAccounts.FromJson(_cached.ToJson()); // a copy: callers change it
     }
 
     private void Write(SavedAccounts saved)
     {
-        _store.Write(saved.ToJson());
-        _cached = null;
+        lock (_accountGate)
+        {
+            _store.Write(saved.ToJson());
+            _cached = null;
+        }
     }
 
     /// Two or more saved gateways: the foot becomes a switcher and the news check runs.
-    public bool IsShown => Saved().Accounts.Count > 1;
+    public bool IsShown => CurrentAccounts().Accounts.Count > 1;
 
     public bool IsRemoving(string key) => _removing.Contains(key);
 
@@ -186,7 +206,7 @@ public sealed class GatewayHub
     {
         get
         {
-            var saved = Saved();
+            var saved = CurrentAccounts();
             var current = CurrentKey ?? saved.Current;
             return [.. saved.Accounts.Select(a =>
             {
@@ -203,7 +223,7 @@ public sealed class GatewayHub
         }
     }
 
-    public int OtherNews => Saved().Accounts.Where(a => a.Key != CurrentKey).Sum(a => _counts.GetValueOrDefault(a.Key));
+    public int OtherNews => CurrentAccounts().Accounts.Where(a => a.Key != CurrentKey).Sum(a => _counts.GetValueOrDefault(a.Key));
 
     public string CurrentTitle => Rows.FirstOrDefault(r => r.IsCurrent)?.Title ?? "";
 
@@ -285,10 +305,16 @@ public sealed class GatewayHub
     }
 
     /// The saved accounts changed outside the hub (a sign-in, a sign-out): counts for removed accounts go.
-    public void AccountsChanged()
+    public void AccountsChanged() => AccountsChanged(null);
+
+    public void AccountsChanged(SignIn.RestoreState.SignedIn? restored)
     {
-        _cached = null;
-        var keys = Saved().Accounts.Select(a => a.Key).ToHashSet();
+        lock (_accountGate)
+        {
+            _cached = restored?.Accounts?.Snapshot();
+            _cachedAt = Environment.TickCount64;
+        }
+        var keys = CurrentAccounts().Accounts.Select(a => a.Key).ToHashSet();
         foreach (var k in _counts.Keys.Where(k => !keys.Contains(k)).ToList()) _counts.Remove(k);
         _expired.RemoveWhere(k => !keys.Contains(k));
         _unreachable.RemoveWhere(k => !keys.Contains(k));

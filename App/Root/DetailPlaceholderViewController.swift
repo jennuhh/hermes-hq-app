@@ -1,9 +1,8 @@
 // [m9/ipad] The right pane with nothing open (docs/spec/3x-ipad.md §6, D8): a quiet placeholder. It never opens a
-// chat by itself (opening one marks it read). Its words name no kind of item: the list beside it can be any tab's.
+// chat by itself (opening one marks it read). In Projects the words follow the directory or the open folder.
 // Colours are the theme's (HQPalette), so Desktop Look, skins and High Contrast reach it. Its background follows the
-// list beside it (grouped for More, the page elsewhere), so the two panes read as one window. The symbol is a neutral
-// pane, not a chat's, and "Choose an item" goes while the list beside it is empty (there is nothing to choose). A list
-// posts `listStateChanged` when its empty state changes (the roster loads, the store answers), so the words keep up.
+// list beside it (grouped for More, the page elsewhere). The pane only suggests choosing an item
+// when the list has items. A list posts `listStateChanged` when its empty state changes (the roster loads, the store answers), so the words keep up.
 
 import UIKit
 
@@ -33,13 +32,17 @@ final class DetailPlaceholderViewController: UIViewController {
         takeColour(of: list)
         listIsEmpty = (list as? PaneListEmptiness)?.paneListIsEmpty ?? (list?.contentUnavailableConfiguration != nil)
         if DeviceWord.isMac { return followOnMac(list) }
+        let words = Self.projectWords(for: list) ?? (title: "Nothing Selected", detail: "Choose an item from the list.")
+        HQEmptyState.styleSymbol(symbol, symbol: symbolName)
+        heading.text = words.title
+        detail.text = words.detail
         detail.isHidden = listIsEmpty
-        stack.accessibilityLabel = listIsEmpty ? "Nothing Selected" : "Nothing Selected. Choose an item from the list."
+        stack.accessibilityLabel = listIsEmpty ? words.title : words.title + ". " + words.detail
     }
 
     /// [mac] Stress test 2026-10-28 #7, #67: the words name what the list beside it holds ("No Chat Open, Choose a bot
     /// to open its chat"), not "an item". [mac] Round 2: the pane shows them beside an empty list too: a blank pane
-    /// (Jobs, Artifacts) read as broken. The iPad keeps its words (its UI tests read them).
+    /// (Jobs, Artifacts) read as broken. Other iPad lists keep their generic prompt.
     /// [mac-audit G] Owner 2026-11-02 (Mac audit #18): beside an empty list the pane says nothing. "No Jobs" with its
     /// New Job… button and "No Job Selected" beside it were two empty states at once (Jobs, Artifacts, Kanban); the
     /// list's own state, with its button, is the one that shows, as Notes leaves the note pane blank beside an empty
@@ -62,6 +65,7 @@ final class DetailPlaceholderViewController: UIViewController {
             #endif
         } : nil
         let words = Self.macWords(for: list)
+        HQEmptyState.styleSymbol(symbol, symbol: symbolName)
         heading.text = words?.title
         detail.text = words?.detail
         detail.isHidden = false
@@ -80,6 +84,18 @@ final class DetailPlaceholderViewController: UIViewController {
         return state
     }
 
+    private static func projectWords(for list: UIViewController?) -> (title: String, detail: String)? {
+        guard let sessions = list as? SessionsViewController else { return nil }
+        if sessions.isProjectDirectory {
+            let action = DeviceWord.isMac ? "click" : "tap"
+            return ("Choose a project", "Open a project to see its chats, or \(action) + beside it to start one.")
+        }
+        if sessions.isProjectPage {
+            return ("No Chat Open", "Choose a chat or start a new one in this project.")
+        }
+        return nil
+    }
+
     /// [mac] The pane's title and line for the list on show in the left pane. Mac polish #57: nil, a blank pane, beside
     /// a place that isn't a list to choose from (the Tools: Files, Changes, Terminal, Status & Maintenance, Spawn Tree,
     /// Star Map), where "Choose an item from the list" named a list that isn't there. The pages whose rows open beside
@@ -88,7 +104,8 @@ final class DetailPlaceholderViewController: UIViewController {
     /// Sessions, "No Job Selected" beside Jobs, "No Artifact Selected", "No Task Selected" beside Kanban and "No Task
     /// Open" beside Tasks. A click in the list opens the thing here, so every one says "Open".
     static func macWords(for list: UIViewController?) -> (title: String, detail: String)? {
-        switch list {
+        if let words = projectWords(for: list) { return words }
+        return switch list {
         case is BotsViewController: ("No Chat Open", "Choose a bot to open its chat.")
         case is SessionsViewController: ("No Chat Open", "Choose a chat from the list.")
         case is JobsViewController: ("No Job Open", "Choose a job from the list.")
@@ -181,7 +198,7 @@ final class DetailPlaceholderViewController: UIViewController {
         #endif
 
         // [design-study step 2] The one empty state's symbol, title, line and gaps (`HQEmptyState`), on every device.
-        HQEmptyState.styleSymbol(symbol, symbol: Self.symbolName)
+        HQEmptyState.styleSymbol(symbol, symbol: symbolName)
         if heading.text == nil { heading.text = "Nothing Selected" }   // [mac] `follow` may have named it already
         HQEmptyState.styleTitle(heading)
         if detail.text == nil { detail.text = "Choose an item from the list." }
@@ -222,10 +239,13 @@ final class DetailPlaceholderViewController: UIViewController {
         }
     }
 
-    /// [mac-polish-1209] The empty pane's symbol. On the Mac it was the inspector's `sidebar.right`, so the pane looked
-    /// like the inspector's button; a conversation reads as "a chat opens here". The iPad keeps its neutral pane.
-    private static var symbolName: String {
-        DeviceWord.isMac ? "bubble.left.and.bubble.right" : "sidebar.right"
+    /// Match the next choice in Projects. Keep the neutral pane for the other iPad tabs.
+    private var symbolName: String {
+        if let sessions = followed as? SessionsViewController {
+            if sessions.isProjectDirectory { return "folder" }
+            if sessions.isProjectPage { return "bubble.left.and.bubble.right" }
+        }
+        return DeviceWord.isMac ? "bubble.left.and.bubble.right" : "sidebar.right"
     }
 
     #if targetEnvironment(macCatalyst)
@@ -251,7 +271,7 @@ final class DetailPlaceholderViewController: UIViewController {
     private lazy var measure = stack.widthAnchor.constraint(lessThanOrEqualToConstant: MacInset.emptyMeasure)
 
     @objc private func refreshFonts() {
-        HQEmptyState.styleSymbol(symbol, symbol: Self.symbolName)
+        HQEmptyState.styleSymbol(symbol, symbol: symbolName)
         HQEmptyState.styleTitle(heading)
         HQEmptyState.styleText(detail)
         view.setNeedsLayout()

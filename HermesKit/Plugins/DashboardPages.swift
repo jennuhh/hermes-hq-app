@@ -96,10 +96,22 @@ nonisolated struct PluginDashboardPage: Sendable, Hashable, Identifiable {
 
 /// What a page may ask the app for, and how the app reads the answers (pure, so the tests can hold it).
 nonisolated enum PluginPageBridge {
+    /// True when `plugin` is a safe identifier matching `^[A-Za-z0-9._-]+$` (and not `.` or `..`).
+    static func isValidPluginIdentifier(_ plugin: String) -> Bool {
+        guard !plugin.isEmpty, plugin != ".", plugin != ".." else { return false }
+        return plugin.unicodeScalars.allSatisfy { s in
+            (s.value >= 0x30 && s.value <= 0x39) // 0-9
+            || (s.value >= 0x41 && s.value <= 0x5A) // A-Z
+            || (s.value >= 0x61 && s.value <= 0x7A) // a-z
+            || s == "." || s == "_" || s == "-"
+        }
+    }
+
     /// The request path the app sends for a page's fetchJSON/authedFetch, or nil when the page may not ask for it:
-    /// only the plugin's own `/api/plugins/<name>/` routes, with the bot's `?profile=` added (as the dashboard's
-    /// fetchJSON does) unless the page named one itself.
+    /// only the plugin's own `/api/plugins/<name>/` routes. Any caller-supplied `?profile=` query items are stripped
+    /// and the controller's bound `profile` is unconditionally enforced to preserve per-bot isolation.
     static func allowedPath(_ raw: String, plugin: String, profile: String) -> String? {
+        guard isValidPluginIdentifier(plugin) else { return nil }
         guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.count < 8192,
               !raw.unicodeScalars.contains(where: { $0 == "\\" || $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
         guard let parts = URLComponents(string: "https://page.invalid" + raw) else { return nil }
@@ -108,16 +120,27 @@ nonisolated enum PluginPageBridge {
         if decoded.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) { return nil }
         let own = "/api/plugins/\(plugin)"
         guard decoded == own || decoded.hasPrefix(own + "/") else { return nil }
-        var query = parts.percentEncodedQuery ?? ""
-        let named = (parts.queryItems ?? []).contains { $0.name == "profile" }
-        if !named, !profile.isEmpty, profile != "default" {
-            let item = "profile=" + (profile.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? profile)
-            query = query.isEmpty ? item : query + "&" + item
+        var encodedItems = (parts.percentEncodedQueryItems ?? []).filter { item in
+            let decodedName = item.name.removingPercentEncoding ?? item.name
+            return decodedName.lowercased() != "profile"
         }
+        if !profile.isEmpty, profile != "default" {
+            let encodedProfile = profile.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? profile
+            encodedItems.append(URLQueryItem(name: "profile", value: encodedProfile))
+        }
+        let query = encodedItems.map { item in
+            if let value = item.value { return "\(item.name)=\(value)" }
+            return item.name
+        }.joined(separator: "&")
         return query.isEmpty ? path : path + "?" + query
     }
 
     static let methods: Set<String> = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
+
+    /// GBrain uses GET for reads. Other dashboards may use POST to run a query.
+    static func permits(method: String, plugin: String, readOnly: Bool) -> Bool {
+        !readOnly || plugin != PluginCatalogEntry.gbrainPluginName || method == "GET" || method == "HEAD"
+    }
 
     /// A 404 that means the server has no route for the plugin at all (FastAPI's bare "Not Found"), not a route of the
     /// plugin answering that something isn't there ("Subject not found").

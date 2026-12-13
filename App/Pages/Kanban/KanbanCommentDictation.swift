@@ -34,6 +34,7 @@ final class KanbanCommentDictation {
     @ObservationIgnored var isAvailable: () -> Bool
     @ObservationIgnored var isOnScreen: () -> Bool
     @ObservationIgnored var currentTaskKey: () -> String
+    @ObservationIgnored var commentRevision: () -> Int
     @ObservationIgnored var onDeliver: (String) -> Void
     @ObservationIgnored var onOpenVoiceSettings: () -> Void
     /// Tests swap this so starting a fake dictation never triggers a real SpeechAnalyzer model check.
@@ -58,6 +59,7 @@ final class KanbanCommentDictation {
         isAvailable: @escaping () -> Bool,
         isOnScreen: @escaping () -> Bool,
         currentTaskKey: @escaping () -> String,
+        commentRevision: @escaping () -> Int,
         onDeliver: @escaping (String) -> Void,
         onOpenVoiceSettings: @escaping () -> Void = {}
     ) {
@@ -66,6 +68,7 @@ final class KanbanCommentDictation {
         self.isAvailable = isAvailable
         self.isOnScreen = isOnScreen
         self.currentTaskKey = currentTaskKey
+        self.commentRevision = commentRevision
         self.onDeliver = onDeliver
         self.onOpenVoiceSettings = onOpenVoiceSettings
         observe()
@@ -120,7 +123,14 @@ final class KanbanCommentDictation {
         let key = currentTaskKey()
         prepareWords()
         AppLog.trace("pages", "dictating into kanban comment")
-        controller.start(in: source, for: self, onNotice: { [weak self] notice in
+        let revision = commentRevision()
+        let scope = source.memoScope
+        let draft = DictationDraft { [weak self] in
+            guard let self else { return false }
+            return self.currentTaskKey() == key && self.commentRevision() == revision &&
+                self.source()?.memoScope == scope && self.isOnScreen() && self.isAvailable()
+        }
+        controller.start(in: source, for: self, draft: draft, onNotice: { [weak self] notice in
             guard let self, self.currentTaskKey() == key else { return }
             self.notice = notice
         }) { [weak self] words in

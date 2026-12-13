@@ -42,12 +42,14 @@ internal static class CapabilitiesServices
     public static WebCatalog<MarketSkill> SkillCatalog { get; } = MarketCatalogs.Skills(Path.Combine(AppPaths.Root, "catalogs"));
     public static HermesClient? Client { get; private set; }
     public static CapabilitiesApi? Api { get; private set; }
+    public static bool ReadOnly => Api is not { ReadOnly: false } || Insights.CommandCenterModel.IsReadOnlyGateway(Client);
     public static ManagedConnectorsApi? Managed { get; private set; }
     private static readonly Dictionary<string, ManagedAppsState> ManagedStates = [];
     private static readonly Dictionary<string, NousAccount> NousAccounts = [];
     /// A `connection.update` moved a managed sign-in on (raised on a background thread).
     public static event Action? ManagedChanged;
     private static CancellationTokenSource? _sweep;
+    private static SemaphoreSlim? _rosterChanged;
 
     /// The stand-in gateway's pages are loopback http (the e2e and the CI's screenshots).
     public static bool LoopbackGateway => Client?.Session.Address is { } a && a.Endpoint("/", null).IsLoopback;
@@ -106,34 +108,38 @@ internal static class CapabilitiesServices
     /// creates or clears an issue; a failure is read again after the debounce.
     private static void Sweep()
     {
-        if (Client is not { Bots: { } bots } || Api is not { } api) return;
-        if (_sweep is { IsCancellationRequested: false }) return;
-        var cts = new CancellationTokenSource();
-        _sweep = cts;
-        var profiles = ServerIssues.SweepOrder(bots.Where(b => !b.Hidden).Select(b => b.Name));
+        if (Client is not { Bots: not null } client || Api is not { } api) return;
+        if (_sweep is { IsCancellationRequested: false })
+        {
+            try { _rosterChanged?.Release(); } catch (SemaphoreFullException) { }
+            return;
+        }
+        var cts = _sweep = new CancellationTokenSource();
+        var changed = _rosterChanged = new SemaphoreSlim(0, 1);
         _ = Task.Run(async () =>
         {
-            while (!cts.IsCancellationRequested)
+            var checks = new Dictionary<string, ConnectorSweep>();
+            try
             {
-                var sawFailure = false;
-                for (var i = 0; i < profiles.Count && !cts.IsCancellationRequested; i += 2)
+                while (!cts.IsCancellationRequested)
                 {
-                    var pair = profiles.Skip(i).Take(2).ToList();
-                    var reads = pair.Select(async p =>
+                    var profiles = ServerIssues.SweepOrder((client.Bots ?? []).Where(b => !b.Hidden).Select(b => b.Name));
+                    foreach (var removed in checks.Keys.Except(profiles).ToList()) checks.Remove(removed);
+                    foreach (var profile in profiles) checks.TryAdd(profile, new ConnectorSweep());
+                    foreach (var pair in profiles.Where(p => checks[p].Next <= DateTimeOffset.UtcNow).Chunk(2))
                     {
-                        try { return (p, await api.ServersWithStatusAsync(p, cts.Token)); }
-                        catch (Exception) { return (p, (List<McpServer>?)null); }
-                    }).ToList();
-                    foreach (var (p, list) in await Task.WhenAll(reads))
-                    {
-                        if (list == null) continue;
-                        if (list.Any(s => s.Enabled && s.Status == "failed")) sawFailure = true;
-                        Issues.Report(p, list);
+                        cts.Token.ThrowIfCancellationRequested();
+                        var answers = await Task.WhenAll(pair.Select(async p => (p, await checks[p].ReadAsync(
+                            () => api.McpServersAsync(p, cts.Token), () => api.McpStatusAsync(p, cts.Token), cts.Token))));
+                        foreach (var (p, list) in answers)
+                            if (list != null && !cts.IsCancellationRequested && Client == client) Issues.Report(p, list);
                     }
+                    var deadline = checks.Values.Select(c => c.Next).DefaultIfEmpty(DateTimeOffset.UtcNow.AddMinutes(10)).Min();
+                    var delay = TimeSpan.FromMilliseconds(Math.Max(0, (deadline - DateTimeOffset.UtcNow).TotalMilliseconds));
+                    await changed.WaitAsync(delay, cts.Token);
                 }
-                try { await Task.Delay(sawFailure ? ServerIssues.Debounce + TimeSpan.FromSeconds(2) : TimeSpan.FromMinutes(10), cts.Token); }
-                catch (OperationCanceledException) { return; }
             }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         });
     }
 

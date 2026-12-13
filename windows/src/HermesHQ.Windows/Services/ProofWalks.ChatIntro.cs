@@ -11,9 +11,8 @@ namespace HermesHQ.Services;
 
 /// [WIN-CHAT-INTRO] The CI's walk for the empty chat's intro on the composer stand-in (windows/ci/windows.yml), right after
 /// new-chat-bare and on the same synthetic chat kind (`session.create` with no messages: no rows until its first send):
-///   chat-intro       A new empty chat for the stand-in's default bot: the intro shows the roster's bot name (not the
-///                    chat's "New Chat"), its role/description lines deduped (else "No messages yet. Say hello."), Bot
-///                    Info and Name Chat, and no Talk (not on Windows). Words typed in the box.
+///   chat-intro       A new empty chat for the stand-in's default bot shows the greeting, roster details, three
+///                    editable starters, Bot Info and Name Chat. Press one and replace the draft before sending.
 ///   chat-intro-off   Greeting on Empty Chats switched off: the intro is gone, "No messages yet" stays for a screen reader,
 ///                    and the box still has its words and the keyboard. Switched on again: the intro is back.
 ///   chat-intro-sent  The words sent: the stand-in took exactly one prompt.submit of them, the chat has its first row and
@@ -41,6 +40,11 @@ internal static partial class ProofWalks
             var page = await Until(() => ChatPage.Current is { IsLoaded: true } p && p.StoredId == id ? p : null, "the new chat");
             if (page.ChatTitle != Hermes.Core.Composer.NewChatCommand.Title) throw new InvalidOperationException($"the new chat is titled {page.ChatTitle}");
             await Until(() => FindIn(page, "chat.intro"), "the empty chat's intro");
+            var first = await Until(() => FindIn(page, "chat.intro.starter.0"), "the empty chat's starters");
+            Need(page, "chat.intro.starter.1");
+            Need(page, "chat.intro.starter.2");
+            if (((TextBlock)Need(page, "chat.start.greeting")).Text != ChatStarter.Greeting)
+                throw new InvalidOperationException("the new chat greeting changed");
             if (page.MessageCount != 0) throw new InvalidOperationException($"the new chat has {page.MessageCount} rows");
 
             var row = hub.Bots.Bot(bot.Name)!;
@@ -49,8 +53,8 @@ internal static partial class ProofWalks
             if (title != name) throw new InvalidOperationException($"the intro names \"{title}\", not the bot \"{name}\"");
             if (title == page.ChatTitle) throw new InvalidOperationException("the intro shows the chat's title, not the bot's name");
             var lines = ChatIntro.Lines(name, row.Role, row.Model.Description);
-            var body = ((TextBlock)Need(page, "chat.intro.body")).Text;
-            if (body != ChatIntro.Body(lines)) throw new InvalidOperationException($"the intro's line reads \"{body}\", not \"{ChatIntro.Body(lines)}\"");
+            var body = (FindIn(page, "chat.intro.body") as TextBlock)?.Text;
+            if (body != lines.About) throw new InvalidOperationException($"the intro's line reads \"{body}\", not \"{lines.About}\"");
             var role = FindIn(page, "chat.intro.role") as TextBlock;
             if ((role?.Text) != lines.Role) throw new InvalidOperationException($"the intro's role reads \"{role?.Text}\", not \"{lines.Role}\"");
             Need(page, "chat.intro.info");
@@ -59,13 +63,22 @@ internal static partial class ProofWalks
             AppLog.Note("automation", $"walk chat-intro: \"{title}\" / role \"{lines.Role}\" / \"{body}\", Bot Info and Name Chat");
 
             var box = (TextBox)Need(page, "chat.composer");
+            var url = client.Session.Address.ToString();
+            var mark = WalkProof.LastCallAt(await StandIn(url, "/__menus/state"));
+            await shot("chat-intro");
+            Invoke(first);
+            var starter = ChatStarter.Suggestions(name, row.Role, row.Model.Description, page.StartInProject)[0];
+            await Until(() => box.Text == starter.Draft && FindIn(page, "chat.intro.starter.0") == null ? box : null,
+                "a starter inserted into the composer");
+            if (page.MessageCount != 0 || box.FocusState == FocusState.Unfocused || box.SelectionStart != box.Text.Length)
+                throw new InvalidOperationException("the starter did not leave a focused, editable draft");
+            box.Text = "";
             box.Focus(FocusState.Keyboard);
             if (!await KeysAsync(() => Keys.Type(IntroDraft), () => box.Text == IntroDraft, "typing"))
             {
                 box.Text = IntroDraft;   // a WinUI TextBox's peer gives no managed Value pattern (CI run 44976036331)
                 box.SelectionStart = IntroDraft.Length;
             }
-            await shot("chat-intro");
 
             // Off: blank, still heard, the box untouched.
             ChatIntro.IsOn = false;
@@ -80,8 +93,6 @@ internal static partial class ProofWalks
             BoxKept(page, box);
 
             // The first send replaces the intro with its own row.
-            var url = client.Session.Address.ToString();
-            var mark = WalkProof.LastCallAt(await StandIn(url, "/__menus/state"));
             if (!await KeysAsync(() => Keys.Press(Keys.Enter), () => page.MessageCount > 0, "Enter"))
                 Invoke(Need(page, "chat.send"));
             await Until(() => page.MessageCount > 0 && FindIn(page, "chat.intro") == null && FindIn(page, "chat.intro.off") == null ? page : null,

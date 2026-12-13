@@ -46,14 +46,15 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let clean = SelectionQuotes.trim(comment)
         if !clean.isEmpty { text += (text.isEmpty || text.hasSuffix("\n\n") ? "" : "\n\n") + clean }
         textView.becomeFirstResponder()
-        send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
+        send(command: command)
     }
-    /// For the length of a send: whether, while a reply runs, the message waits in the queue instead of going into the
-    /// reply. A tap on Send or Return follows Settings › Chat › Send While Replying (`SendWhileBusy`); ⌘Return does
-    /// the other one (the desktop's ⌘Enter, `use-composer-submit.ts:360-367`); Send's hold menu says which.
-    var sendsToQueue: Bool { pickedQueue ?? SendWhileBusy.queues(chosen: SendWhileBusy.chosen) }
-    /// Set for the length of a ⌘Return send or one picked from Send's hold menu; nil, a tap.
-    private var pickedQueue: Bool?
+    /// Scoped to the synchronous submit callback. Holding Send or pressing ⌘Return never
+    /// changes the saved choice or the next message.
+    private(set) var pickedSendMode: SendWhileBusy?
+    var sendMode: SendWhileBusy {
+        (pickedSendMode ?? SendWhileBusy.chosen).available(allowAuto: offersAuto)
+    }
+    var sendsToQueue: Bool { sendMode == .queue }
     var onStop: (() -> Void)?
     /// How a composer height change should be animated by the host screen.
     enum HeightChangeStyle {
@@ -76,6 +77,23 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var macAvailableHeight: (() -> CGFloat)?
     /// [attachments] The field's text changed (typed or set): the chat's draft keeps it (docs/spec/1x-attachments.md §6.6).
     var onTextChange: ((String) -> Void)?
+    /// Unlike Send, a starter needs a completely untouched draft, including whitespace and attachments.
+    var canInsertStarter: Bool {
+        isEnabled && !isRunning && viewOnlyReason == nil && textView.textStorage.length == 0
+            && textView.markedTextRange == nil && attachmentCount == 0 && !attachmentsPreparing
+            && !editingQueued && editBanner == nil && !dictating && !memoActive && memoChip == nil && recorderContent == nil
+    }
+    var onStarterAvailabilityChange: (() -> Void)? {
+        didSet { starterAvailable = canInsertStarter }
+    }
+    private var starterAvailable = false
+    private func updateStarterAvailability() {
+        guard let onStarterAvailabilityChange else { return }
+        let available = canInsertStarter
+        guard starterAvailable != available else { return }
+        starterAvailable = available
+        onStarterAvailabilityChange()
+    }
     /// [composer-drawers] The text or the caret moved: the slash / @ drawer follows (docs/spec/3x-composer.md §9, §10).
     var onDrawerInput: (() -> Void)?
 
@@ -107,8 +125,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         return needed > width ? "Message" : placeholder
     }
     var isRunning = false { didSet { if isRunning != oldValue { updatePrimary(animated: true) } } }
-    /// [groups] false in a room: a send mid-round joins the round, so Send has no Steer / Queue hold.
-    var offersSteerQueue = true
+    /// Rooms, unanswered prompts and paused queues can limit which overrides apply.
+    var offersSteerQueue = true { didSet { if offersSteerQueue != oldValue { updatePrimary(animated: false) } } }
+    var offersAuto = false { didSet { if offersAuto != oldValue { updatePrimary(animated: false) } } }
     /// Sending allowed (the field stays editable either way, so a draft can be typed while reconnecting).
     var isEnabled = true { didSet { updatePrimary(animated: false); updateMic() } }   // VOICE: the mic dims too
     var allowsDeferredSend = false { didSet { if oldValue != allowsDeferredSend { updatePrimary(animated: false) } } }
@@ -229,6 +248,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             oldValue?.removeFromSuperview()
             if let editBanner { addSubview(editBanner) }
             reservedBannerHeight = editBannerHeight
+            updateStarterAvailability()
             invalidateIntrinsicContentSize(); onHeightChange?(); setNeedsLayout()
         }
     }
@@ -332,7 +352,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
     }
     /// A take runs in this chat: the mic gives way to the recorder.
-    var memoActive = false { didSet { if memoActive != oldValue { updateMic(); setNeedsLayout() } } }
+    var memoActive = false { didSet { if memoActive != oldValue { updateMic(); updateStarterAvailability(); setNeedsLayout() } } }
     var memoPrimary: MemoPrimary = .normal { didSet { if memoPrimary != oldValue { updatePrimary(animated: true) } } }
     /// Send while the recorder shows Send, or with a draft chip (the field's words go with the memo).
     var onMemoSend: (() -> Void)?
@@ -405,6 +425,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var recorderContent: UIView? {
         didSet {
             guard recorderContent !== oldValue else { return }
+            updateStarterAvailability()
             if recorderContent != nil, isMacExpanded { setMacExpanded(false, animated: false) }
             defer { if heard != nil { heardChanged() } }   // [live words] the words row comes and goes with the recorder
             oldValue?.removeFromSuperview()
@@ -780,6 +801,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// [keyboard] The pull down on the message box that puts the keyboard away (see `init`).
     private let pullGate = ComposerPullGate()
+    /// [quick-thinking] The pull up on the message box that opens and scrubs the quick thinking slider (see `init`).
+    var onThinkingPull: ((UIPanGestureRecognizer) -> Void)?
+    /// [quick-thinking] VoiceOver action to open the pinned quick thinking slider.
+    var onQuickThinkingAction: (() -> Void)? { didSet { syncThinkingAccessibilityAction() } }
+    private let thinkingPullGate = ComposerThinkingPullGate()
 
     /// Downward, steeper than it is sideways, while the field has the keys and no memo holds the circle; in a field
     /// with more lines than it shows, only from its first line (further down the drag scrolls the words).
@@ -789,6 +815,49 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         guard v.y > 0, v.y > abs(v.x) * 1.5 else { return false }
         let scrolls = textView.contentSize.height > textView.bounds.height + 1
         return !scrolls || textView.contentOffset.y <= 0 || !textView.bounds.contains(pan.location(in: textView))
+    }
+
+    /// Upward, steeper than it is sideways, while no voice memo / dictation owns the bar and not starting on the mic
+    /// or primary button (so hold-and-slide-up-to-lock voice memos never conflict). In a scrollable multi-line field,
+    /// only once scrolled to the bottom (or when starting outside the text view), mirroring `pullMayBegin`.
+    func canBeginThinkingPull(velocity: CGPoint, locationInSelf: CGPoint, locationInTextView: CGPoint) -> Bool {
+        guard QuickThinkingSwipePref.isOn, onThinkingPull != nil else { return false }
+        guard memoPrimary == .normal, !memoActive, recorderContent == nil, memoChip == nil, !dictating else { return false }
+        guard velocity.y < 0, -velocity.y > abs(velocity.x) * 1.35 else { return false }
+        if !mic.isHidden, mic.alpha > 0.01, mic.frame.insetBy(dx: -dp(6), dy: -dp(6)).contains(locationInSelf) { return false }
+        if !primaryButton.isHidden, primaryButton.alpha > 0.01, primaryButton.frame.contains(locationInSelf) { return false }
+        if !dictateButton.isHidden, dictateButton.alpha > 0.01, dictateButton.frame.contains(locationInSelf) { return false }
+        let scrolls = textView.contentSize.height > textView.bounds.height + 1
+        let atBottom = textView.contentOffset.y >= textView.contentSize.height - textView.bounds.height - 1
+        return !scrolls || atBottom || !textView.bounds.contains(locationInTextView)
+    }
+
+    private func thinkingPullMayBegin(_ pan: UIPanGestureRecognizer) -> Bool {
+        let start = thinkingPullGate.touchOrigin ?? pan.location(in: self)
+        return canBeginThinkingPull(
+            velocity: pan.velocity(in: self),
+            locationInSelf: start,
+            locationInTextView: convert(start, to: textView)
+        )
+    }
+
+    func thinkingPullOrigin(in view: UIView) -> CGPoint? {
+        thinkingPullGate.touchOrigin.map { convert($0, to: view) }
+    }
+
+    @objc private func pulledUpForThinking(_ pan: UIPanGestureRecognizer) {
+        onThinkingPull?(pan)
+    }
+
+    private func syncThinkingAccessibilityAction() {
+        var actions = (textView.accessibilityCustomActions ?? []).filter { $0.name != "Adjust Thinking Level" }
+        if let handler = onQuickThinkingAction {
+            actions.append(UIAccessibilityCustomAction(name: "Adjust Thinking Level") { _ in
+                handler()
+                return true
+            })
+        }
+        textView.accessibilityCustomActions = actions.isEmpty ? nil : actions
     }
 
     @objc private func pulledDown(_ pan: UIPanGestureRecognizer) {
@@ -838,7 +907,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                 self.primaryTapped()
                 return
             }
-            self.send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
+            self.send(command: command)
         }
         // [m9/composer] Return in the empty field: the chat sends a waiting queue row (docs/spec/3x-composer.md §1.2).
         // Never while dictation is active or a memo holds the circle.
@@ -857,6 +926,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             pull.delegate = pullGate
             pullGate.begins = { [weak self] pan in self?.pullMayBegin(pan) ?? false }
             addGestureRecognizer(pull)
+
+            let upPull = UIPanGestureRecognizer(target: self, action: #selector(pulledUpForThinking(_:)))
+            upPull.cancelsTouchesInView = true
+            upPull.maximumNumberOfTouches = 1
+            upPull.delegate = thinkingPullGate
+            thinkingPullGate.begins = { [weak self] pan in self?.thinkingPullMayBegin(pan) ?? false }
+            addGestureRecognizer(upPull)
         }
         // [m9/composer] The keyboard behaves as in Messages (web `autocorrect-gates.ts`; docs/spec/3x-composer.md §2.2).
         // Set one by one so a later change cannot drop them without a test noticing (`ComposerKeyboard`).
@@ -879,7 +955,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         heardView.onEdited = { [weak self] words in self?.onHeardEdited?(words) }
         heardView.onHardwareReturn = { [weak self] command in
             guard let self, self.primary == .send else { return }
-            self.send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
+            self.send(command: command)
         }
         heardView.onResize = { [weak self] in
             guard let self, self.heardShown else { return }
@@ -1726,6 +1802,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// The text width the field's height was last measured at.
     private var measuredWidth: CGFloat = -1
+    private var measuredFit: (width: CGFloat, font: UIFont?, inset: UIEdgeInsets, padding: CGFloat, height: CGFloat)?
+
+    private func fittedDraftHeight(width: CGFloat) -> CGFloat {
+        let inset = textView.textContainerInset, padding = textView.textContainer.lineFragmentPadding
+        if let fit = measuredFit, fit.width == width, fit.font == textView.font,
+           fit.inset == inset, fit.padding == padding, textView.markedTextRange == nil { return fit.height }
+        let height = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        measuredFit = textView.markedTextRange == nil ? (width, textView.font, inset, padding, height) : nil
+        return height
+    }
     private var measuredInlineTop: CGFloat = 0
     private var lastOverflowWidth: CGFloat = -1
     private var lastOverflowUTF16Count: Int = .max
@@ -1757,7 +1843,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let line = textView.font?.lineHeight ?? 20
         let compactInset = compactTextInsets
         let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
-        let utf16Count = (textView.text as NSString?)?.length ?? 0
+        let utf16Count = textView.textStorage.length
         // Fast path: once a compact draft has already overflowed `compactMaxH` at this width and only grew, its
         // height stays capped at `compactMaxH`, avoiding full-document TextKit 2 layout on every keystroke.
         if !macBoxExpanded, textView.isScrollEnabled, style == .line,
@@ -1771,10 +1857,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             setFieldHeight(h, notify: notify, fromLayout: fromLayout, style: style)
             return
         }
-        if let layoutManager = textView.textLayoutManager {
-            layoutManager.ensureLayout(for: layoutManager.documentRange)
-        }
-        let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let fitting = fittedDraftHeight(width: width)
         if macBoxExpanded {
             lastOverflowUTF16Count = .max
             let heightBounds = macHeightBounds(compactMaxH: compactMaxH + inlineTop)
@@ -2030,7 +2113,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
         let geometry = rowGeometry(width: rowWidth, side: side)
         let newTextW = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
-        let newContentH = textView.sizeThatFits(CGSize(width: newTextW, height: .greatestFiniteMagnitude)).height
+        let newContentH = fittedDraftHeight(width: newTextW)
         let newViewportH = max(1, fieldHeight - measuredInlineTop - max(toolbarHeight, macExpandedToolbarHeight))
         let newMaxOffset = max(0, newContentH - newViewportH)
         let caretRect = textView.selectedTextRange.map { textView.caretRect(for: $0.end) }
@@ -2092,7 +2175,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let fit = max(line, ceil(measured)) + compactInset.top + compactInset.bottom
             dragCompactHeight = measuredInlineTop + max(minFieldHeight, min(ceil(fit), compactMaxH))
             let geo = rowGeometry(width: rowWidth, side: side)
-            dragCachedExpandedFit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geo.fieldW), height: .greatestFiniteMagnitude)).height
+            dragCachedExpandedFit = fittedDraftHeight(width: textWidth(fieldW: geo.fieldW))
         } else {
             dragCompactHeight = fieldHeight
         }
@@ -2115,7 +2198,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                 let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
                 let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
                 let geo = rowGeometry(width: rowWidth, side: side)
-                dragCachedExpandedFit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geo.fieldW), height: .greatestFiniteMagnitude)).height
+                dragCachedExpandedFit = fittedDraftHeight(width: textWidth(fieldW: geo.fieldW))
             } else {
                 let clamped = max(dragCompactHeight, min(dragCompactHeight + MacComposerExpandRules.dragEnterThreshold, desired))
                 setFieldHeight(clamped, notify: true, fromLayout: false, style: .interactive)
@@ -2133,7 +2216,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
             let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
             let geometry = rowGeometry(width: rowWidth, side: side)
-            fit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geometry.fieldW), height: .greatestFiniteMagnitude)).height
+            fit = fittedDraftHeight(width: textWidth(fieldW: geometry.fieldW))
             dragCachedExpandedFit = fit
         }
         let scrolls = fit > textArea + 0.5
@@ -2159,7 +2242,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         case .expand(let customHeight):
             if isMacExpanded {
                 let target = customHeight ?? MacComposerExpandRules.expandedFieldHeight(
-                    textFitting: textView.sizeThatFits(CGSize(width: max(40, textView.bounds.width), height: .greatestFiniteMagnitude)).height,
+                    textFitting: fittedDraftHeight(width: max(40, textView.bounds.width)),
                     toolbarHeight: macExpandedToolbarHeight + measuredInlineTop, customHeight: nil, bounds: heightBounds
                 ).height
                 macCustomExpandedHeight = customHeight
@@ -2201,6 +2284,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     private func textChanged(style: HeightChangeStyle = .line) {
+        measuredFit = nil
         // [m9/composer] A field holding nothing but leftover line breaks is blank again: the placeholder shows and Send
         // is off (web `return-line-break`; any number of stray Returns, docs/spec/3x-composer.md §2.2). Never while an
         // input method is composing.
@@ -2278,13 +2362,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     // MARK: Primary
 
-    private var hasText: Bool {
-        guard let text = textView.text, !text.isEmpty else { return false }
-        return text.contains { !$0.isWhitespace }
-    }
-
     private func updatePrimary(animated: Bool) {
-        let textPresent = hasText
+        updateStarterAvailability()
+        let first = textView.text?.first { !$0.isWhitespace }
+        let textPresent = first != nil
         let next: Primary
         // VOICE: the recorder hides the primary while held and shows Send when locked or in review; a draft chip sends.
         let busy = dictating && dictationBusy   // [talk]
@@ -2322,9 +2403,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             }
         }
         defer { if case .send = memoPrimary { primaryButton.accessibilityLabel = "Send Voice Memo" } }   // VOICE
-        // A hold on Send while a reply runs picks Steer or Queue (owner 2026-10-31); typed text only, as only it steers.
-        primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && textPresent && attachmentCount == 0
+        // The first message can opt into or out of Auto. Queue is useful only during a reply.
+        let canPick = isEnabled && next == .send && offersSteerQueue && textPresent && attachmentCount == 0
             && memoPrimary == .normal && memoChip == nil && !editingQueued && !dictating
+            && (first != "/" || !SteerRule.isSlashCommand(ChatText.trimmed(text)))
+        primaryButton.sendOptions = canPick ? SendWhileBusy.options(running: isRunning, allowAuto: offersAuto) : []
         let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
         guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
         primary = next
@@ -2411,34 +2494,40 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         return textView.convert(box, to: nil)
     }
 
-    /// Held Send while a reply runs (owner 2026-10-31): Steer sends into the running reply, Queue waits for it to finish.
-    /// A tap does the one Settings › Chat › Send While Replying chose (Steer unless changed), ⌘Return the other.
-    private func sendOptionsMenu() -> UIMenu? {
-        guard primaryButton.offersSendOptions else { return nil }
-        let queuesOnReturn = SendWhileBusy.queues(chosen: SendWhileBusy.chosen)
+    func sendOptionsMenu() -> UIMenu? {
+        let modes = primaryButton.sendOptions
+        guard !modes.isEmpty else { return nil }
+        let chosen = SendWhileBusy.chosen.available(allowAuto: offersAuto)
+        let alternate = SendWhileBusy.mode(command: true, chosen: chosen)
         let showsShortcuts = DeviceWord.isMac || GCKeyboard.coalesced != nil
-        let steerTitle = showsShortcuts ? "Steer " + (queuesOnReturn ? "⌘↩" : "↩") : "Steer"
-        let queueTitle = showsShortcuts ? "Queue " + (queuesOnReturn ? "↩" : "⌘↩") : "Queue"
-        let steer = UIAction(title: steerTitle, subtitle: "Add to the running reply",
-                             image: UIImage(systemName: "arrow.turn.down.right")) { [weak self] _ in self?.sendFromMenu(queue: false) }
-        steer.accessibilityLabel = "Steer"
-        steer.accessibilityIdentifier = "composer.send.steer"
-        let queue = UIAction(title: queueTitle, subtitle: "Send when the reply finishes",
-                             image: UIImage(systemName: "text.line.last.and.arrowtriangle.forward")) { [weak self] _ in self?.sendFromMenu(queue: true) }
-        queue.accessibilityLabel = "Queue"
-        queue.accessibilityIdentifier = "composer.send.queue"
-        return UIMenu(children: [steer, queue])
+        let actions = modes.map { mode in
+            let shortcut = mode == chosen ? " ↩" : mode == alternate ? " ⌘↩" : ""
+            let title = mode.title + (showsShortcuts ? shortcut : "")
+            let detail: String
+            switch mode {
+            case .auto: detail = "Let Hermes use a helper if needed"
+            case .steer: detail = isRunning ? "Guide the current reply" : "Send directly"
+            case .queue: detail = "Send when this reply finishes"
+            }
+            let action = UIAction(title: title, subtitle: detail, image: UIImage(systemName: mode.symbol)) { [weak self] _ in
+                guard let self, self.primary == .send else { return }
+                self.send(mode: mode)
+            }
+            action.accessibilityLabel = mode.title
+            action.accessibilityIdentifier = "composer.send." + mode.rawValue
+            return action
+        }
+        return UIMenu(children: actions)
     }
 
-    private func sendFromMenu(queue: Bool) {
-        guard primary == .send else { return }
-        send(queue: queue)
+    private func send(command: Bool) {
+        if command { send(mode: SendWhileBusy.mode(command: true, chosen: SendWhileBusy.chosen)) }
+        else { primaryTapped() }
     }
 
-    /// Sends as a tap on Send would, the message waiting in the queue (or not) while a reply runs.
-    private func send(queue: Bool) {
-        pickedQueue = queue
-        defer { pickedQueue = nil }
+    private func send(mode: SendWhileBusy) {
+        pickedSendMode = mode
+        defer { pickedSendMode = nil }
         primaryTapped()
     }
 
@@ -2542,9 +2631,10 @@ final class PrimaryButton: UIControl {
     var talkName = "Hermes"
     var menuProvider: (() -> UIMenu?)? { didSet { applyTalkExtras() } }
     var onOptions: (() -> Void)? { didSet { applyTalkExtras() } }
-    /// Send's hold menu (Steer / Queue), offered only while `offersSendOptions` (a reply runs, typed text in the field).
     var sendMenuProvider: (() -> UIMenu?)?
-    var offersSendOptions = false { didSet { if offersSendOptions != oldValue { applyTalkExtras() } } }
+    // VoiceOver actions must also change when Queue becomes available mid-draft.
+    var sendOptions: [SendWhileBusy] = [] { didSet { if sendOptions != oldValue { applyTalkExtras() } } }
+    private var offersSendOptions: Bool { !sendOptions.isEmpty }
     private var holdsMenu: Bool { (kind == .talk && menuProvider != nil) || (kind == .send && offersSendOptions && sendMenuProvider != nil) }
     private let largeContentViewer = UILargeContentViewerInteraction()
 
@@ -2564,7 +2654,7 @@ final class PrimaryButton: UIControl {
         if kind == .talk && onOptions != nil {
             accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Voice options") { [weak self] _ in self?.onOptions?(); return true }]
         } else if kind == .send && offersSendOptions, let menu = sendMenuProvider?() {
-            // VoiceOver reaches Steer and Queue as actions on Send.
+            // VoiceOver exposes the same choices as the hold menu.
             accessibilityCustomActions = menu.children.compactMap { $0 as? UIAction }.map { action in
                 UIAccessibilityCustomAction(name: action.accessibilityLabel ?? action.title) { _ in action.performWithSender(nil, target: nil); return true }
             }
@@ -2953,6 +3043,25 @@ final class ComposerPullGate: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+/// [quick-thinking] Gates the message box's pull-up for the quick thinking slider: once it claims an upward pull,
+/// simultaneous scrolling in the text view or transcript stays off so the finger cleanly scrubs the slider.
+final class ComposerThinkingPullGate: NSObject, UIGestureRecognizerDelegate {
+    var begins: ((UIPanGestureRecognizer) -> Bool)?
+    private(set) var touchOrigin: CGPoint?
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touchOrigin = touch.location(in: gestureRecognizer.view)
+        return true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        (gestureRecognizer as? UIPanGestureRecognizer).flatMap { begins?($0) } ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
 /// [bar-over-picture] Owner 2026-11-18, on a chat in Dark over a picture that glows bright behind the message bar: "the

@@ -1,5 +1,4 @@
 #if targetEnvironment(macCatalyst)
-import SwiftUI
 import UIKit
 
 /// [mac-layout] Owner 2026-11-03 (the Mac layout study, "I'd like to see it all built"): the inspector, a panel at the
@@ -15,6 +14,7 @@ final class MacInspector: UIViewController {
         /// [bot-chat-sessions] Every chat of the bot's whose chat is beside the panel (last: the tab kept across
         /// launches is stored by number).
         case chats
+        case terminal, review  // append only, persisted by raw value
         var title: String {
             switch self {
             case .info: "Info"
@@ -22,8 +22,37 @@ final class MacInspector: UIViewController {
             case .files: "Files"
             case .helpers: "Helpers"
             case .chats: "Chats"
+            case .terminal: "Terminal"
+            case .review: "Review"
             }
         }
+        var symbolName: String {
+            switch self {
+            case .info: "info.circle"
+            case .steps: "list.bullet.rectangle"
+            case .files: "folder"
+            case .helpers: "person.2"
+            case .chats: "bubble.left.and.bubble.right"
+            case .terminal: "apple.terminal"
+            case .review: "plus.forwardslash.minus"
+            }
+        }
+    }
+
+    enum DynamicTabID: Hashable {
+        case pane(Tab)
+        case browser
+        case webPage(UUID)
+        case thread
+    }
+
+    struct DynamicTabDescriptor: Equatable {
+        var id: DynamicTabID
+        var title: String
+        var symbolName: String
+        var closable: Bool
+        var isActive: Bool
+        var isBrowser: Bool
     }
 
     /// [mac-ui-issues] Owner 2026-11-09 ("awkwardly sized"): the panel was a fixed 340 pt (about 260 on screen, the app
@@ -60,7 +89,9 @@ final class MacInspector: UIViewController {
         UserDefaults.standard.double(forKey: browserWidthKey) > 0
     }
     /// Whether the panel is currently showing the docked collaborative In-App Browser.
-    var isShowingBrowser: Bool { browserView != nil && !Self.taskMode }
+    var isShowingBrowser: Bool {
+        browserView != nil && !Self.taskMode && activeDynamicTab == .browser
+    }
     /// The preferred width for whatever mode the panel is in now.
     var activeChosenWidth: CGFloat {
         if let dragWidthOverride { return dragWidthOverride }
@@ -76,6 +107,197 @@ final class MacInspector: UIViewController {
 
     private static let shownKey = "HQMacInspectorShown"
     private static let tabKey = "HQMacInspectorTab"
+    private static let openPanesKey = "HQMacInspectorOpenPanes"
+
+    /// Ordered open inspector panes (OpenBot side-panel model: start calm, add more with `+`).
+    private(set) var openPanes: [Tab] = {
+        if let raw = UserDefaults.standard.array(forKey: openPanesKey) as? [Int] {
+            let decoded = raw.compactMap(Tab.init(rawValue:))
+            if !decoded.isEmpty { return decoded }
+        }
+        return [.steps, .files, .info]
+    }()
+
+    private(set) var activeDynamicTab: DynamicTabID = .pane(Tab(rawValue: UserDefaults.standard.integer(forKey: tabKey)) ?? .info)
+
+    private func persistOpenPanes() {
+        UserDefaults.standard.set(openPanes.map(\.rawValue), forKey: Self.openPanesKey)
+    }
+
+    var dynamicTabDescriptors: [DynamicTabDescriptor] {
+        guard !Self.taskMode else { return [] }
+        var out: [DynamicTabDescriptor] = []
+        for pane in openPanes where available(pane) {
+            out.append(DynamicTabDescriptor(
+                id: .pane(pane),
+                title: pane.title,
+                symbolName: pane.symbolName,
+                closable: openPanes.count > 1 || browserView != nil || threadChat != nil,
+                isActive: activeDynamicTab == .pane(pane),
+                isBrowser: false
+            ))
+        }
+        if let preview = browserView as? PreviewTabController {
+            for tab in preview.workspaceTabs {
+                out.append(DynamicTabDescriptor(id: .webPage(tab.id), title: tab.title, symbolName: tab.pinned ? "pin.fill" : "globe",
+                                                closable: true, isActive: activeDynamicTab == .browser && tab.selected, isBrowser: true))
+            }
+        } else if browserView != nil {
+            let label = browserTitleText.isEmpty ? "Watch Browser" : browserTitleText
+            out.append(DynamicTabDescriptor(
+                id: .browser,
+                title: label,
+                symbolName: "globe",
+                closable: true,
+                isActive: activeDynamicTab == .browser,
+                isBrowser: true
+            ))
+        }
+        if threadChat != nil {
+            let label = threadTitleText.isEmpty ? "Thread" : threadTitleText
+            out.append(DynamicTabDescriptor(
+                id: .thread,
+                title: label,
+                symbolName: "bubble.left.and.bubble.right",
+                closable: true,
+                isActive: activeDynamicTab == .thread,
+                isBrowser: false
+            ))
+        }
+        return out
+    }
+
+    // Keep the terminal in its stack across panel switches. Popping it ends the connection.
+    private var terminalStack: UINavigationController?
+
+    private func available(_ tab: Tab) -> Bool {
+        switch tab {
+        case .terminal: return chat?.onNewBrowserTab != nil && TerminalHooks.canOpen
+        case .review: return chat?.onNewBrowserTab != nil && chat?.session is ChatSessionMoreActions
+        default: return true
+        }
+    }
+
+    func addPaneMenu() -> UIMenu {
+        var children: [UIMenuElement] = []
+        if let newTab = chat?.onNewBrowserTab {
+            let item = UIAction(title: "Browser", image: UIImage(systemName: "globe")) { _ in newTab() }
+            item.accessibilityIdentifier = "mac.inspector.new-browser"
+            children.append(item)
+        }
+        func action(_ tab: Tab) -> UIAction {
+            UIAction(title: tab.title, image: UIImage(systemName: tab.symbolName),
+                     state: activeDynamicTab == .pane(tab) ? .on : .off) { [weak self] _ in
+                self?.openAndSelectPane(tab)
+            }
+        }
+        let tools: [Tab] = [.files, .terminal, .review]
+        children += tools.filter(available).map(action)
+        if let watch = chat?.onWatchAgentBrowser {
+            let item = UIAction(title: "Watch Browser", image: UIImage(systemName: "safari"),
+                                attributes: chat?.menus?.offline == true ? .disabled : []) { _ in watch() }
+            item.accessibilityIdentifier = "mac.inspector.watch-browser"
+            children.append(item)
+        }
+        children.append(UIMenu(title: "", options: .displayInline,
+                               children: Tab.allCases.filter { !tools.contains($0) }.map(action)))
+        if browserView != nil {
+            children.append(UIMenu(title: "", options: .displayInline, children: [
+                UIAction(title: "Pop Out Browser", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
+                    self?.popOutBrowser()
+                }
+            ]))
+        }
+        return UIMenu(children: children)
+    }
+
+    func openAndSelectPane(_ tab: Tab) {
+        if !openPanes.contains(tab) {
+            openPanes.append(tab)
+            persistOpenPanes()
+        }
+        selectDynamicTab(.pane(tab))
+    }
+
+    func selectDynamicTab(_ id: DynamicTabID) {
+        switch id {
+        case .pane(let tab):
+            if !openPanes.contains(tab) {
+                openPanes.append(tab)
+                persistOpenPanes()
+            }
+            let wasBrowser = activeDynamicTab == .browser
+            activeDynamicTab = .pane(tab)
+            shownTab = tab
+            UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey)
+            if isViewLoaded {
+                followLook()
+                fill()
+            }
+            if wasBrowser { onShownChange?() }
+        case .webPage(let id):
+            guard let browser = browserView as? PreviewTabController else { return }
+            if activeDynamicTab != .browser { selectDynamicTab(.browser) }
+            browser.selectWorkspaceTab(id)
+        case .browser:
+            guard browserView != nil else { return }
+            let changed = activeDynamicTab != .browser
+            activeDynamicTab = .browser
+            if isViewLoaded {
+                followLook()
+                fill()
+            }
+            if changed { onShownChange?() }
+        case .thread:
+            guard threadChat != nil else { return }
+            let wasBrowser = activeDynamicTab == .browser
+            activeDynamicTab = .thread
+            if isViewLoaded {
+                followLook()
+                fill()
+            }
+            if wasBrowser { onShownChange?() }
+        }
+    }
+
+    func closeDynamicTab(_ id: DynamicTabID) {
+        switch id {
+        case .webPage(let id):
+            (browserView as? PreviewTabController)?.closeWorkspaceTab(id)
+        case .browser:
+            closeBrowser()
+        case .thread:
+            closeThread()
+        case .pane(let tab):
+            guard let idx = openPanes.firstIndex(of: tab) else { return }
+            if tab == .terminal { terminalStack = nil }
+            openPanes.remove(at: idx)
+            persistOpenPanes()
+            if !openPanes.contains(where: available) && browserView == nil && threadChat == nil {
+                openPanes = [tab]
+                persistOpenPanes()
+                toggle()
+                return
+            }
+            if activeDynamicTab == .pane(tab) {
+                let visible = openPanes.filter(available)
+                if !visible.isEmpty {
+                    let next = visible[min(idx, visible.count - 1)]
+                    selectDynamicTab(.pane(next))
+                } else if browserView != nil {
+                    selectDynamicTab(.browser)
+                } else if threadChat != nil {
+                    selectDynamicTab(.thread)
+                }
+            } else {
+                refreshDynamicTabsUI()
+            }
+        }
+    }
+
+    func refreshDynamicTabsUI() {
+        dynamicTabs.update(descriptors: dynamicTabDescriptors, addMenu: addPaneMenu(), showPopOut: browserView != nil && activeDynamicTab == .browser)
+    }
     /// Open or closed, kept across launches as the sidebar's fold is.
     static var isShown: Bool {
         get {
@@ -116,21 +338,21 @@ final class MacInspector: UIViewController {
         }
         if was != Self.isShown || next != nil || was { onShownChange?() }
     }
-    /// [threads] A thread of the chat beside the pane (docs/spec/3x-threads.md §6): its own chat fills the pane in place
-    /// of the tabs, under its title, so the main chat stays in view; ✕ brings the tabs back.
+    /// [threads] A thread of the chat beside the pane (docs/spec/3x-threads.md §6): lives as a closable tab in the
+    /// unified Inspector tab strip so the main chat and other Inspector tabs stay accessible.
     private var threadChat: ChatViewController?
-    private let threadRow = UIStackView()
-    private let threadTitle = UILabel()
+    private var threadTitleText: String = "Thread"
     /// The thread's chat on show in the pane, if any.
     var shownThread: ChatViewController? { threadChat }
-    /// The pane went back to its tabs (✕, or the chat beside it changed).
+    /// The pane closed the thread tab (✕, or the chat beside it changed).
     var onThreadClosed: (() -> Void)?
 
     func showThread(_ next: ChatViewController, name: String, reopen: ((ChatViewController) -> Void)? = nil) {
         clear()
         threadChat = next
-        threadTitle.text = name
+        threadTitleText = name
         reopenShown = reopen
+        activeDynamicTab = .thread
         if !Self.isShown {
             Self.isShown = true
             if takesRoom?() == false { _ = makeRoom?() }
@@ -145,13 +367,22 @@ final class MacInspector: UIViewController {
     }
 
     /// Its short title arrived.
-    func renameThread(_ name: String) { if threadChat != nil { threadTitle.text = name } }
+    func renameThread(_ name: String) {
+        if threadChat != nil {
+            threadTitleText = name
+            refreshDynamicTabsUI()
+        }
+    }
 
     @objc func closeThread() {
         guard threadChat != nil else { return }
         reopenShown = nil   // [tab-memory] closed on purpose: not brought back
         clear()
         threadChat = nil
+        if activeDynamicTab == .thread {
+            if let first = openPanes.first { activeDynamicTab = .pane(first); shownTab = first }
+            else if browserView != nil { activeDynamicTab = .browser }
+        }
         onThreadClosed?()
         if isViewLoaded {
             followLook()
@@ -159,13 +390,11 @@ final class MacInspector: UIViewController {
         }
     }
 
-    /// [browser-dock] Unified Browser pane docked beside the chat in place of the Inspector tabs (hosts Watch Browser
-    /// by default, or a bot-opened `desktop_preview`); Pop Out moves it into its own window, ✕ closes it back to chat
-    /// (restoring whether the inspector was open before and bringing back any auto-collapsed list column).
+    /// [browser-dock] Unified Browser pane docked beside the chat as a closable tab inside the Inspector strip;
+    /// Pop Out moves it into its own window, ✕ closes it while keeping other Inspector panes open.
     private var browserView: UIViewController?
     private var inspectorWasShownBeforeBrowser = false
-    private let browserRow = UIStackView()
-    private let browserTitle = UILabel()
+    private var browserTitleText: String = "Browser"
     var shownBrowser: UIViewController? { browserView }
     var onBrowserClosed: (() -> Void)?
     var onPopOutBrowser: (() -> Void)?
@@ -174,20 +403,18 @@ final class MacInspector: UIViewController {
                      reopen: ((ChatViewController) -> Void)? = nil) {
         let replacing = browserView != nil && browserView !== next
         let previousClosed = replacing ? onBrowserClosed : nil
+        if !replacing, browserView === next, isShowingBrowser, isVisible { return }
         let alreadyBrowser = browserView != nil
         if !alreadyBrowser {
             inspectorWasShownBeforeBrowser = Self.isShown
         }
         clear()
-        if threadChat != nil {
-            threadChat = nil
-            onThreadClosed?()
-        }
         browserView = next
         onPopOutBrowser = popOut
         onBrowserClosed = onClosed
         reopenShown = reopen
-        browserTitle.text = title
+        browserTitleText = title
+        activeDynamicTab = .browser
         if !Self.isShown {
             Self.isShown = true
             if takesRoom?() == false { _ = makeRoom?() }
@@ -204,7 +431,10 @@ final class MacInspector: UIViewController {
     }
 
     func renameBrowser(_ title: String) {
-        if browserView != nil { browserTitle.text = title }
+        if browserView != nil {
+            browserTitleText = title
+            refreshDynamicTabsUI()
+        }
     }
 
     @objc func popOutBrowser() {
@@ -219,7 +449,11 @@ final class MacInspector: UIViewController {
         browserView = nil
         onPopOutBrowser = nil
         onBrowserClosed = nil
-        let restore = inspectorWasShownBeforeBrowser
+        if activeDynamicTab == .browser {
+            if threadChat != nil { activeDynamicTab = .thread }
+            else if let first = openPanes.first(where: available) { activeDynamicTab = .pane(first); shownTab = first }
+        }
+        let restore = inspectorWasShownBeforeBrowser || !openPanes.isEmpty || threadChat != nil
         inspectorWasShownBeforeBrowser = false
         Self.isShown = restore
         onShownChange?()
@@ -231,13 +465,8 @@ final class MacInspector: UIViewController {
     }
 
     private var content: UIViewController?
-    private let tabs = NativeInspectorTabs(titles: Tab.allCases.map(\.title))
-    private let tabUnderline = UIView()
-    /// Mac polish #62: the Desktop Look's outlined strip in the segments' place, as Artifacts' filter and Bot Info's
-    /// tabs are; `tabsRow` holds whichever the look shows.
+    private let dynamicTabs = DynamicInspectorTabsView()
     private let tabsRow = UIStackView()
-    private var strip: UIHostingController<InspectorTabStrip>?
-    private let stripChoice = InspectorTabChoice()
     private let holder = UIView()
     private let edge = UIView()
     /// Where the chat's bar ends beside the panel, in the panel's own points (from the split): the rule under the
@@ -285,7 +514,7 @@ final class MacInspector: UIViewController {
     private lazy var tabsAboveRule = tabsRow.bottomAnchor.constraint(equalTo: rule.topAnchor, constant: -dp(4))
     private lazy var tabsUnderToolbar = tabsRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(12))
     private func alignTabs() {
-        let showsTabStrip = !Self.taskMode && threadChat == nil && browserView == nil
+        let showsTabStrip = !Self.taskMode
         let dockOnRule = showsTabStrip && bandBottom > 0 && stripHeight > 0
         let onBar = !dockOnRule && barMiddle > 0
         tabsAboveRule.constant = Theme.isDesktop ? -dp(8) : -dp(4)
@@ -325,97 +554,23 @@ final class MacInspector: UIViewController {
         PortalGrainView.install(.panel, in: view)   // [portal] the desktop's file and review panes carry its panel grain
         edge.backgroundColor = HQPalette.paneLine
         edge.isUserInteractionEnabled = false
-        tabs.selectedIndex = shownTab.rawValue
-        tabs.onSelect = { [weak self] index in
-            guard let self, let picked = Tab(rawValue: index) else { return }
-            self.show(picked)
+        if !openPanes.contains(shownTab) {
+            openPanes.insert(shownTab, at: 0)
+            persistOpenPanes()
         }
-        tabs.accessibilityIdentifier = "mac.inspector.tabs"
-        MacTitleBarClick.markInteractive(tabs)
         tabsRow.axis = .vertical
-        tabsRow.addArrangedSubview(tabs)
-        tabUnderline.backgroundColor = HQPalette.tint
-        tabUnderline.layer.cornerRadius = dp(2)
-        tabUnderline.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        tabUnderline.isUserInteractionEnabled = false
+        dynamicTabs.onSelect = { [weak self] id in self?.selectDynamicTab(id) }
+        dynamicTabs.onClose = { [weak self] id in self?.closeDynamicTab(id) }
+        dynamicTabs.onPopOutBrowser = { [weak self] in self?.popOutBrowser() }
+        dynamicTabs.accessibilityIdentifier = "mac.inspector.tabs"
+        MacTitleBarClick.markInteractive(dynamicTabs)
+        tabsRow.addArrangedSubview(dynamicTabs)
         taskTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)   // [Mac AAA 2026-11-16] the theme's face, not the system's
         taskTitle.textColor = HQPalette.label
         taskTitle.textAlignment = .center
         taskTitle.isHidden = true
         taskTitle.accessibilityIdentifier = "mac.inspector.task-title"
         tabsRow.addArrangedSubview(taskTitle)
-        // [threads] The thread's mark and title, and ✕ at the trailing end.
-        let subFont = HQFont.preferred(.subheadline)
-        let mark = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right",
-                                              withConfiguration: UIImage.SymbolConfiguration(font: subFont, scale: .medium)))
-        mark.tintColor = HQPalette.label2
-        mark.setContentHuggingPriority(.required, for: .horizontal)
-        threadTitle.font = subFont.pagesWeight(.semibold)
-        threadTitle.textColor = HQPalette.label
-        threadTitle.lineBreakMode = .byTruncatingTail
-        threadTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        threadTitle.accessibilityIdentifier = "mac.inspector.thread-title"
-        var closeLook = UIButton.Configuration.plain()
-        closeLook.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.bar(weight: .medium))
-        closeLook.baseForegroundColor = HQPalette.label2
-        closeLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
-        let close = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeThread() }).hqPad()
-        close.accessibilityLabel = "Close Thread"
-        close.accessibilityIdentifier = "mac.inspector.thread-close"
-        close.setContentHuggingPriority(.required, for: .horizontal)
-        close.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        close.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        let chromeOutline: (UIButton) -> Void = { button in
-            PointerEffects.outline(button) { [weak button] in
-                guard let button else { return nil }
-                let box = button.bounds
-                guard box.width > 0, box.height > 0 else { return nil }
-                return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
-            }
-        }
-        chromeOutline(close)
-        threadRow.axis = .horizontal
-        threadRow.alignment = .center
-        threadRow.spacing = MacSpacing.sm
-        threadRow.isHidden = true
-        for part in [mark, threadTitle, close] { threadRow.addArrangedSubview(part) }
-        tabsRow.addArrangedSubview(threadRow)
-        // [preview-tab] Collaborative In-App Browser header: globe, title, Pop Out, and ✕.
-        let globe = UIImageView(image: UIImage(systemName: "globe",
-                                               withConfiguration: UIImage.SymbolConfiguration(font: subFont, scale: .medium)))
-        globe.tintColor = HQPalette.label2
-        globe.setContentHuggingPriority(.required, for: .horizontal)
-        browserTitle.font = subFont.pagesWeight(.semibold)
-        browserTitle.textColor = HQPalette.label
-        browserTitle.lineBreakMode = .byTruncatingTail
-        browserTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        browserTitle.accessibilityIdentifier = "mac.inspector.browser-title"
-        var popLook = UIButton.Configuration.plain()
-        popLook.image = UIImage(systemName: "arrow.up.right.square", withConfiguration: MacGlyph.bar(weight: .medium))
-        popLook.baseForegroundColor = HQPalette.label2
-        popLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
-        let popOut = UIButton(configuration: popLook, primaryAction: UIAction { [weak self] _ in self?.popOutBrowser() }).hqPad()
-        popOut.accessibilityLabel = "Open Browser in Separate Window"
-        popOut.accessibilityIdentifier = "mac.inspector.browser-popout"
-        popOut.toolTip = "Open in Separate Window"
-        popOut.setContentHuggingPriority(.required, for: .horizontal)
-        popOut.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        popOut.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        let closeBrowserBtn = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeBrowser() }).hqPad()
-        closeBrowserBtn.accessibilityLabel = "Close In-App Browser"
-        closeBrowserBtn.accessibilityIdentifier = "mac.inspector.browser-close"
-        closeBrowserBtn.toolTip = "Close Browser"
-        closeBrowserBtn.setContentHuggingPriority(.required, for: .horizontal)
-        closeBrowserBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        closeBrowserBtn.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        chromeOutline(popOut)
-        chromeOutline(closeBrowserBtn)
-        browserRow.axis = .horizontal
-        browserRow.alignment = .center
-        browserRow.spacing = MacSpacing.xs
-        browserRow.isHidden = true
-        for part in [globe, browserTitle, popOut, closeBrowserBtn] { browserRow.addArrangedSubview(part) }
-        tabsRow.addArrangedSubview(browserRow)
         empty.isHidden = true
         grip.addGestureRecognizer(MacGripPan(target: self, action: #selector(dragged(_:))))
         let gripReset = UITapGestureRecognizer(target: self, action: #selector(resetWidth))
@@ -430,12 +585,9 @@ final class MacInspector: UIViewController {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
         }
-        view.addSubview(tabUnderline)
         let pixel = HQShape.pixel(traitCollection.displayScale)
-        // The Desktop Look's segments otherwise drew 10 pt tall, their titles cut (sweep 2026-11-03). Just under
-        // required: hidden in the stack while the strip shows, they give way.
-        let segments = segmentsHeight
-        segments.priority = UILayoutPriority(999)
+        let tabBarHeight = dynamicTabs.heightAnchor.constraint(equalToConstant: dp(32))
+        tabBarHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             edge.topAnchor.constraint(equalTo: view.topAnchor),
             edge.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -444,7 +596,7 @@ final class MacInspector: UIViewController {
             // Under the window's toolbar height, where the chat's bar sits beside it (`alignTabs`: on the bar's middle).
             tabsRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: InspectorLook.margin),
             tabsRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -InspectorLook.margin),
-            segments,
+            tabBarHeight,
             rule.leadingAnchor.constraint(equalTo: edge.trailingAnchor),
             rule.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             rule.heightAnchor.constraint(equalToConstant: pixel),
@@ -471,72 +623,25 @@ final class MacInspector: UIViewController {
         fill()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        placeTabUnderline(animated: false)
-    }
-
-    private func placeTabUnderline(animated: Bool) {
-        guard isViewLoaded else { return }
-        tabUnderline.isHidden = tabs.isHidden
-        guard !tabs.isHidden, let target = tabs.underlineFrame(in: view) else { return }
-        let height: CGFloat = dp(2)
-        let foot = rule.frame.minY
-        let frame = CGRect(x: target.minX, y: foot - height, width: target.width, height: height)
-        guard frame.width > 0, rule.frame.minY > 0 else { return }
-        if animated && tabUnderline.frame.width > 0 && !HQMotion.reduced {
-            UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                self.tabUnderline.frame = frame
-            }
-        } else {
-            tabUnderline.frame = frame
-        }
-    }
-
     private lazy var holderTop = holder.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: dp(8))
-    private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: dp(32))
-    /// Keep inspector tab titles above the Mac text floor (`16.5 app pt → 12.7 screen pt`) and row at `32 pt`.
-    private func sizeTabs() {
-        let chrome = min(ChatTitleView.macChrome, 1.15)
-        tabs.applyStyle(fontSize: max(HQFont.macSmallest, (16.5 * chrome).rounded()))
-        segmentsHeight.constant = (32 * max(MacIdiom.design, chrome)).rounded()
-    }
 
-    /// The segments in the iOS look, the outlined strip in the Desktop Look (made the first time it's wanted).
     private func followLook() {
-        sizeTabs()
         taskTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
-        threadTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
         empty.refreshFonts()
-        let desktop = Theme.isDesktop
-        if desktop, strip == nil {
-            stripChoice.index = shownTab.rawValue
-            let host = UIHostingController(rootView: InspectorTabStrip(choice: stripChoice) { [weak self] index in
-                guard let self, let picked = Tab(rawValue: index) else { return }
-                self.show(picked)
-            })
-            host.view.backgroundColor = .clear
-            host.sizingOptions = .intrinsicContentSize
-            host.view.accessibilityIdentifier = "mac.inspector.tabs"
-            MacTitleBarClick.markInteractive(host.view)
-            addChild(host)
-            tabsRow.addArrangedSubview(host.view)
-            host.didMove(toParent: self)
-            strip = host
+        rule.isHidden = false
+        holderTop.isActive = true
+
+        if Self.taskMode {
+            dynamicTabs.isHidden = true
+            taskTitle.isHidden = false
+            holderTop.constant = dp(8)
+        } else {
+            taskTitle.isHidden = true
+            dynamicTabs.isHidden = false
+            refreshDynamicTabsUI()
+            holderTop.constant = isShowingBrowser ? 0 : dp(8)
         }
-        let browser = browserView != nil && !Self.taskMode   // [preview-tab]
-        let thread = threadChat != nil && !Self.taskMode && !browser   // [threads]
-        browserTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
-        tabs.isHidden = desktop || Self.taskMode || thread || browser
-        tabUnderline.backgroundColor = HQPalette.tint
-        tabUnderline.isHidden = tabs.isHidden
-        threadRow.isHidden = !thread
-        browserRow.isHidden = !browser
-        taskTitle.isHidden = !Self.taskMode
-        holderTop.constant = browser ? 0 : dp(8)
-        strip?.view.isHidden = !desktop || Self.taskMode || thread || browser
         alignTabs()
-        placeTabUnderline(animated: false)
     }
 
     // MARK: Its width
@@ -600,11 +705,20 @@ final class MacInspector: UIViewController {
             kept[leaving] = threadChat != nil || browserView != nil ? reopenShown : nil
         }
         reopenShown = nil
+        terminalStack = nil
         chat = next
+        // A shell must only be started by an explicit user action, never on restoring another chat.
+        if shownTab == .terminal || !available(shownTab) {
+            shownTab = .info
+            activeDynamicTab = .pane(.info)
+            if !openPanes.contains(.info) { openPanes.insert(.info, at: 0) }
+        }
+        if isViewLoaded { refreshDynamicTabsUI() }
         // [threads] The thread belonged to the chat that was beside the pane.
         if threadChat != nil {
             clear()
             threadChat = nil
+            if activeDynamicTab == .thread { activeDynamicTab = .pane(shownTab) }
             onThreadClosed?()
             if isViewLoaded { followLook() }
         }
@@ -615,6 +729,7 @@ final class MacInspector: UIViewController {
             browserView = nil
             onPopOutBrowser = nil
             onBrowserClosed = nil
+            if activeDynamicTab == .browser { activeDynamicTab = .pane(shownTab) }
             let restore = inspectorWasShownBeforeBrowser
             inspectorWasShownBeforeBrowser = false
             Self.isShown = restore
@@ -662,26 +777,18 @@ final class MacInspector: UIViewController {
 
     /// Shows the panel on `tab` (the title, ⋯ › Info, the thinking row).
     func show(_ tab: Tab) {
-        let leavingBrowser = browserView != nil
-        if leavingBrowser {
-            reopenShown = nil
-            let closed = onBrowserClosed
-            clear()
-            browserView = nil
-            onPopOutBrowser = nil
-            onBrowserClosed = nil
-            inspectorWasShownBeforeBrowser = false
-            if isViewLoaded { followLook() }
-            closed?()
+        if !openPanes.contains(tab) {
+            openPanes.append(tab)
+            persistOpenPanes()
         }
-        let changed = tab != self.shownTab || content == nil || leavingBrowser
+        let wasBrowser = activeDynamicTab == .browser
+        let changed = activeDynamicTab != .pane(tab) || content == nil
+        activeDynamicTab = .pane(tab)
         self.shownTab = tab
         UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey)
         if isViewLoaded {
-            if tabs.selectedIndex != tab.rawValue { tabs.selectedIndex = tab.rawValue }
-            placeTabUnderline(animated: true)
+            followLook()
         }
-        if stripChoice.index != tab.rawValue { stripChoice.index = tab.rawValue }
         if !Self.isShown {
             Self.isShown = true
             if takesRoom?() == false { _ = makeRoom?() }
@@ -691,7 +798,7 @@ final class MacInspector: UIViewController {
             // Kept open from before but with no room (a laptop-size window beside Sessions): asked for again, it makes
             // some, instead of the click doing nothing.
             if takesRoom?() == false, makeRoom?() == true { onShownChange?() }
-            else if leavingBrowser { onShownChange?() }
+            else if wasBrowser { onShownChange?() }
             if changed { fill() }
         }
     }
@@ -738,13 +845,30 @@ final class MacInspector: UIViewController {
         guard isViewLoaded else { return }
         clear()
         guard Self.isShown else { return }
-        var (made, note) = make(shownTab)
-        if let taskChat { made = taskChat } else if let browserView { made = browserView } else if let threadChat { made = threadChat }   // [preview-tab] [threads]
+        var made: UIViewController?
+        var note: Note = ("info.circle", "", "")
+        if let taskChat {
+            made = taskChat
+        } else {
+            switch activeDynamicTab {
+            case .browser, .webPage:
+                made = browserView
+            case .thread:
+                if let threadChat { made = threadChat }
+            case .pane(let tab):
+                (made, note) = make(tab)
+            }
+        }
         empty.set(symbol: note.symbol, title: note.title, hint: note.hint)
         empty.isHidden = made != nil
         guard let made else { return }
         // A stack of its own: Info's rows and a step's page push inside the panel.
-        let stack = UINavigationController(rootViewController: made)
+        let stack: UINavigationController
+        if let terminalStack, terminalStack.viewControllers.first === made {
+            stack = terminalStack
+        } else {
+            stack = UINavigationController(rootViewController: made)
+        }
         rootHidesBar = (made.navigationItem.title == nil && made.title == nil) || made === taskChat || made === threadChat || made === browserView
         stack.setNavigationBarHidden(rootHidesBar, animated: false)
         stack.delegate = self
@@ -795,6 +919,13 @@ final class MacInspector: UIViewController {
             return (chat.menus?.makeFilesPage(), ("folder", "No Folder", "This chat isn’t working in a folder, so there are no files to show."))
         case .helpers:
             return (chat.activity.makeHelpersPanel(), ("person.2", "", ""))
+        case .terminal:
+            if terminalStack == nil, available(.terminal), let page = TerminalHooks.page(presented: false) {
+                terminalStack = UINavigationController(rootViewController: page)
+            }
+            return (terminalStack?.viewControllers.first, ("apple.terminal", "Terminal Unavailable", "Connect to a Hermes gateway to use Terminal."))
+        case .review:
+            return (chat.menus?.makeReviewPage(), ("plus.forwardslash.minus", "No Changes", "Open a project chat to review changes."))
         case .chats:
             return (chat.makeChatsPanel?(), ("bubble.left.and.bubble.right", "No Chats", "A bot’s chats are listed here, beside any chat with it."))
         }
@@ -843,124 +974,345 @@ private final class InspectorRootView: UIView {
     }
 }
 
-/// Borderless underline tab row for the Mac inspector in native mode: clean text labels directly on the header
-/// surface, with the active tab anchored to the panel's bottom hairline by a 2 pt accent bar.
-private final class NativeInspectorTabs: UIView {
+/// OpenBot-style dynamic Inspector tab strip: closable companion tabs with vertical hairlines between inactive tabs,
+/// leading icon→✕ hover swap (zero text reflow), `+` menu to open closed panes, and optional Pop Out for Browser.
+@MainActor
+private final class DynamicInspectorTabsView: UIView {
+    var onSelect: ((MacInspector.DynamicTabID) -> Void)?
+    var onClose: ((MacInspector.DynamicTabID) -> Void)?
+    var onPopOutBrowser: (() -> Void)?
+
+    private let scroll = UIScrollView()
     private let stack = UIStackView()
-    private var buttons: [UIButton] = []
-    private var hoveredIndex: Int?
-    private var fontSize: CGFloat = 16.5
+    private let addButton = UIButton(type: .system).hqPad()
+    private let popOutButton = UIButton(type: .system).hqPad()
+    private lazy var scrollToAdd = scroll.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -dp(2))
+    private lazy var scrollToPopOut = scroll.trailingAnchor.constraint(equalTo: popOutButton.leadingAnchor, constant: -dp(2))
+    private var tabButtons: [DynamicInspectorTabButton] = []
+    private var separators: [UIView] = []
+    private var descriptors: [MacInspector.DynamicTabDescriptor] = []
 
-    var onSelect: ((Int) -> Void)?
-    var selectedIndex: Int = 0 {
-        didSet {
-            guard selectedIndex != oldValue else { return }
-            refreshButtons()
-        }
-    }
-
-    init(titles: [String]) {
+    init() {
         super.init(frame: .zero)
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.bounces = false
+        scroll.bouncesVertically = false
+        scroll.bouncesHorizontally = false
+        scroll.alwaysBounceVertical = false
+        scroll.alwaysBounceHorizontal = false
+        scroll.isDirectionalLockEnabled = true
+        scroll.isScrollEnabled = false
+        scroll.delegate = self
+        scroll.backgroundColor = .clear
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.topEdgeEffect.isHidden = true
+        scroll.bottomEdgeEffect.isHidden = true
+        scroll.leftEdgeEffect.isHidden = true
+        scroll.rightEdgeEffect.isHidden = true
+        scroll.clipsToBounds = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+
         stack.axis = .horizontal
-        // [mac-crisp] Equal gaps between the words, first and last on the panel's margins: equal-width cells left
-        // wide gaps around "Info" and "Steps" and almost none around "Helpers" and "Chats".
-        stack.distribution = .equalSpacing
-        stack.alignment = .fill
-        stack.spacing = 0
+        stack.alignment = .center
+        stack.spacing = dp(2)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        scroll.addSubview(stack)
+
+        var addCfg = UIButton.Configuration.plain()
+        addCfg.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(13), weight: .medium))
+        addCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
+        addButton.configuration = addCfg
+        addButton.showsMenuAsPrimaryAction = true
+        addButton.toolTip = "Open Inspector Panel"
+        addButton.accessibilityLabel = "Open Inspector Panel"
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        MacTitleBarClick.markInteractive(addButton)
+        addSubview(addButton)
+
+        var popCfg = UIButton.Configuration.plain()
+        popCfg.image = UIImage(systemName: "arrow.up.right.square", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(13), weight: .medium))
+        popCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
+        popOutButton.configuration = popCfg
+        popOutButton.toolTip = "Open Browser in Separate Window"
+        popOutButton.accessibilityLabel = "Open Browser in Separate Window"
+        popOutButton.isHidden = true
+        popOutButton.translatesAutoresizingMaskIntoConstraints = false
+        popOutButton.addAction(UIAction { [weak self] _ in self?.onPopOutBrowser?() }, for: .touchUpInside)
+        MacTitleBarClick.markInteractive(popOutButton)
+        addSubview(popOutButton)
+
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scrollToAdd,
+
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+
+            popOutButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -dp(2)),
+            popOutButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            popOutButton.widthAnchor.constraint(equalToConstant: dp(26)),
+            popOutButton.heightAnchor.constraint(equalToConstant: dp(26)),
+
+            addButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            addButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            addButton.widthAnchor.constraint(equalToConstant: dp(26)),
+            addButton.heightAnchor.constraint(equalToConstant: dp(26)),
         ])
-        for (index, title) in titles.enumerated() {
-            let button = UIButton(type: .custom).hqPad()
-            button.tag = index
-            button.setTitle(title, for: .normal)
-            button.titleLabel?.lineBreakMode = .byTruncatingTail
-            button.titleLabel?.adjustsFontSizeToFitWidth = true
-            button.titleLabel?.minimumScaleFactor = 0.85
-            button.contentHorizontalAlignment = .center
-            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: dp(6), bottom: 0, right: dp(6))
-            button.accessibilityLabel = title
-            button.addAction(UIAction { [weak self] _ in
-                guard let self else { return }
-                self.selectedIndex = index
-                self.onSelect?(index)
-            }, for: .touchUpInside)
-            let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
-            button.addGestureRecognizer(hover)
-            buttons.append(button)
-            stack.addArrangedSubview(button)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: DynamicInspectorTabsView, _) in
+            view.recolor()
         }
-        refreshButtons()
+        recolor()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func applyStyle(fontSize: CGFloat) {
-        self.fontSize = fontSize
-        refreshButtons()
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncScrollability()
     }
 
-    func underlineFrame(in target: UIView) -> CGRect? {
-        guard buttons.indices.contains(selectedIndex) else { return nil }
-        let button = buttons[selectedIndex]
-        guard button.bounds.width > 0 else { return nil }
-        let rect = button.convert(button.bounds, to: target)
-        let titleWidth = button.titleLabel?.intrinsicContentSize.width ?? rect.width
-        let width = min(rect.width, max(titleWidth + dp(12), dp(32)))
-        return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: dp(2))
-    }
+    func update(descriptors: [MacInspector.DynamicTabDescriptor], addMenu: UIMenu, showPopOut: Bool) {
+        addButton.menu = addMenu
+        popOutButton.isHidden = !showPopOut
+        if showPopOut {
+            scrollToAdd.isActive = false
+            scrollToPopOut.isActive = true
+        } else {
+            scrollToPopOut.isActive = false
+            scrollToAdd.isActive = true
+        }
+        guard self.descriptors != descriptors else { recolor(); return }
+        self.descriptors = descriptors
 
-    @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
-        guard let button = gesture.view as? UIButton else { return }
-        switch gesture.state {
-        case .began, .changed:
-            if hoveredIndex != button.tag {
-                hoveredIndex = button.tag
-                refreshButtons()
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        tabButtons.removeAll(keepingCapacity: true)
+        separators.removeAll(keepingCapacity: true)
+
+        for (index, desc) in descriptors.enumerated() {
+            if index > 0 {
+                let sep = UIView()
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                sep.isUserInteractionEnabled = false
+                sep.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)).isActive = true
+                sep.heightAnchor.constraint(equalToConstant: dp(14)).isActive = true
+                separators.append(sep)
+                stack.addArrangedSubview(sep)
             }
-        default:
-            if hoveredIndex == button.tag {
-                hoveredIndex = nil
-                refreshButtons()
-            }
+            let btn = DynamicInspectorTabButton(descriptor: desc)
+            btn.onSelect = { [weak self] in self?.onSelect?(desc.id) }
+            btn.onClose = desc.closable ? { [weak self] in self?.onClose?(desc.id) } : nil
+            btn.onHoverChanged = { [weak self] in self?.updateSeparatorVisibility() }
+            tabButtons.append(btn)
+            stack.addArrangedSubview(btn)
+        }
+        recolor()
+        updateSeparatorVisibility()
+        setNeedsLayout()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncScrollability()
+            self?.revealActiveTab()
         }
     }
 
-    private func refreshButtons() {
-        // [mac-polish-1209] Resting tabs regular, the chosen one medium (were medium / semibold): one step, as the sidebar.
-        let activeFont = HQFont.face(ofSize: fontSize, weight: .medium)
-        let inactiveFont = HQFont.face(ofSize: fontSize, weight: .regular)
-        for (index, button) in buttons.enumerated() {
-            let active = index == selectedIndex
-            let hovered = index == hoveredIndex
-            button.titleLabel?.font = active ? activeFont : inactiveFont
-            button.setTitleColor(active || hovered ? HQPalette.label : HQPalette.label2, for: .normal)
-            button.accessibilityTraits = active ? [.button, .selected] : [.button]
+    private func syncScrollability() {
+        scroll.layoutIfNeeded()
+        let maxX = max(0, scroll.contentSize.width - scroll.bounds.width)
+        scroll.isScrollEnabled = maxX > 1
+        let clampedX = min(max(0, scroll.contentOffset.x), maxX)
+        if abs(scroll.contentOffset.x - clampedX) > 0.5 || scroll.contentOffset.y != 0 {
+            scroll.contentOffset = CGPoint(x: clampedX, y: 0)
+        }
+    }
+
+    private func revealActiveTab() {
+        guard scroll.isScrollEnabled, let active = tabButtons.first(where: { $0.descriptor.isActive }) else { return }
+        scroll.layoutIfNeeded()
+        let frame = active.convert(active.bounds, to: scroll)
+        let maxX = max(0, scroll.contentSize.width - scroll.bounds.width)
+        var targetX = scroll.contentOffset.x
+        if frame.minX < targetX {
+            targetX = frame.minX
+        } else if frame.maxX > targetX + scroll.bounds.width {
+            targetX = frame.maxX - scroll.bounds.width
+        }
+        targetX = min(max(0, targetX), maxX)
+        if abs(targetX - scroll.contentOffset.x) > 0.5 {
+            scroll.setContentOffset(CGPoint(x: targetX, y: 0), animated: false)
+        }
+    }
+
+    func recolor() {
+        addButton.tintColor = HQPalette.label2
+        popOutButton.tintColor = HQPalette.label2
+        let sepColor = HQPalette.label.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.14)
+        for sep in separators { sep.backgroundColor = sepColor }
+        for btn in tabButtons { btn.recolor() }
+    }
+
+    private func updateSeparatorVisibility() {
+        for (idx, sep) in separators.enumerated() {
+            let left = idx < tabButtons.count ? tabButtons[idx] : nil
+            let right = (idx + 1) < tabButtons.count ? tabButtons[idx + 1] : nil
+            let hide = (left?.isSelectedOrHovered == true) || (right?.isSelectedOrHovered == true)
+            sep.alpha = hide ? 0 : 1
         }
     }
 }
 
-@Observable private final class InspectorTabChoice { var index = 0 }
+extension DynamicInspectorTabsView: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let maxX = max(0, scrollView.contentSize.width - scrollView.bounds.width)
+        let clampedX = min(max(0, scrollView.contentOffset.x), maxX)
+        if scrollView.contentOffset.y != 0 || scrollView.contentOffset.x < 0 || scrollView.contentOffset.x > maxX {
+            scrollView.contentOffset = CGPoint(x: clampedX, y: 0)
+        }
+    }
+}
 
-/// [mac-layout] Mac polish #62: the inspector's Info / Steps / Files / Helpers in the Desktop Look's outlined strip.
-private struct InspectorTabStrip: View {
-    @Bindable var choice: InspectorTabChoice
-    let picked: (Int) -> Void
+@MainActor
+private final class DynamicInspectorTabButton: UIControl {
+    let descriptor: MacInspector.DynamicTabDescriptor
+    var onSelect: (() -> Void)?
+    var onClose: (() -> Void)?
+    var onHoverChanged: (() -> Void)?
 
-    var body: some View {
-        DesktopSegmentStrip(options: MacInspector.Tab.allCases.map { ($0.title, $0.rawValue) },
-                            selection: Binding(get: { choice.index }, set: { choice.index = $0; picked($0) }),
-                            // [mac-crisp] Whole labels with room each side: shared equal cells squeezed "Helpers"
-                            // against its borders (and could shrink it below the others' size).
-                            wholeLabels: true,
-                            // Concentric continuous corners inside the rounded Mac floating canvas card.
-                            cornerRadius: max(DesktopRows.radius, dp(8)))
-            .accessibilityElement(children: .contain)
+    var isSelectedOrHovered: Bool { descriptor.isActive || hovered }
+
+    private let pillBg = UIView()
+    private let leadBox = UIView()
+    private let iconView = UIImageView()
+    private let closeButton = UIButton(type: .system).hqPad()
+    private let titleLabel = UILabel()
+    private var hovered = false
+
+    init(descriptor: MacInspector.DynamicTabDescriptor) {
+        self.descriptor = descriptor
+        super.init(frame: .zero)
+        clipsToBounds = false
+        MacTitleBarClick.markInteractive(self)
+        MacHover.drawsOwnHover(self)
+        toolTip = descriptor.title
+        accessibilityLabel = descriptor.title
+        accessibilityTraits = descriptor.isActive ? [.button, .selected] : .button
+
+        pillBg.isUserInteractionEnabled = false
+        pillBg.layer.cornerRadius = dp(8)
+        pillBg.layer.cornerCurve = .continuous
+        pillBg.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pillBg)
+
+        leadBox.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(leadBox)
+
+        let symCfg = UIImage.SymbolConfiguration(pointSize: dp(13), weight: .regular)
+        iconView.image = UIImage(systemName: descriptor.symbolName, withConfiguration: symCfg)
+        iconView.contentMode = .center
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        leadBox.addSubview(iconView)
+
+        var xCfg = UIButton.Configuration.plain()
+        xCfg.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(10.5), weight: .semibold))
+        xCfg.contentInsets = .zero
+        closeButton.configuration = xCfg
+        closeButton.alpha = 0
+        closeButton.isHidden = !descriptor.closable
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.accessibilityLabel = "Close \(descriptor.title)"
+        closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
+        MacTitleBarClick.markInteractive(closeButton)
+        leadBox.addSubview(closeButton)
+
+        titleLabel.text = descriptor.title
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isUserInteractionEnabled = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: dp(28)),
+            widthAnchor.constraint(lessThanOrEqualToConstant: dp(138)),
+            pillBg.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pillBg.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pillBg.topAnchor.constraint(equalTo: topAnchor),
+            pillBg.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            leadBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(8)),
+            leadBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leadBox.widthAnchor.constraint(equalToConstant: dp(18)),
+            leadBox.heightAnchor.constraint(equalToConstant: dp(18)),
+
+            iconView.centerXAnchor.constraint(equalTo: leadBox.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: leadBox.centerYAnchor),
+            closeButton.leadingAnchor.constraint(equalTo: leadBox.leadingAnchor),
+            closeButton.trailingAnchor.constraint(equalTo: leadBox.trailingAnchor),
+            closeButton.topAnchor.constraint(equalTo: leadBox.topAnchor),
+            closeButton.bottomAnchor.constraint(equalTo: leadBox.bottomAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: leadBox.trailingAnchor, constant: dp(6)),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(8)),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        addAction(UIAction { [weak self] _ in self?.onSelect?() }, for: .touchUpInside)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (btn: DynamicInspectorTabButton, _) in
+            btn.recolor()
+        }
+        recolor()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { recolor() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func hover(_ g: UIHoverGestureRecognizer) {
+        let next = g.state == .began || g.state == .changed
+        guard next != hovered else { return }
+        hovered = next
+        recolor()
+        onHoverChanged?()
+    }
+
+    func recolor() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let active = descriptor.isActive
+        let chrome = min(ChatTitleView.macChrome, 1.12)
+        titleLabel.font = HQFont.face(ofSize: max(HQFont.macSmallest, (15.5 * chrome).rounded()), weight: active ? .semibold : .medium)
+        titleLabel.textColor = (active || hovered) ? HQPalette.label : HQPalette.label2
+        iconView.tintColor = (active || hovered) ? HQPalette.label : HQPalette.label2
+        closeButton.tintColor = HQPalette.label
+
+        // Leading icon <-> ✕ hover swap (OpenBot zero-reflow pattern).
+        let swapToClose = descriptor.closable && hovered
+        iconView.alpha = swapToClose ? 0 : 1
+        closeButton.alpha = swapToClose ? 1 : 0
+
+        if active {
+            pillBg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.06)
+            pillBg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+            pillBg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08)).cgColor
+        } else if hovered {
+            pillBg.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.07 : 0.05)
+            pillBg.layer.borderWidth = 0
+        } else {
+            pillBg.backgroundColor = .clear
+            pillBg.layer.borderWidth = 0
+        }
     }
 }
 #endif

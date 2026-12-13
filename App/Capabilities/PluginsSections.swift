@@ -12,77 +12,56 @@ struct PluginsSections: View {
     var body: some View {
         if let plugins = model.plugins {
             let shown = model.shownPlugins
-            if plugins.isEmpty, model.pluginNotice == nil {
-                // [find-plugins] No plugins yet: say so in the list, with Find Plugins under it to pick one (as Connectors
-                // does), rather than the centred empty state with only Install from Git (stress test 2026-10-28 #90).
-                if model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Section {
-                        // [plugin-rows] Owner 2026-11-10: one line; the heading above names the bot.
-                        Text(model.readOnly ? "\(model.botName) has no plugins." : "None yet. Pick one below to add it.")
-                            .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, dp(4))
-                            .accessibilityIdentifier("plugins.empty")
-                        if !model.readOnly {
-                            Button {
-                                router.push(PluginInstallController(model: model, router: router))
-                            } label: {
-                                Label("Install from Git…", systemImage: "plus")
-                            }
-                            .accessibilityIdentifier("plugins.install")
-                            .hqMacPushButton(leading: true)   // [macpass-settings r2] the Mac's push button, as Add Gateway…
-                            .hqMacSettingsControl()
-                        }
-                    } header: { HQSectionLabel {
-                        Text("Plugins for \(model.botName)")
-                    } } footer: { HQSectionFooter {
-                        Text("Plugins add tools, memory, models and more. Changes take effect after your gateway restarts.")
-                    } }
+            let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let noMatches = !query.isEmpty && shown.isEmpty
+            updateAllSection
+            Section {
+                if let notice = model.pluginNotice {
+                    NoticeRow(text: notice, symbol: "info.circle.fill", tint: Color.hqTint,
+                              action: noticeActionTitle, run: noticeAction, close: { model.pluginNotice = nil; model.pluginNoticeAction = nil })
+                        .accessibilityIdentifier("plugins.notice")
                 }
-                PluginFindSection(model: model, router: router)
-            } else if shown.isEmpty, model.pluginNotice == nil, !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                // [find-plugins] A search none of the bot's plugins answers: only the catalog's matches, as Connectors.
-                PluginFindSection(model: model, router: router)
-            } else {
-                updateAllSection
-                Section {
-                    if let notice = model.pluginNotice {
-                        NoticeRow(text: notice, symbol: "info.circle.fill", tint: Color.hqTint,
-                                  action: noticeActionTitle, run: noticeAction, close: { model.pluginNotice = nil; model.pluginNoticeAction = nil })
-                            .accessibilityIdentifier("plugins.notice")
+                if noMatches {
+                    Text("No installed plugins match “\(query)”.")
+                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
+                        .accessibilityIdentifier("plugins.no-results")
+                } else if plugins.isEmpty {
+                    Text(model.readOnly ? "\(model.botName) has no plugins." : "None yet. Pick one below to add it.")
+                        .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, dp(4))
+                        .accessibilityIdentifier("plugins.empty")
+                }
+                ForEach(shown) { plugin in
+                    PluginRow(plugin: plugin, busy: model.pluginBusy.contains(plugin.name), readOnly: model.readOnly,
+                              updateAvailable: PluginUpdateReminder.shared.showsUpdate(profile: model.profile, plugin: plugin),
+                              warnings: model.pluginWarnings[plugin.name] ?? [],
+                              toggle: { model.setPlugin(plugin, enabled: $0) },
+                              open: { router.push(PluginPageController(model: model, plugin: plugin, router: router)) },
+                              page: model.dashboardPage(for: plugin),
+                              openPage: { PluginPagesSection.open($0, model: model, router: router) })
+                    if plugin.isKanban { kanban }
+                }
+                if !model.readOnly, !noMatches {
+                    Button {
+                        router.push(PluginInstallController(model: model, router: router))
+                    } label: {
+                        Label("Install from Git…", systemImage: "plus")
                     }
-                    if plugins.isEmpty {
-                        Text("No plugins for \(model.botName).").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
-                    } else if shown.isEmpty {
-                        Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
+                    .accessibilityIdentifier("plugins.install")
+                    .hqMacPushButton(leading: true)   // [macpass-settings r2] the Mac's push button, as Add Gateway…
+                    .hqMacSettingsControl()
+                }
+            } header: { HQSectionLabel {
+                Text("Plugins for \(model.botName)")
+            } } footer: {
+                if !noMatches {
+                    HQSectionFooter {
+                        Text(plugins.isEmpty ? "Plugins add tools, memory, models and more. Changes take effect after your gateway restarts." : "Plugin changes take effect after your gateway restarts.")
                     }
-                    ForEach(shown) { plugin in
-                        PluginRow(plugin: plugin, busy: model.pluginBusy.contains(plugin.name), readOnly: model.readOnly,
-                                  updateAvailable: PluginUpdateReminder.shared.showsUpdate(profile: model.profile, plugin: plugin),
-                                  warnings: model.pluginWarnings[plugin.name] ?? [],
-                                  toggle: { model.setPlugin(plugin, enabled: $0) },
-                                  open: { router.push(PluginPageController(model: model, plugin: plugin, router: router)) },
-                                  page: model.dashboardPage(for: plugin),
-                                  openPage: { PluginPagesSection.open($0, model: model, router: router) })
-                        if plugin.isKanban { kanban }
-                    }
-                    if !model.readOnly {
-                        Button {
-                            router.push(PluginInstallController(model: model, router: router))
-                        } label: {
-                            Label("Install from Git…", systemImage: "plus")
-                        }
-                        .accessibilityIdentifier("plugins.install")
-                        .hqMacPushButton(leading: true)   // [macpass-settings r2] the Mac's push button, as Add Gateway…
-                        .hqMacSettingsControl()
-                    }
-                } header: { HQSectionLabel {
-                    Text("Plugins for \(model.botName)")
-                } } footer: { HQSectionFooter {
-                    Text(plugins.isEmpty && !model.readOnly ? "Find one below, or install one from Git." : "Plugin changes take effect after your gateway restarts.")
-                } }
-                PluginFindSection(model: model, router: router)
+                }
             }
+            PluginFindSection(model: model, router: router)
         } else if model.pluginsUnavailable {
             Section {
                 Text("This gateway’s Hermes is too old to manage plugins here. Update Hermes on \(HostWord.updateTarget).")
@@ -642,6 +621,7 @@ final class PluginInstallState {
     var force = false
     var ref = ""
     var installing = false
+    var inspecting = false
     var already: String?
     var uncertain = false
     var lockedUntil: Date?
@@ -654,18 +634,64 @@ final class PluginInstallState {
 
     var check: PluginRepo.Check { PluginRepo.check(repo) }
     var canInstall: Bool {
-        (check == .ok || check == .insecure) && PluginRepo.refValid(ref) && !installing && !Self.running && (lockedUntil.map { $0 < Date() } ?? true)
+        (check == .ok || check == .insecure) && PluginRepo.refValid(ref) && !installing && !inspecting && !Self.running && (lockedUntil.map { $0 < Date() } ?? true)
+    }
+
+    static func refusal(_ result: PluginResult) -> String? {
+        if result.consentRequired { return "Hermes needs your approval on the gateway before it can turn on this plugin." }
+        guard !result.ok || result.scanBlocked else { return nil }
+        let fallback = result.scanBlocked ? "The gateway’s security scan blocked this plugin." : "Hermes couldn’t complete this request. Try again."
+        return PageStates.scrubbed(result.error ?? result.warnings.first ?? fallback)
     }
 
     func ask() {
-        guard canInstall else { return }
+        guard canInstall, !model.readOnly, let store = model.store else { return }
         let identifier = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        TextPrompt.confirmPlain(title: "Install This Plugin?",
-                                message: "Hermes will download \(identifier) and run its code on \(HostWord.phrase) for \(model.botName).",
-                                action: "Install", from: presenter) { [weak self] in self?.run(identifier) }
+        let pin = ref.trimmingCharacters(in: .whitespaces)
+        let pinOrNil = pin.isEmpty ? nil : pin
+        inspecting = true
+        let profile = model.profile
+        Task {
+            defer { inspecting = false }
+            let inspected: PluginResult?
+            do {
+                // An older gateway without inspection returns nil. A refused or failed check must stop here.
+                inspected = try await store.inspectPlugin(identifier: identifier, ref: pinOrNil, profile: profile)
+            } catch {
+                FailureAlert.present(title: "Couldn’t Check Plugin", reason: PageStates.scrubbed(CapabilitiesStore.detail(error)), from: presenter)
+                return
+            }
+            guard profile == model.profile, !model.readOnly, presenter?.viewIfLoaded?.window != nil else { return }
+            if let inspected, let reason = Self.refusal(inspected) {
+                FailureAlert.present(title: "Couldn’t Check Plugin", reason: reason, from: presenter)
+                return
+            }
+            presentConfirm(
+                identifier: identifier,
+                inspectedSha: inspected?.sha,
+                disclosure: inspected?.capabilities,
+                consent: inspected?.capabilityConsent
+            )
+        }
     }
 
-    private func run(_ identifier: String) {
+    private func presentConfirm(identifier: String, inspectedSha: String?, disclosure: PluginCapabilityDisclosure?, consent: PluginCapabilityConsent?) {
+        let profile = model.profile
+        var message = "Hermes will download \(identifier) and run its code on \(HostWord.phrase) for \(model.botName)."
+        if let disclosure, !disclosure.isEmpty {
+            let lines = disclosure.summaryLines().map { "• \($0)" }.joined(separator: "\n")
+            message += "\n\nDeclared host capabilities:\n\(lines)"
+        }
+        TextPrompt.confirmPlain(title: "Install This Plugin?",
+                                message: message,
+                                action: disclosure?.isEmpty == false ? "Grant & Install" : "Install",
+                                from: presenter) { [weak self] in
+            guard let self, self.model.profile == profile, !self.model.readOnly else { return }
+            self.run(identifier, inspectedSha: inspectedSha, capabilityConsent: consent)
+        }
+    }
+
+    private func run(_ identifier: String, inspectedSha: String? = nil, capabilityConsent: PluginCapabilityConsent? = nil) {
         guard let store = model.store, !Self.running else { return }
         installing = true
         Self.running = true
@@ -673,7 +699,10 @@ final class PluginInstallState {
         uncertain = false
         let profile = model.profile, model = self.model
         let pin = ref.trimmingCharacters(in: .whitespaces)
-        let action = PluginAction.install(identifier: identifier, force: force, enable: enable, ref: pin.isEmpty ? nil : pin)
+        let action = PluginAction.install(identifier: identifier, force: force, enable: enable,
+                                          ref: pin.isEmpty ? nil : pin,
+                                          inspectedSha: inspectedSha,
+                                          capabilityConsent: capabilityConsent)
         let start = ContinuousClock.now
         let tag = AppLog.tag(identifier)
         AppLog.trace("capabilities", "plugin install \(tag) started, force=\(force), enable=\(enable), pinned=\(!pin.isEmpty)")
@@ -681,6 +710,10 @@ final class PluginInstallState {
             defer { installing = false; Self.running = false }
             do {
                 let result = try await store.plugin(action, profile: profile)
+                if let reason = Self.refusal(result) {
+                    FailureAlert.present(title: "Couldn’t Install Plugin", reason: reason, from: presenter)
+                    return
+                }
                 model.noteInstalled(result, name: result.name ?? identifier)
                 Haptics.play(.success)
                 await model.reloadPlugins()
@@ -777,8 +810,8 @@ struct PluginInstallView: View {
                     state.ask()
                 } label: {
                     HStack(spacing: dp(8)) {
-                        if state.installing { ProgressView() }
-                        Text(state.installing ? "Installing…" : "Install")
+                        if state.installing || state.inspecting { ProgressView() }
+                        Text(state.installing ? "Installing…" : state.inspecting ? "Checking…" : "Install")
                     }
                     .frame(maxWidth: .infinity)
                 }

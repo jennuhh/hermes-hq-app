@@ -39,14 +39,20 @@ nonisolated struct ScopedBotItem: Hashable, Sendable {
     var accountId: String
     var gatewayTitle: String
     var bot: Bot
-    /// True in global contexts (Pinned, Search results) when more than one gateway is shown.
+    /// Global sections and same-name bots need the gateway even when a section header has scrolled away.
     var disambiguate: Bool
 
     var key: ScopedBotKey { ScopedBotKey(accountId: accountId, profile: bot.id) }
     var wireKey: String { key.wireKey }
 
+    var gatewayTag: String? { disambiguate ? gatewayTitle : nil }
     var displayName: String {
-        GatewayDisambiguation.label(name: bot.name, gateway: gatewayTitle, multipleGateways: disambiguate)
+        GatewayDisambiguation.label(name: bot.name, gateway: gatewayTag, multipleGateways: disambiguate)
+    }
+
+    /// A menu or confirmation no longer has a section header to identify the gateway.
+    var actionName: String {
+        GatewayDisambiguation.label(name: bot.name, gateway: gatewayTitle, multipleGateways: true)
     }
 }
 
@@ -141,6 +147,19 @@ nonisolated enum GatewayRosterBuilder {
         let ordered = orderedIds.compactMap { byId[$0] }
         let multiple = ordered.count > 1
 
+        // Compute collisions before filtering so opening Search or hiding a sibling never changes an identity.
+        var seenNames = Set<String>(), sharedNames = Set<String>()
+        var gatewayNames = Set<String>(), twins = Set<String>()
+        if multiple {
+            for source in ordered {
+                let title = source.title.lowercased()
+                if !gatewayNames.insert(title).inserted { twins.insert(title) }
+                for name in Set(source.bots.map({ $0.name.lowercased() })) {
+                    if !seenNames.insert(name).inserted { sharedNames.insert(name) }
+                }
+            }
+        }
+
         var roster = UnifiedGatewayRoster()
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtering = !trimmedQuery.isEmpty || activity != .all
@@ -159,13 +178,15 @@ nonisolated enum GatewayRosterBuilder {
             var groupRooms: [ScopedRoomItem] = []
 
             if kind != .groups {
+                // Match the gateway switcher for identically named gateways. Never expose an account ID.
+                let gateway = twins.contains(source.title.lowercased()) && !source.hostAndPort.isEmpty
+                    ? "\(source.title) (\(source.hostAndPort))" : source.title
                 for bot in uniqueBots {
-                    let isGlobal = bot.pinned && !bot.hidden
                     let scoped = ScopedBotItem(
                         accountId: source.accountId,
-                        gatewayTitle: source.title,
+                        gatewayTitle: gateway,
                         bot: bot,
-                        disambiguate: multiple && (isGlobal || filtering)
+                        disambiguate: multiple && (bot.pinned || bot.hidden || filtering || sharedNames.contains(bot.name.lowercased()))
                     )
                     roster.botsByWireKey[scoped.wireKey] = scoped
                     allBots.append(scoped)

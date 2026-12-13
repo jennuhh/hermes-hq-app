@@ -8,6 +8,9 @@ import Foundation
 /// Per-turn client state (04 §4 `ClientSessionState`).
 struct TurnState {
     var busy = false
+    /// The helper has finished and Hermes is writing its report. A redirect here can
+    /// erase the report before its first word, even though the helper was successful.
+    var reportingHelper = false
     var awaitingResponse = false
     var sawAssistantPayload = false
     var turnLive = false
@@ -117,6 +120,14 @@ nonisolated enum OwnerWait: Equatable, Sendable {
 /// A message waiting for the running reply to finish (04 §6.2 M1: a local FIFO shown as a queue card, never as
 /// transcript rows; drained with `queued:true` after the turn ends).
 nonisolated struct QueuedMessage: Identifiable, Hashable, Sendable, Codable {
+    // The submission ID survives both our outbox and a gateway resume. A deliberate Queue
+    // keeps the old prefix, even when the same words were sent twice.
+    static let inlinePrefix = "queued-inline-"
+    static let inlineAutoPrefix = inlinePrefix + "auto-"
+    static let offlineAutoPrefix = "queued-auto-"
+    var isInlineFollowUp: Bool { id.hasPrefix(Self.inlinePrefix) }
+    var isAuto: Bool { id.hasPrefix(Self.inlineAutoPrefix) || id.hasPrefix(Self.offlineAutoPrefix) }
+    var bubbleID: String { "local-user-" + id }
     let id: String
     let text: String
     /// [attachments] Photos and files sent with it (docs/spec/1x-attachments.md §6.4 step 1); they keep uploading.
@@ -196,9 +207,18 @@ final class LiveChatSession: ChatSessionModel {
     var onDraftReturned: ((_ text: String, _ reason: String) -> Void)?
     /// One-line toasts ("Couldn't stop — Hermes finished the reply.", chat-level errors).
     var onNotice: ((String) -> Void)?
+    // A waiting result stays in account-scoped history, outside the editable draft and shared outbox.
+    var whenReadyForPhoneResult: (() -> Void)?
+    var canReceivePhoneResult: Bool {
+        observing && (openSettled || openFinished) && canDrainQueue && preOpenWaiting == 0 &&
+        !turn.busy && !turn.stopTerminalPending && !externalWorking && !voiceHold && !liveVoiceActive &&
+        queuedMessages.isEmpty && !isQueueParked && sendFailure == nil && sessionProblem == nil &&
+        shouldRouteToBusyThread?() != true
+    }
     /// [threads] A bot's own chat that cannot take typed words now sends them on in a thread instead of handing them
     /// back (docs/spec/3x-threads.md §9). Set by the app model; true = a thread took `text` as its message. `localId`
     /// is the send's bubble in this chat, which the thread's seed leaves out.
+    var allowsManualThreads = false
     var onBusyThread: ((_ text: String, _ localId: String) -> Bool)?
     /// [threads] §9 rich hand-off (words, skills/titled requests, hidden notes, photos and files, and proactive routing
     /// before a main bubble exists). Preferred over `onBusyThread` when set.
@@ -292,6 +312,17 @@ final class LiveChatSession: ChatSessionModel {
     var queueEditingId: String?
     /// Typed steers go out one after another, in typing order (`steerTyped`).
     var typedSteerChain: Task<Void, Never>?
+    var typedSteerCount = 0
+    /// One authority handoff at a time. The local row remains stashed until acceptance is known.
+    var submittingQueueId: String?
+    var refusedBusyQueueId: String?
+    var queueTransitionsDuringSubmit: Set<String> = []
+    var serverAdmissions: [PendingAdmission] = []
+    var serverQueueRevision = 0
+    var activeAdmissionId: String?
+    var guidanceAdmissions = ConversationGuidance.Admissions()
+    var activeExecutionGeneration: Int?
+    var resumingServerQueue = false
     /// ⌘Return: the next send queues behind a running reply instead of going into it (read once by `send`).
     var queuesNextSend = false
     var queuedMessages: [QueuedMessage] = [] {
@@ -313,9 +344,11 @@ final class LiveChatSession: ChatSessionModel {
     }
 
     /// A queued message's id: unique across runs too (a queue kept from an earlier run sits beside this chat's own).
-    func nextQueuedId() -> String {
-        localCounter += 1
-        return "queued-\(localCounter)-\(UInt32.random(in: 0...UInt32.max))"
+    func nextQueuedId(inline: Bool = false, auto: Bool = false) -> String {
+        // Keep the tap's choice across a delayed redirect, a reconnect and an outbox restore.
+        let prefix = auto ? (inline ? QueuedMessage.inlineAutoPrefix : QueuedMessage.offlineAutoPrefix)
+                          : (inline ? QueuedMessage.inlinePrefix : "queued-")
+        return prefix + UUID().uuidString.lowercased()
     }
 
     /// Side data for a message (row span, lifted attachment refs, notice flag, tool details).
@@ -330,6 +363,12 @@ final class LiveChatSession: ChatSessionModel {
     let client: any GatewayClient
     let account: GatewayAccount
     let cache: TranscriptCache
+    /// Purging a read drops its callbacks. End that wait without delivering a paint.
+    private nonisolated final class CacheReadSignal: Sendable {
+        let pair = AsyncStream<Void>.makeStream()
+        deinit { pair.continuation.finish() }
+    }
+    var cachePaintTask: Task<Void, Never>?
     private let resolveSessionId: (() async throws -> String)?
     /// A chat this screen starts (`session.create` as it opens). The gateway writes its row only with the first prompt,
     /// so there is no history to read: an empty open is the bot's intro at once, never a skeleton that ends in
@@ -390,10 +429,8 @@ final class LiveChatSession: ChatSessionModel {
     /// before the chat is called locked. A restart's drain refuses the same way for up to a minute, so not at once.
     var lockedAfter: Duration = .seconds(120)
     var stopHoldWindow: Duration = .seconds(6)
-    var turnEndReadDelay: Duration = .milliseconds(1200)
-    /// [foreign-prompt] How long after another device's turn starts its prompt is read (Hermes stores it as the turn
-    /// starts; the pause lets the start's own `sessions.changed` land first).
-    var foreignPromptReadDelay: Duration = .milliseconds(600)
+    var turnEndReadDelay: Duration = .zero
+    var foreignPromptReadDelay: Duration = .zero
     var staleHold: Duration = .milliseconds(300)
     var changedPassGap: Duration = .seconds(10)
     /// After `message.complete`, how long the queue waits for `session.info running:false` before draining anyway.
@@ -454,7 +491,7 @@ final class LiveChatSession: ChatSessionModel {
 
     private var canDrainQueue: Bool {
         guard case .ready = connection else { return false }
-        return isLive && !parking && !chatGone && queueThreadTransferId == nil
+        return isLive && !parking && !chatGone && !serverQueueHeld && queueThreadTransferId == nil
     }
 
     private var retryQueuedOpenAfterFlight = false
@@ -565,11 +602,29 @@ final class LiveChatSession: ChatSessionModel {
     var interruptTask: Task<Void, Never>?
     /// Stop was pressed again while an interrupt was still out (it can take 40 s): one more goes when that one answers.
     var interruptOwed = false
+    /// All attempts for the same Stop keep its intent, even after a reconnect.
+    private var holdQueueOnInterrupt = true
     var watchdogTask: Task<Void, Never>?
     var refreshTask: Task<Void, Never>?
-    var refreshAgain = false
+    var refreshAgainRevision: Int?
     var refreshAgainForce = false
     var queueDrainTask: Task<Void, Never>?
+    var idleProbe: Task<Void, Never>?
+    var handoffGeneration = 0
+    var lastCompletedRow: (stored: String, row: Int)?
+    var foreignRowHint: (stored: String, row: Int)?
+    var turnCursor: (runtime: String, generation: Int)?
+    var previousTurnCursor: (runtime: String, generation: Int)?
+    var protectedAnchor: String?
+    var awaitingTurnComplete = false
+    var observedChange: (stored: String, version: Int)?
+    var gapRetry: Task<Void, Never>?
+    var gapBackoff = 0
+    var changeCursor: (stored: String, version: Int)?
+    var lastTargetedPass: Date?
+    var targetedPassOwed = false
+    var terminalRevision = 0
+    var cachePaintRevision = 0 // independent of older paging: beginOpen resets paging before either read lands
     var changedPassTask: Task<Void, Never>?
     /// [foreign-steer] A look for messages another device sent into the running reply (LiveChatSession+ForeignSteers.swift).
     var steerLookTask: Task<Void, Never>?
@@ -678,7 +733,8 @@ final class LiveChatSession: ChatSessionModel {
         AppLog.trace("chat", "chat released \(logIds): rows=\(messages.count), queued=\(queuedMessages.count), busy=\(turn.busy)")
         for task in [openTask, eventTask, connectionTask, interruptTask, watchdogTask, refreshTask, changedPassTask, turnEndTask,
                      reconnectTask, olderTask, queueDrainTask, firstPageTask, shortTitleTask, automaticTitleSave, typedSteerChain,
-                     statusRecheck, foreignReadTask, externalWorkTask, steerLookTask, foreignPromptTask, preOpenSends] { task?.cancel() }
+                     statusRecheck, foreignReadTask, externalWorkTask, steerLookTask, foreignPromptTask, idleProbe, gapRetry, preOpenSends] { task?.cancel() }
+        cachePaintTask?.cancel()
         ticker?.invalidate()
         stopTerminalWaiters.forEach { $0.resume() }
         releaseStashedQueue()
@@ -692,11 +748,30 @@ final class LiveChatSession: ChatSessionModel {
     /// saved before the chat's last activity was held back for up to 300 ms, a blank screen meanwhile; now it shows,
     /// and what is new joins under it when the first page lands (`landFirstPage`).
     private func paintFromCache() {
-        guard let stored = storedSessionId,
-              let entry = cache.loadEntry(account: account.id, profile: profile, storedId: stored) else { return }
-        let behind = lastActive.map { entry.savedAt.addingTimeInterval(1) < $0 } ?? false
-        AppLog.trace("chat", "cache paint for \(AppLog.tag(stored)): \(entry.messages.count) cached rows\(behind ? ", saved before the chat's last activity" : "")")
-        applyCachedPaint(entry)
+        guard let key = cacheKey, messages.isEmpty else { return }
+        cachePaintTask?.cancel()
+        cachePaintTask = nil
+        if let entry = cache.memoryEntry(key, allowPartial: true) {
+            if !entry.partial { applyCachedPaint(entry) }
+            return
+        }
+        let revision = cachePaintRevision, applied = tailReadApplied
+        // Register before returning so simultaneous opens share a single queued disk read.
+        let signal = CacheReadSignal()
+        cache.warm(key) { signal.pair.continuation.yield(()) }
+        cachePaintTask = Task { [weak self, ready = signal.pair.stream] in
+            var iterator = ready.makeAsyncIterator()
+            let completed = await iterator.next() != nil
+            guard !Task.isCancelled, let self else { return }
+            self.cachePaintTask = nil
+            guard completed, self.cacheKey == key, self.readSessionId == key.storedId,
+                  self.cachePaintRevision == revision, self.tailReadApplied == applied, !self.chatGone,
+                  self.lastSyncAt == nil, self.messages.isEmpty, !self.turn.busy,
+                  let entry = self.cache.memoryEntry(key) else { return }
+            self.applyCachedPaint(entry)
+            // The controller may have snapshotted an empty transcript before attaching.
+            if !self.started && !self.messages.isEmpty { self.changes.markReset() }
+        }
     }
 
     func applyCachedPaint(_ entry: TranscriptEntry) {
@@ -706,6 +781,8 @@ final class LiveChatSession: ChatSessionModel {
         let window = LiveChatSession.sentTitles.applied(to: saved)
         var meta: [String: MessageMeta] = [:]
         for m in window { if let mm = entry.meta[m.id] { meta[m.id] = mm } }
+        let behind = lastActive.map { entry.savedAt.addingTimeInterval(1) < $0 } ?? false
+        AppLog.trace("chat", "cache paint for \(logIds): \(window.count) rows, behind=\(behind)")
         let old = messages
         messages = TranscriptMerge.diff(old: old, new: window, into: &changes)
         metaById = meta
@@ -729,6 +806,7 @@ final class LiveChatSession: ChatSessionModel {
         var wasAway = false
         if !observing {
             observing = true
+            retryOutstandingGap()
             seenOwedAfterLeave = false
             ticker.revive()
             // Verify round 3: a chat that kept draining its queue off screen is still listening.
@@ -812,10 +890,13 @@ final class LiveChatSession: ChatSessionModel {
     func stopObserving() {
         guard observing else { return }
         observing = false
+        cachePaintRevision += 1
         flushDeltas()
         deliver()
         LeftChatProbe.chatLeft(self)     // [diagnostics] what the screen showed as it left
         changedPassTask?.cancel(); changedPassTask = nil
+        targetedPassOwed = false
+        gapRetry?.cancel(); gapRetry = nil
         tailRecheckStopped()             // [offline] §6.3
         endExternalWork("screen off")    // [external-turn]
         // Verify round 3: messages still queued behind the reply go out when it ends, screen or not (the web drains a
@@ -824,6 +905,7 @@ final class LiveChatSession: ChatSessionModel {
         // waiting for the chat's owner: it goes out off screen, and opening the chat again shows it waiting instead of
         // an empty field that invites a second copy.
         let waiting = (!queuedMessages.isEmpty && !isQueueParked) || turn.waitingForOwner != nil
+            || typedSteerCount > 0 || submittingQueueId != nil
         // VOICE: queued memos ride the queue like typed messages (drained off screen, or kept in the stash for the next
         // open); only a chat that keeps no queue hands them back as drafts (spec 1x-voice §4.4).
         if !keepsQueue { memoQueueLeaving() }
@@ -859,6 +941,7 @@ final class LiveChatSession: ChatSessionModel {
         watchdogTask?.cancel(); watchdogTask = nil
         reconnectTask?.cancel(); reconnectTask = nil
         queueDrainTask?.cancel(); queueDrainTask = nil
+        invalidateIdleProbe()
     }
 
     private static let watchedEvents: Set<String> = [
@@ -991,6 +1074,12 @@ final class LiveChatSession: ChatSessionModel {
                 AppLog.swallowed("history", "open: re-read of the resolved stored id's first page", error)
             }
         }
+        // OpenClaw carries the partial answer on chat.history. Frames received during
+        // the read will replay below, so never graft a second copy of their text.
+        if let gateway = client as? OpenClawGatewayClient, let page = firstPage,
+           !parked.contains(where: { $0.sessionId == runtimeSessionId && Self.isTurnFrame($0.type) }) {
+            snapshot = gateway.restoreChat(page.openClawRun, session: stored)
+        }
         if snapshot?["running"]?.bool == true, let page = firstPage, page.possiblyTruncated,
            !page.rows.contains(where: LiveChatSession.isTurnStart), let stored = readSessionId {
             // Opened in the middle of a turn longer than the first page: read back to its prompt first, so the running
@@ -1024,7 +1113,7 @@ final class LiveChatSession: ChatSessionModel {
         saveCache()
         AppLog.trace("chat", "open settled \(logIds): \(messages.count) rows, hasOlder=\(hasOlder), busy=\(turn.busy), parked frames released, queued=\(queuedMessages.count), \(AppLog.ms(since: openStart)) ms")
         if !restFailed { readOlderAfterOpen() }
-        if !turn.busy { scheduleQueueDrain(after: .zero) }
+        scheduleQueueDrain(after: .zero)
         changes.markState()          // the open finished: the screen's skeleton (or its error) follows `openPhase`
         scheduleFlush()
         onOpenSettled?(!restFailed)
@@ -1070,9 +1159,7 @@ final class LiveChatSession: ChatSessionModel {
             promptLink?.storedIdResolved(id, profile: profile, profileParam: profileParam)   // [questions] its row waits too
             onStoredIdResolved?(id)
             if let key = cacheKey { cache.setVisible(key) }
-            if messages.isEmpty, let entry = cache.loadEntry(account: account.id, profile: profile, storedId: id) {
-                applyCachedPaint(entry)
-            }
+            paintFromCache()
             return id
         } catch {
             if storedIdFlight == flight { storedIdFlight = nil }
@@ -1254,7 +1341,15 @@ final class LiveChatSession: ChatSessionModel {
         guard let rid = result["session_id"]?.nonEmptyString else { return }
         let old = runtimeSessionId
         AppLog.trace("chat", "bind \(AppLog.tag(storedSessionId)): runtime \(AppLog.tag(old)) → \(AppLog.tag(rid))\(rid == old ? " (same)" : ", seq reset"), resolved \(AppLog.tag(result["session_key"]?.nonEmptyString ?? result["resumed"]?.nonEmptyString))")
-        if rid != old { lastSeq = nil }
+        if rid != old {
+            lastSeq = nil
+            activeAdmissionId = nil
+            activeExecutionGeneration = nil
+            turn.reportingHelper = false
+            turnCursor = nil
+            previousTurnCursor = nil
+            invalidateIdleProbe()
+        }
         runtimeSessionId = rid
         if old != rid { onRuntimeBound?(old, rid) }
         retiredRuntimeId = nil
@@ -1264,49 +1359,33 @@ final class LiveChatSession: ChatSessionModel {
         if let usage = SessionUsage.decodePayload(result) {
             menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
         }
-        applyQueueHeld(from: result) // [v1.0.0] Stop-hold queue (`queue_held` on CanonicalSnapshot)
+        applyServerQueue(from: result)
         activityBound(result)        // [activity] bind the runtime id in the ActivityStore, apply `todo_state`
         mirrorReactionsSwitch()      // Message Reactions: the bot learns the switch once it has been used
     }
 
     /// [v1.0.0] Tracks whether the backend advertises `queue_held` (proving `hold_queue` / `prompt.resume_queue` support).
     private(set) var queueHoldSupported = false
-    private(set) var serverQueueHeld = false
+    var serverQueueHeld = false
 
     func applyQueueHeld(from snapshot: JSONValue) {
         guard let held = snapshot["queue_held"]?.bool else { return }
         queueHoldSupported = true
+        guard serverQueueHeld != held else { return }
         serverQueueHeld = held
-        if held {
-            isQueueParked = true
-            changes.markState()
+        if !held {
+            if !turn.stopTerminalPending && !turn.submitHeld { turn.interrupted = false }
+            scheduleQueueDrain(after: .zero)
         }
-    }
-
-    /// [v1.0.0] Releases a server-held queue (`prompt.resume_queue`) after a Stop with `hold_queue: true`.
-    func resumeServerQueue() {
-        guard queueHoldSupported || serverQueueHeld, let rid = runtimeSessionId else {
-            serverQueueHeld = false
-            return
-        }
-        serverQueueHeld = false
-        var params: [String: JSONValue] = ["session_id": .string(rid)]
-        if let profileParam { params["profile"] = .string(profileParam) }
-        let client = self.client
-        Task { [weak self] in
-            do {
-                _ = try await client.call("prompt.resume_queue", .object(params), timeout: .seconds(15))
-            } catch let error as RPCError where error.code == -32601 {
-                self?.queueHoldSupported = false
-            } catch {
-                AppLog.swallowed("send", "prompt.resume_queue", error)
-            }
-        }
+        changes.markState()
+        scheduleFlush()
     }
 
     // MARK: Send (04 §2)
 
     func send(_ text: String) { send(text, display: nil, attachments: []) }
+
+    func send(_ text: String, mode: SendWhileBusy) { send(text, display: nil, mode: mode) }
 
     /// [tasks] Set by a task's page: what a typed send carries and shows instead (nil: as typed).
     var wrapsSend: ((String) -> (text: String, display: String)?)?
@@ -1338,21 +1417,25 @@ final class LiveChatSession: ChatSessionModel {
 
     /// MENUS (spec 1x §8.3): `display` is what the bubble shows (a skill's invocation); `text` is what `prompt.submit`
     /// carries. [attachments] with photos and files.
-    func send(_ text: String, display: String?, attachments: [DraftAttachment] = []) {
+    /// The composer passes its resolved choice. Programmatic sends never opt into Auto implicitly.
+    func send(_ text: String, display: String?, attachments: [DraftAttachment] = [], mode: SendWhileBusy = .steer) {
         // [tasks] A task's chat: typed words go out with what the task adds (its details, the first time); the bubble
         // shows what the task says it shows.
         let note = display == nil && !steersTyped(text, display: nil, attachments: attachments)
             ? notesTypedSend?(text) : nil   // [phone-calls]
         if display == nil, let wrap = wrapsSend, let wrapped = wrap(text) {
-            send(note.map { wrapped.text + "\n\n" + $0 } ?? wrapped.text, display: wrapped.display, attachments: attachments)
+            send(note.map { wrapped.text + "\n\n" + $0 } ?? wrapped.text, display: wrapped.display, attachments: attachments, mode: mode)
             return
         }
         if let note, !ChatText.trimmed(text).isEmpty {
-            send(text + "\n\n" + note, display: ChatText.trimmed(text), attachments: attachments)
+            send(text + "\n\n" + note, display: ChatText.trimmed(text), attachments: attachments, mode: mode)
             return
         }
+        // Capture each send's override before waiting for open. A burst can mix Return and ⌘Return.
+        let choice: SendWhileBusy = queuesNextSend ? .queue : mode
+        queuesNextSend = false
         if defersSendUntilReady && preOpenWaiting == 0 {
-            sendAfterOpen(text, display: display, attachments: attachments)
+            sendAfterOpen(text, display: display, attachments: attachments, mode: choice)
             return
         }
         if opensOnFirstSend || (madeOnWriting && !openSettled && !openFinished) || preOpenWaiting > 0 {
@@ -1368,40 +1451,51 @@ final class LiveChatSession: ChatSessionModel {
                 }
                 guard let self else { return }
                 self.preOpenWaiting -= 1
-                self.sendAfterOpen(text, display: display, attachments: attachments)
+                self.sendAfterOpen(text, display: display, attachments: attachments, mode: choice)
             }
             return
         }
-        sendAfterOpen(text, display: display, attachments: attachments)
+        sendAfterOpen(text, display: display, attachments: attachments, mode: choice)
     }
 
-    private func sendAfterOpen(_ text: String, display: String?, attachments: [DraftAttachment]) {
-        let toQueue = queuesNextSend
-        queuesNextSend = false
+    private func sendAfterOpen(_ text: String, display: String?, attachments: [DraftAttachment], mode: SendWhileBusy) {
+        let toQueue = mode == .queue
         guard !ChatText.trimmed(text).isEmpty || !attachments.isEmpty else { return }
+        // An authoritative deletion can arrive while a pre-open send is suspended.
+        guard !chatGone else {
+            let reason = "This chat is no longer on your gateway."
+            let draft = CardWire.isAnswer(text) ? nil : (display ?? text)
+            if !attachments.isEmpty { returnAttachments(attachments, text: draft, refused: true) }
+            else if let draft { returnWordsToDraft(draft) }
+            onDraftReturned?(draft ?? "", reason)
+            return
+        }
         // [presence] A titled request whose title came back to the field (a refused send, or its queue row taken out to
         // edit) and is sent again goes out as the request it stands for, in the main bot's chat only.
         if display == nil, attachments.isEmpty, profile == "default",
            let prompt = LiveChatSession.sentTitles.prompt(forTitle: text) {
-            send(prompt, display: ChatText.trimmed(text), attachments: [])
+            send(prompt, display: ChatText.trimmed(text), attachments: [], mode: mode)
             return
         }
         // [transcript] §6.2, §6.3: a new send answers the card about the last one, and the chat's problem card.
         sendFailure = nil
         sessionProblem = nil
         flushDeltas()
-        // Desktop parity (owner 2026-10-28): plain text typed while a reply runs goes into that reply, and leaves a
-        // paused queue paused (only a queued message un-pauses it, as on the desktop). A queued send (⌘Return, Send ›
-        // Queue, or Settings › Chat › Send While Replying set to Queue) waits instead.
+        // Auto and Steer use the same native live delivery. A redirect belongs to the
+        // current turn. Only a new Auto prompt can opt into background-work guidance.
         let defersForLink = defersSendUntilReady
-        if !toQueue, !defersForLink, steersTyped(text, display: display, attachments: attachments) {
-            steerTyped(text)
+        let conversationText = !toQueue && isConversationText(text, display: display, attachments: attachments)
+        let auto = mode == .auto && conversationText
+        if !toQueue, !defersForLink, !(auto && turn.reportingHelper),
+           steersTyped(text, display: display, attachments: attachments) {
+            steerTyped(text, auto: auto)
             return
         }
         // [threads] §9 proactive routing: when this chat is already known to be unavailable (external run or latched
         // busy thread), send directly into the thread with zero wait and no main-chat bubble teleport. [cards] A card's
         // answer stays with its card: it queues or sends here.
         if !toQueue, !defersForLink, !turn.busy, queuedMessages.isEmpty || isQueueParked, !CardWire.isAnswer(text),
+           !conversationText || (activeAdmissionId == nil && inlineFollowUps.isEmpty),
            shouldRouteToBusyThread?() == true,
            deliverToBusyThread(BusyThreadPayload(text: text, display: display, attachments: attachments, localId: nil,
                                                  reason: externalWorking ? .backgroundTask : nil, proactive: true)) {
@@ -1414,13 +1508,17 @@ final class LiveChatSession: ChatSessionModel {
         unparkQueue()
         if waitInLine {
             // Wait in the FIFO for the connection, the current reply or the messages already ahead of this one.
-            let qid = nextQueuedId()
+            let inline = conversationText && (turn.busy || !defersForLink)
+            let qid = nextQueuedId(inline: inline, auto: auto)
             AppLog.trace("send", "queued \(AppLog.tag(qid)) in \(logIds): busy=\(turn.busy), \(queuedMessages.count) ahead, attachments=\(attachments.count)")
             queuedMessages.append(QueuedMessage(id: qid, text: text, attachments: attachments, display: display,
-                                                queuedOffline: defersForLink ? true : nil))
+                                                queuedOffline: defersForLink && !inline ? true : nil))
             changes.markState()
             scheduleFlush()
-            if !turn.busy { drainQueueHead() }
+            if serverQueueHeld && !defersForLink { resumeServerQueue() }
+            drainQueueHead()
+            // Explain when sending a message automatically falls back to the queue.
+            if !toQueue, queuedMessages.contains(where: { $0.id == qid }) { onNotice?("Queued") }
             return
         }
         // [threads] §9 context reconciliation: carry a compact hidden summary of settled auto-threads onto the next
@@ -1434,9 +1532,10 @@ final class LiveChatSession: ChatSessionModel {
             wireText = ThreadContextNote.appended(to: text, note: note)
         }
         let retryItem = canQueueWhileDisconnected && attachments.isEmpty
-            ? QueuedMessage(id: nextQueuedId(), text: text, display: display) : nil
-        beginSend(wireText, display: wireDisplay, queued: false, attachments: attachments, retryItem: retryItem,
-                  carriedContextNote: carriedContextNote)
+            ? QueuedMessage(id: nextQueuedId(inline: conversationText && wireDisplay == nil, auto: auto && wireDisplay == nil), text: text, display: display) : nil
+        beginSend(wireText, display: wireDisplay, queued: toQueue && externalWorking, attachments: attachments, retryItem: retryItem,
+                  carriedContextNote: carriedContextNote,
+                  auto: auto && wireDisplay == nil)
     }
 
     /// The optimistic bubble, busy at once, then `prompt.submit` (with `queued:true` for queue drains).
@@ -1444,7 +1543,7 @@ final class LiveChatSession: ChatSessionModel {
     func beginSend(_ text: String, display: String? = nil, queued: Bool, attachments: [DraftAttachment] = [],
                    memo: MemoSendContext? = nil, interrupted: Bool = false, voiceContext: String? = nil,
                    retryItem: QueuedMessage? = nil, allowBusyThread: Bool = false,
-                   carriedContextNote: String? = nil) {   // [talk] interrupted
+                   carriedContextNote: String? = nil, auto: Bool = false) {   // [talk] interrupted
         openIfWaiting()   // [tasks] a memo as a task's first message makes its chat as it stages
         sealLeftoverLiveMessage()
         localCounter += 1
@@ -1472,7 +1571,15 @@ final class LiveChatSession: ChatSessionModel {
         if draftScopeBefore != draftScopeAfter {
             AttachmentCenter.existing(account.id)?.moveDraft(from: draftScopeBefore, to: draftScopeAfter)
         }
+        invalidateIdleProbe()
+        cachePaintRevision += 1
+        previousTurnCursor = turnCursor
         let holdForStop = turn.stopTerminalPending
+        // Stop leaves interrupted set even after complete + idle. A fresh send then
+        // has the same clean boundary as a drained queue, even without row IDs.
+        let unresolved = (queued || turn.interrupted) && (awaitingTurnComplete || !turn.idleConfirmed)
+        protectedAnchor = unresolved || holdForStop || turn.heartbeatSettledStreamId != nil ? localId : nil
+        awaitingTurnComplete = true
         turn.busy = true
         turn.awaitingResponse = true
         turn.sawAssistantPayload = false
@@ -1499,6 +1606,7 @@ final class LiveChatSession: ChatSessionModel {
         changes.markState()
         scheduleFlush()
         let epoch = stopEpoch
+        if holdForStop { onNotice?("Waiting for stop") }
         if memo != nil {
             // VOICE: held strongly until prompt.submit answers (a chat left mid-send finishes into its own chat); Stop
             // cancels the task while it stages.
@@ -1508,7 +1616,7 @@ final class LiveChatSession: ChatSessionModel {
         Task { [weak self] in
             await self?.submit(text, draft: display ?? text, localId: localId, queued: queued, holdForStop: holdForStop, epoch: epoch,
                                attachments: attachments, interrupted: interrupted, retryItem: retryItem,
-                               allowBusyThread: allowBusyThread, carriedContextNote: carriedContextNote)   // [talk] interrupted
+                               allowBusyThread: allowBusyThread, carriedContextNote: carriedContextNote, auto: auto)
         }
     }
 
@@ -1517,7 +1625,7 @@ final class LiveChatSession: ChatSessionModel {
     func submit(_ text: String, draft: String? = nil, localId: String, queued: Bool, holdForStop: Bool, epoch: Int,
                 attachments: [DraftAttachment] = [], interrupted: Bool = false,
                 retryItem: QueuedMessage? = nil, allowBusyThread: Bool = false,
-                carriedContextNote: String? = nil) async {   // [talk] interrupted
+                carriedContextNote: String? = nil, auto: Bool = false) async {   // [talk] interrupted
         let draft = draft ?? text
         // A send turned down. One that Stop overtook never went out either: its words come back as stopped, with no
         // "Couldn’t Send" card, no park and no settle (by then the chat may be running the next message's turn).
@@ -1539,6 +1647,9 @@ final class LiveChatSession: ChatSessionModel {
         }
         func threadTakes(reason: OwnerWait?) -> Bool {
             guard stopEpoch == epoch, threadable() else { return false }
+            // A busy reply can race our first send. Keep ordinary conversation in this chat
+            // when its outbox can wait. Independent CLI jobs and other owners still use threads.
+            if reason == .runningReply, keepsQueue, retryItem?.isInlineFollowUp == true { return false }
             let payload: BusyThreadPayload
             if let memoContext = memoSends[localId] {
                 payload = BusyThreadPayload(text: memoContext.typed, attachments: memoContext.attachments,
@@ -1561,9 +1672,19 @@ final class LiveChatSession: ChatSessionModel {
         var useQueued = queued
         let sendStart = ContinuousClock.now
         let lid = AppLog.tag(localId)
+        if stopEpoch != epoch {
+            withdrawStoppedSend(localId: localId, text: draft, attachments: attachments)
+            return
+        }
         if holdForStop && turn.stopTerminalPending {
             // The stopped turn is still unwinding: wait for its terminal frame (≤ 6 s), else queue behind it (04 §5.4).
+            reconcileIdle(stopping: true)
             let settled = await waitForStopTerminal(stopHoldWindow)
+            guard stopEpoch == epoch else {
+                withdrawStoppedSend(localId: localId, text: draft, attachments: attachments)
+                return
+            }
+            invalidateIdleProbe()
             AppLog.trace("send", "send \(lid): stop hold \(settled ? "ended on the terminal frame" : "timed out, goes queued=\(!interrupted)")")
             if !settled {
                 // [talk] Words spoken over the reply never wait behind it: unqueued, the gateway's busy mode
@@ -1662,10 +1783,16 @@ final class LiveChatSession: ChatSessionModel {
                 params["surface"] = "voice-live"
                 params["voice_context"] = .string(LiveVoiceWire.voiceContext(context))
             }
+            var guidance: ConversationGuidance?
             // MENUS: a rewind's send (Regenerate, Edit, Rewind to Here) truncates before its stored turn.
-            if let rewind = rewindParams(for: localId) { params.merge(rewind) { _, new in new } }
+            if let rewind = rewindParams(for: localId) {
+                params.merge(rewind) { _, new in new }
+            } else if auto, !interrupted {
+                guidance = applyAutoGuidance(to: &params, text: promptText)
+            }
             do {
                 let result = try await client.call("prompt.submit", .object(params), timeout: submitTimeout)
+                guidanceAdmissions.submitted(guidance, result)
                 AppLog.trace("send", "send \(lid) accepted on rt \(AppLog.tag(rid)): status \(result["status"]?.string ?? "-"), user row \(result["user_row_id"]?.positiveInt.map(String.init) ?? "-"), try \(attempt), queued=\(useQueued), \(AppLog.ms(since: sendStart)) ms")
                 endOwnerWait()
                 pendingThreadSeed = []
@@ -1724,6 +1851,9 @@ final class LiveChatSession: ChatSessionModel {
                     sessionProblem = SessionProblem.chatLocked(detail: error.message)
                     return
                 }
+                if keepsQueue, let retryItem, ModelMutation.isAuthority(client),
+                   (error.data?["reason"]?.string ?? error.message) == "queue_full",
+                   requeueUnsent(retryItem, localId: localId, epoch: epoch) { return }
                 switch error.code {
                 case 4090 where Self.isOwnerUnconfirmed(error):
                     AppLog.note("send", "send \(lid): owner unconfirmed (gateway queue may hold it) → Delivery unconfirmed")
@@ -1773,6 +1903,8 @@ final class LiveChatSession: ChatSessionModel {
                     endOwnerWait()
                     await detachPhotos(attached)                                                              // [attachments]
                     if threadTakes(reason: waitKind) { probeTailSoon(); return }   // [threads] §9: it goes on in a thread, not back
+                    if keepsQueue, let retryItem, !Self.isChatLocked(error),
+                       requeueUnsent(retryItem, localId: localId, epoch: epoch) { return }
                     AppLog.note("chat", "send refused, the chat is still owned: \(AppLog.scrub(error.message))")
                     refuse(error.message)
                     probeTailSoon()     // [owner-wait] what the holder saved during the wait (its changes weren't all read)
@@ -1789,6 +1921,7 @@ final class LiveChatSession: ChatSessionModel {
                     }
                     await detachPhotos(attached)                                                              // [attachments]
                     if threadTakes(reason: .runningReply) { return }   // [threads] §9
+                    if keepsQueue, let retryItem, requeueUnsent(retryItem, localId: localId, epoch: epoch) { return }
                     refuse(error.message)
                     return
                 case 4001, 4007:
@@ -1882,6 +2015,7 @@ final class LiveChatSession: ChatSessionModel {
         if VoiceChatRecord.isRecord(text) { rollbackVoiceRecordFold(for: text) }
         // A newer send owns the turn (sent after the Stop): its bubble, hold and flags stay as they are.
         let ownsTurn = turn.userAnchorId == nil || turn.userAnchorId == localId
+        let phoneResult = indexById[localId].flatMap { messages[$0].phoneResultText }
         if let index = indexById[localId], index + 1 < messages.count {
             let next = messages[index + 1]
             if next.id.hasPrefix("local-stopped-") { removeMessage(next.id) }
@@ -1901,13 +2035,17 @@ final class LiveChatSession: ChatSessionModel {
         changes.markState()
         scheduleFlush()
         if !attachments.isEmpty { returnAttachments(attachments, text: text) }                                 // [attachments]
+        if let phoneResult {
+            PhoneChatDelivery.rejected(phoneResult, by: self)
+            return
+        }
         onDraftReturned?(text, "Stopped before sending")
     }
 
     /// Returns a text send to the head only when the client knows no prompt was admitted.
     private func requeueUnsent(_ item: QueuedMessage, localId: String, epoch: Int) -> Bool {
         guard stopEpoch == epoch, turn.userAnchorId == localId, !turn.turnLive, !turn.sawAssistantPayload else { return false }
-        AppLog.trace("send", "send \(AppLog.tag(localId)) never left; queued for reconnect")
+        AppLog.trace("send", "send \(AppLog.tag(localId)) was not admitted; kept at the head of the queue")
         removeMessage(localId)
         turn.userAnchorId = nil
         settleFlags()
@@ -1923,13 +2061,13 @@ final class LiveChatSession: ChatSessionModel {
     /// Sends a queued message now: at once when idle; while a reply runs, it moves to the head and the reply is stopped
     /// so it goes out when the turn unwinds (the web's "Send Now").
     func sendQueuedNow(_ id: String) {
-        guard !steeringIds.contains(id) else { return }
+        guard !serverQueueHeld, !steeringIds.contains(id) else { return }
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         AppLog.trace("send", "queued \(AppLog.tag(id)) send now (was \(index + 1) of \(queuedMessages.count)), busy=\(turn.busy)\(turn.busy ? " → stop the reply" : "")")
         let item = queuedMessages.remove(at: index)
         queuedMessages.insert(item, at: 0)
         if turn.busy {
-            stop()
+            stop(holdQueue: false)
             isQueueParked = false
             changes.markState()
             scheduleQueueDrain(after: .zero)
@@ -1972,11 +2110,46 @@ final class LiveChatSession: ChatSessionModel {
         changes.markState()
     }
 
-    /// Drains the head once the turn has ended: at once after `session.info running:false`, else after a short wait for
-    /// it (`queued:true` keeps a still-running turn from being interrupted either way).
-    func scheduleQueueDrain(after delay: Duration) {
+    func invalidateIdleProbe() {
+        handoffGeneration += 1
+        idleProbe?.cancel()
+        idleProbe = nil
+    }
+
+    /// Race one authoritative observation against the existing deadline. Neither a missing runtime
+    /// nor an accepted interrupt proves idle. Never submit from here: wake the original owner only.
+    private func reconcileIdle(stopping: Bool) {
+        guard idleProbe == nil, let rid = runtimeSessionId else { return }
+        let generation = handoffGeneration, epoch = heldEpoch, anchor = turn.userAnchorId
+        // An earlier submit still in flight could be admitted *after* an idle snapshot.
+        if stopping, let id = turn.stoppedAnchorId, let i = indexById[id], messages[i].isPending { return }
+        let interrupt = stopping ? interruptTask : nil
+        let client = self.client, timeout = activeListTimeout
+        idleProbe = Task { [weak self] in
+            await interrupt?.value
+            guard !Task.isCancelled, self?.runtimeSessionId == rid else { return }
+            if stopping && self?.turn.stopTerminalPending != true { return }
+            let result = try? await client.call("session.active_list", .object([:]), timeout: timeout)
+            guard let self, !Task.isCancelled, self.handoffGeneration == generation,
+                  self.runtimeSessionId == rid, self.heldEpoch == epoch, self.turn.userAnchorId == anchor,
+                  let entry = result?["sessions"]?.array?.first(where: { ($0["id"]?.string ?? $0["session_id"]?.string) == rid }) else { return }
+            let status = entry["status"]?.string ?? ""
+            guard entry["running"]?.bool != true, status == "idle" || (status.isEmpty && entry["running"]?.bool == false) else { return }
+            if stopping {
+                guard self.turn.submitHeld, self.turn.stopTerminalPending, !self.turn.stopPending else { return }
+                self.stopTerminalReached()
+            } else if !self.turn.busy, !self.turn.stopTerminalPending, self.queueDrainTask != nil {
+                // A probe lets us send, but the preceding turn's idle frame may still arrive.
+                self.scheduleQueueDrain(after: .zero)
+            }
+        }
+    }
+
+    func scheduleQueueDrain(after delay: Duration, checkIdle: Bool = false) {
         guard !queuedMessages.isEmpty, !isQueueParked, canDrainQueue else { return }
+        if delay > .zero, queueDrainTask != nil { return } // duplicate ends must not extend the fallback
         queueDrainTask?.cancel()
+        if checkIdle, delay > .zero, !turn.busy, !turn.idleConfirmed { reconcileIdle(stopping: false) }
         queueDrainTask = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
             guard let self, !Task.isCancelled else { return }
@@ -1986,16 +2159,25 @@ final class LiveChatSession: ChatSessionModel {
     }
 
     func drainQueueHead() {
-        guard !queuedMessages.isEmpty, !isQueueParked, !turn.busy, canDrainQueue, queuedMessages.first?.id != queueEditingId else { return }
+        guard let head = queuedMessages.first, !isQueueParked, canDrainQueue, head.id != queueEditingId,
+              !steeringIds.contains(head.id), submittingQueueId == nil, !resumingServerQueue else { return }
+        if turn.busy {
+            submitWhileBusyIfSupported(head)
+            return
+        }
         queueDrainTask?.cancel(); queueDrainTask = nil
         let next = queuedMessages.removeFirst()
         AppLog.trace("send", "queue drain \(logIds): \(AppLog.tag(next.id)) goes out (\(next.hidden ? "hidden goal" : next.memo != nil ? "memo" : "message"), \(queuedMessages.count) left, \(observing ? "on screen" : "off screen"))")
         changes.markState()
         if next.hidden { submitHidden(next.text, queued: true); return }    // [activity] goal continuation
-        if let memo = next.memo { beginMemoSend(memo, typed: next.text, queued: true, attachments: next.attachments); return }   // VOICE #521
+        if let memo = next.memo {
+            beginMemoSend(memo, typed: next.text, queued: true, attachments: next.attachments,
+                          inlineItem: next.isInlineFollowUp ? next : nil)
+            return
+        }
         // [threads] §9 offline outbox: if a message queued while offline drains into an externally busy chat, route
         // directly to a thread instead of blocking behind the other run.
-        if next.queuedOffline == true, shouldRouteToBusyThread?() == true,
+        if next.queuedOffline == true, !next.isInlineFollowUp, shouldRouteToBusyThread?() == true,
            deliverToBusyThread(BusyThreadPayload(text: next.text, display: next.display, attachments: next.attachments,
                                                  localId: nil, reason: externalWorking ? .backgroundTask : nil, proactive: true)) {
             scheduleFlush()
@@ -2003,8 +2185,9 @@ final class LiveChatSession: ChatSessionModel {
             return
         }
         beginSend(next.text, display: next.display, queued: true, attachments: next.attachments,
-                  retryItem: canQueueWhileDisconnected && next.attachments.isEmpty ? next : nil,
-                  allowBusyThread: next.queuedOffline == true)
+                  retryItem: (next.isInlineFollowUp || canQueueWhileDisconnected || ModelMutation.isAuthority(client))
+                      && next.attachments.isEmpty ? next : nil,
+                  allowBusyThread: next.queuedOffline == true && !next.isInlineFollowUp, auto: next.isAuto)
     }
 
     /// [activity] Queues a hidden goal continuation behind the running reply (docs/spec/1x-activity.md §6.4).
@@ -2018,6 +2201,7 @@ final class LiveChatSession: ChatSessionModel {
     func refuseSend(localId: String, text: String, reason: String, queued: Bool,   // VOICE: internal
                     attachments: [DraftAttachment] = []) {
         let isCard = CardWire.isAnswer(text)   // [cards] read before the memo remap below
+        let phoneResult = indexById[localId].flatMap { messages[$0].phoneResultText }
         AppLog.note("send", "send \(AppLog.tag(localId)) refused in \(logIds): \(AppLog.scrub(String((reason.split(separator: "\n").first ?? "").prefix(100)))); queued=\(queued), attachments=\(attachments.count), \(observing ? "on screen" : "off screen"), queue parked (\(queuedMessages.count))")
         // MENUS: a refused rewind puts the transcript back as it was and says why (no error card, no draft).
         if rewindRefused(localId: localId, reason: reason) { return }
@@ -2039,10 +2223,14 @@ final class LiveChatSession: ChatSessionModel {
         // [cards] A card's answer never comes back to the field: sent from there, its wire words would answer the card
         // again. The card above is live once more (the bubble is gone), so a notice says to tap it again, and there is
         // no "Couldn’t Send" card, whose words say the message is still in the box.
-        if !isCard { sendFailure = SendFailure.make(reason: reason) }
+        if !isCard && phoneResult == nil { sendFailure = SendFailure.make(reason: reason) }
         settleFlags()
         changes.markState()
         scheduleFlush()
+        if let phoneResult {
+            PhoneChatDelivery.rejected(phoneResult, by: self)
+            return
+        }
         if !attachments.isEmpty { returnAttachments(attachments, text: isCard ? nil : text, refused: true) }   // [attachments]
         else if !isCard { returnWordsToDraft(text) }   // verify round 3: refused off screen (a queue drained away)
         if isCard { onDraftReturned?("", CardWire.refusedNotice(reason)); return }
@@ -2173,12 +2361,19 @@ final class LiveChatSession: ChatSessionModel {
 
     // MARK: Stop (04 §5, §5.6)
 
-    func stop() {
+    func stop() { stop(holdQueue: true) }
+
+    private func stop(holdQueue: Bool) {
         flushDeltas()
         guard turn.busy || turn.streamId != nil else { return }
         if memoStopWhileStaging() { return }   // VOICE: a memo still staging comes back as the draft; nothing reached the gateway
         AppLog.trace("turn", "stop pressed \(logIds): stream \(AppLog.tag(turn.streamId)), anchor \(AppLog.tag(turn.userAnchorId)), queued=\(queuedMessages.count), uploads waiting=\(inFlightAttachments.values.flatMap { $0 }.count)")
+        invalidateIdleProbe()
         stopEpoch += 1
+        holdQueueOnInterrupt = holdQueue
+        // Superseded sends withdraw via their epoch check. Their timers must never wake the
+        // waiter installed by a subsequent Stop → Send.
+        if !stopTerminalWaiters.isEmpty { stopTerminalReached() }
         activityStopPressed()             // [activity] children and task lists go; late frames dropped (§4.2, §5.2)
         parkQueue()                       // Stop halts the queue too (the web parks it); Send Now unparks
         // [attachments] A send still waiting for its uploads hears the Stop at once (its draft comes back now, not
@@ -2247,10 +2442,10 @@ final class LiveChatSession: ChatSessionModel {
         guard let rid = runtimeSessionId else { return }
         var params: [String: JSONValue] = ["session_id": .string(rid)]
         if let profileParam { params["profile"] = .string(profileParam) }
-        if queueHoldSupported { params["hold_queue"] = .bool(true) }
+        if queueHoldSupported && holdQueueOnInterrupt { params["hold_queue"] = true }
         do {
             _ = try await client.call("session.interrupt", .object(params), timeout: interruptTimeout)
-            if queueHoldSupported && !queuedMessages.isEmpty { serverQueueHeld = true }
+
             AppLog.trace("turn", "stop: interrupt accepted on rt \(AppLog.tag(rid))")
         } catch let error as RPCError where error.code == 4064 {
             AppLog.note("turn", "stop: 4064 profile gone, settled")
@@ -2272,6 +2467,7 @@ final class LiveChatSession: ChatSessionModel {
             if snap["running"]?.bool == true, let rid2 = runtimeSessionId {
                 var p2: [String: JSONValue] = ["session_id": .string(rid2)]
                 if let profileParam { p2["profile"] = .string(profileParam) }
+                if queueHoldSupported && holdQueueOnInterrupt { p2["hold_queue"] = true }
                 AppLog.trace("turn", "stop: resumed rt \(AppLog.tag(rid2)) still running, interrupting it")
                 do { _ = try await client.call("session.interrupt", .object(p2), timeout: interruptTimeout) } catch {   // [diagnostics]
                     AppLog.swallowed("turn", "stop: second interrupt on rt \(AppLog.tag(rid2))", error)
@@ -2294,6 +2490,7 @@ final class LiveChatSession: ChatSessionModel {
         guard let rid = runtimeSessionId else { return }
         var params: [String: JSONValue] = ["session_id": .string(rid)]
         if let profileParam { params["profile"] = .string(profileParam) }
+        if queueHoldSupported && holdQueueOnInterrupt { params["hold_queue"] = true }
         let client = self.client
         let timeout = interruptTimeout
         Task { [weak self] in
@@ -2317,6 +2514,7 @@ final class LiveChatSession: ChatSessionModel {
         AppLog.trace("turn", "stop pending: interrupting rt \(AppLog.tag(rid)) once more (turn showed ready)")
         var params: [String: JSONValue] = ["session_id": .string(rid)]
         if let profileParam { params["profile"] = .string(profileParam) }
+        if queueHoldSupported && holdQueueOnInterrupt { params["hold_queue"] = true }
         let client = self.client
         let timeout = interruptTimeout
         Task { [weak self] in
@@ -2351,9 +2549,10 @@ final class LiveChatSession: ChatSessionModel {
 
     func waitForStopTerminal(_ limit: Duration) async -> Bool {
         guard turn.stopTerminalPending else { return true }
+        let epoch = stopEpoch
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: limit)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.stopEpoch == epoch else { return }
             let waiters = self.stopTerminalWaiters
             self.stopTerminalWaiters = []
             waiters.forEach { $0.resume() }
@@ -2409,6 +2608,10 @@ final class LiveChatSession: ChatSessionModel {
     }
 
     func settleFlags() {
+        activeAdmissionId = nil
+        activeExecutionGeneration = nil
+        turn.reportingHelper = false
+        refusedBusyQueueId = nil
         turn.busy = false
         turn.submitHeld = false
         turn.sentPastStop = false
@@ -2532,6 +2735,10 @@ final class LiveChatSession: ChatSessionModel {
         onVoiceChange?()   // [talk] the conversation hears every change, on screen or off
         onTaskActivity?()  // [tasks] the task view observes running/message updates without 1 Hz polling
         onThreadChange?()  // [threads]
+        if let resume = whenReadyForPhoneResult, canReceivePhoneResult {
+            whenReadyForPhoneResult = nil
+            Task { @MainActor in resume() }
+        }
         guard !changes.isEmpty else { return }
         // Only scan recent messages for doubled replies on structural changes or when idle — never on 30 Hz token deltas.
         if changes.reset || !changes.appended.isEmpty || !changes.removed.isEmpty || !turn.busy {
@@ -2610,7 +2817,8 @@ final class LiveChatSession: ChatSessionModel {
         var out: [ChatMessage] = []
         var seen = Set<String>()
         var meta: [String: MessageMeta] = [:]
-        for m in messages where !m.isPending && !m.isStreaming {
+        for m in messages.reversed() where !m.isPending && !m.isStreaming {
+            guard out.count < cache.limits.messagesPerEntry else { break }
             var c = m
             if let canonical = canonicalOf[m.id] {
                 c.id = canonical
@@ -2623,6 +2831,7 @@ final class LiveChatSession: ChatSessionModel {
             if let mm = metaById[m.id] { meta[c.id] = mm }
         }
         guard !out.isEmpty else { return }
+        out.reverse()
         AppLog.trace("chat", "cache saved \(AppLog.tag(stored)): \(out.count) of \(messages.count) rows")
         cache.save(out, meta: meta, account: account.id, profile: profile, storedId: stored)
         for alternate in Set([resolvedStoredId, pageSessionId].compactMap { $0 }) where alternate != stored {

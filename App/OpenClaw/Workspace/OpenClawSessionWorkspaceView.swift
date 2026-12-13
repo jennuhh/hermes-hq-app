@@ -19,8 +19,7 @@ enum OpenClawSessionWorkspaceScreen {
             OpenClawSessionWorkspaceView(model: model)
         )
         page.retained = [model]
-        page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
-        page.onAppear = { [weak model] in Task { await model?.loadAll() } }
+        page.keyRefresh = { [weak model] in Task { await model?.loadCurrentTab() } }
         return page
     }
 }
@@ -52,22 +51,6 @@ final class OpenClawSessionWorkspaceModel {
         var subject: String
     }
 
-    struct SessionFileEntry: Identifiable, Hashable {
-        var id: String { path }
-        var path: String
-        var name: String
-        var isDirectory: Bool
-        var touched: Bool
-    }
-
-    struct OpenFileEditor: Identifiable, Equatable {
-        var id: String { path }
-        var path: String
-        var content: String
-        var hash: String?
-        var binary: Bool
-    }
-
     struct BranchRow: Identifiable, Hashable {
         var id: String // leafEntryId
         var headline: String
@@ -81,6 +64,12 @@ final class OpenClawSessionWorkspaceModel {
         var timestamp: Date?
     }
 
+    struct GitHubPublisher: Identifiable, Equatable {
+        var id: String
+        var label: String
+        var selection: JSONValue
+    }
+
     struct GitHubConfirmation: Identifiable, Equatable {
         var id: String { requestId }
         var requestId: String
@@ -88,6 +77,7 @@ final class OpenClawSessionWorkspaceModel {
         var account: JSONValue
         var requestDigest: String
         var repository: String
+        var pushRepository: String
         var branch: String
         var baseBranch: String
     }
@@ -97,7 +87,18 @@ final class OpenClawSessionWorkspaceModel {
     let sessionKey: String
     let companion: OpenClawSideChatModel
 
-    var tab: Tab = .diff
+    var tab: Tab = .diff {
+        didSet {
+            if oldValue != tab {
+                errorMessage = nil
+                noticeMessage = nil
+                selectedDiff = nil
+            }
+        }
+    }
+    private(set) var loading = false
+    private(set) var readError: String?
+    @ObservationIgnored private(set) var currentRead = UUID()
     var busy = false
     var errorMessage: String?
     var noticeMessage: String?
@@ -119,15 +120,29 @@ final class OpenClawSessionWorkspaceModel {
     var prTitleDraft = ""
     var prBodyDraft = ""
     var prUrl: String?
-    var prPublisherSummary: String?
+    var publishers: [GitHubPublisher] = []
+    var publisherID = ""
+    var publisher: GitHubPublisher? { publishers.first { $0.id == publisherID } }
+    var publisherError: String?
+    var loadingPublishers = false
+    var pendingPublicationID: String?
+    var publicationProgress: String?
+    @ObservationIgnored private var lastPublication: (params: [String: JSONValue], key: String)?
     /// The repository the pull request goes to, when the gateway names it.
     var prRepository: String?
     var pendingGitHubConfirmation: GitHubConfirmation?
 
     // Session Files
     var fileSearch = ""
+    var folderPath = ""
+    var fileScope: FileScope = .workspace
     var sessionFiles: [SessionFileEntry] = []
+    var browserFiles: [SessionFileEntry]?
+    var fileListTruncated = false
     var openFile: OpenFileEditor?
+    var showFileSheet = false
+    var fileError: String?
+    var saving = false
 
     // Branches & persisted user turns (for Fork / Rewind)
     var branches: [BranchRow] = []
@@ -155,19 +170,82 @@ final class OpenClawSessionWorkspaceModel {
             sessionKey: sessionKey,
             sessionTitle: sessionTitle.isEmpty ? OpenClawWorkspaceParser.fallbackDisplayName(forKey: sessionKey) : sessionTitle
         )
+        self.tab = availableTabs.first ?? .diff
     }
 
-    func loadAll() async {
-        errorMessage = nil
-        await loadDiff()
-        await loadGitHubOptions()
-        await loadFiles()
-        await companion.loadHistory()
-        await loadBranchesAndUserTurns()
-        await loadStorage()
+    var availableTabs: [Tab] {
+        Tab.allCases.filter { tab in
+            switch tab {
+            case .diff: supports("sessions.diff", scope: "operator.read")
+            case .files: supports("sessions.files.list", scope: "operator.read")
+            case .companion: supports("sessions.companion.ask", scope: "operator.read")
+            case .branches: supports("sessions.branches.list", scope: "operator.read") || canFork || canRewind
+            case .storage: supports("sessions.storage.status", scope: "operator.admin")
+            }
+        }
     }
 
-    func loadDiff() async {
+    func supports(_ method: String, scope: String? = nil) -> Bool {
+        guard let info = client.openClawHandshakeInfo else { return true }
+        return info.supportsMethod(method) && (scope.map { info.hasScope($0, method: method) } ?? true)
+    }
+
+    /// Only visible data drives the request. The server searches the entire workspace, while
+    /// filtering the list of files touched by this session needs no further calls.
+    struct ReadKey: Equatable {
+        var tab: Tab
+        var scope = ""
+        var commit = ""
+        var folder = ""
+        var search = ""
+    }
+
+    var readKey: ReadKey {
+        switch tab {
+        case .diff: ReadKey(tab: tab, scope: diffScope, commit: diffScope == "commit" ? selectedCommitSha : "")
+        case .files: ReadKey(tab: tab, folder: folderPath, search: fileScope == .workspace ? searchQuery : "")
+        default: ReadKey(tab: tab)
+        }
+    }
+
+    func loadCurrentTab(debounce: Bool = false) async {
+        guard availableTabs.contains(tab) else {
+            readError = "This gateway hasn’t made session tools available for your account."
+            return
+        }
+        let key = readKey
+        let token = UUID()
+        currentRead = token
+        readError = nil
+        loading = true
+        defer { if currentRead == token { loading = false } }
+        do {
+            switch key.tab {
+            case .diff:
+                try await loadDiff()
+                guard !Task.isCancelled, key == readKey, token == currentRead else { return }
+                loading = false
+                if diffUnavailableReason == nil && supports("sessions.github.options") {
+                    await loadGitHubOptions()
+                }
+            case .files:
+                if debounce && !key.search.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
+                guard !Task.isCancelled, token == currentRead else { return }
+                try await loadFiles()
+            case .companion: await companion.loadHistory()
+            case .branches: try await loadBranchesAndUserTurns()
+            case .storage: try await loadStorage()
+            }
+        } catch {
+            guard !Task.isCancelled, key == readKey, token == currentRead else { return }
+            readError = OpenClawErrors.isUnknownMethod(error)
+                ? "This gateway doesn’t support \(tab.rawValue)."
+                : OpenClawErrors.message(for: error)
+        }
+    }
+
+    private func loadDiff() async throws {
+        let token = currentRead
         var params: [String: JSONValue] = [
             "sessionKey": .string(sessionKey),
             "scope": .string(diffScope),
@@ -175,40 +253,38 @@ final class OpenClawSessionWorkspaceModel {
         if diffScope == "commit", !selectedCommitSha.isEmpty {
             params["commit"] = .string(selectedCommitSha)
         }
-        do {
-            let diff = try await client.openClawNativeRequest("sessions.diff", params: .object(params), timeout: .seconds(20))
-            branchName = diff["branch"]?.string ?? ""
-            baseRef = diff["baseRef"]?.string ?? ""
-            aheadCount = diff["aheadCount"]?.int ?? 0
-            diffTruncated = diff["truncated"]?.bool ?? false
-            diffUnavailableReason = RosterText.trimmed(diff["unavailableReason"])
-            totalAdditions = diff["additions"]?.int ?? 0
-            totalDeletions = diff["deletions"]?.int ?? 0
-            diffCommits = (diff["commits"]?.array ?? []).compactMap { c in
-                guard let sha = RosterText.trimmed(c["sha"] ?? c["hash"] ?? c["id"]), !sha.isEmpty else { return nil }
-                return DiffCommit(
-                    sha: sha,
-                    shortSha: String(sha.prefix(7)),
-                    subject: RosterText.trimmed(c["subject"] ?? c["message"]) ?? sha
-                )
-            }
-            if selectedCommitSha.isEmpty, let first = diffCommits.first {
-                selectedCommitSha = first.sha
-            }
-            diffFiles = (diff["files"]?.array ?? []).compactMap { f in
-                guard let path = f["path"]?.string else { return nil }
-                return DiffFile(
-                    path: path,
-                    status: f["status"]?.string ?? "modified",
-                    additions: f["additions"]?.int ?? 0,
-                    deletions: f["deletions"]?.int ?? 0,
-                    patch: f["patch"]?.string
-                )
-            }
-        } catch {
-            if !OpenClawErrors.isUnknownMethod(error) {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
+        let diff = try await client.openClawNativeRequest("sessions.diff", params: .object(params), timeout: .seconds(20))
+        guard !Task.isCancelled, currentRead == token else { return }
+        branchName = diff["branch"]?.string ?? ""
+        baseRef = diff["baseRef"]?.string ?? ""
+        aheadCount = diff["aheadCount"]?.int ?? 0
+        diffTruncated = diff["truncated"]?.bool ?? false
+        diffUnavailableReason = RosterText.trimmed(diff["unavailableReason"])
+        totalAdditions = diff["additions"]?.int ?? 0
+        totalDeletions = diff["deletions"]?.int ?? 0
+        diffCommits = (diff["commits"]?.array ?? []).compactMap { c in
+            guard let sha = RosterText.trimmed(c["sha"] ?? c["hash"] ?? c["id"]), !sha.isEmpty else { return nil }
+            return DiffCommit(
+                sha: sha,
+                shortSha: String(sha.prefix(7)),
+                subject: RosterText.trimmed(c["subject"] ?? c["message"]) ?? sha
+            )
+        }
+        if !diffCommits.contains(where: { $0.sha == selectedCommitSha }), let first = diffCommits.first {
+            selectedCommitSha = first.sha
+        }
+        diffFiles = (diff["files"]?.array ?? []).compactMap { f in
+            guard let path = f["path"]?.string else { return nil }
+            return DiffFile(
+                path: path,
+                status: f["status"]?.string ?? "modified",
+                additions: f["additions"]?.int ?? 0,
+                deletions: f["deletions"]?.int ?? 0,
+                patch: f["patch"]?.string
+            )
+        }
+        if let selectedDiff {
+            self.selectedDiff = diffFiles.first { $0.id == selectedDiff.id }
         }
     }
 
@@ -224,171 +300,170 @@ final class OpenClawSessionWorkspaceModel {
     }
 
     func loadGitHubOptions() async {
-        guard let res = try? await client.openClawNativeRequest("sessions.github.options", params: .object([
-            "sessionKey": .string(sessionKey),
-        ]), timeout: .seconds(15)) else { return }
-        var parts: [String] = []
-        if let login = RosterText.trimmed(res["personal"]?["account"]?["login"] ?? res["personal"]?["login"]) {
-            parts.append("Personal: @\(login)")
+        let token = currentRead
+        loadingPublishers = true
+        publisherError = nil
+        defer { if token == currentRead { loadingPublishers = false } }
+        do {
+            let res = try await client.openClawNativeRequest("sessions.github.options", params: .object([
+                "sessionKey": .string(sessionKey)
+            ]), timeout: .seconds(15))
+            guard !Task.isCancelled, currentRead == token else { return }
+            var choices: [GitHubPublisher] = []
+            if let shared = res["shared"], let login = RosterText.trimmed(shared["login"]),
+               let source = RosterText.trimmed(shared["source"]), let id = shared["accountId"]?.int {
+                let expected: JSONValue = .object(["source": .string(source), "accountId": .number(Double(id)), "login": .string(login)])
+                choices.append(GitHubPublisher(id: "shared", label: "Shared @\(login)", selection: .object([
+                    "source": .string("shared"), "expected": expected
+                ])))
+            }
+            if supports("sessions.github.confirm", scope: "operator.write"),
+               let personal = res["personal"], personal["state"]?.string == "connected",
+               let generation = RosterText.trimmed(personal["generation"]),
+               let account = personal["account"], let login = RosterText.trimmed(account["login"]),
+               let id = account["accountId"]?.int {
+                choices.append(GitHubPublisher(id: "personal", label: "Personal @\(login)", selection: .object([
+                    "source": .string("personal"), "generation": .string(generation),
+                    "account": .object(["accountId": .number(Double(id)), "login": .string(login)])
+                ])))
+            }
+            publishers = choices
+            if publisher == nil { publisherID = choices.first?.id ?? "" }
+            prRepository = RosterText.trimmed(res["repository"]?["fullName"] ?? res["repository"] ?? res["repo"]?["fullName"] ?? res["repo"])
+            if pendingPublicationID == nil, !busy {
+                for status in [res["pendingPersonal"], res["latestShared"]] {
+                    guard let result = status?["result"], let state = result["status"]?.string,
+                          ["requested", "publishing", "needs_confirmation", "published"].contains(state) else { continue }
+                    applyPublication(result, restoring: true)
+                    break
+                }
+            }
+        } catch {
+            guard !Task.isCancelled, currentRead == token else { return }
+            publishers = []
+            publisherError = OpenClawErrors.message(for: error)
         }
-        if let shared = res["shared"], !shared.isNull {
-            let label = RosterText.trimmed(shared["label"] ?? shared["login"]) ?? "Shared"
-            parts.append("Shared: \(label)")
+    }
+
+    var publicationValidation: String? {
+        let title = prTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.contains(where: \.isNewline) || title.utf16.count > 256 {
+            return "Use a single line of up to 256 characters for the title."
         }
-        prPublisherSummary = parts.isEmpty ? nil : parts.joined(separator: " · ")
-        prRepository = RosterText.trimmed(res["repository"]?["fullName"] ?? res["repository"] ?? res["repo"]?["fullName"] ?? res["repo"])
+        if prBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 8192 {
+            return "Use up to 8,192 characters for the description."
+        }
+        return nil
     }
 
     func publishPR() async {
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        guard !busy, !loadingPublishers, !loading, pendingPublicationID == nil, publicationValidation == nil,
+              let publisher, supports("sessions.github.publish", scope: "operator.sessions.write") else { return }
+        busy = true
+        errorMessage = nil
+        noticeMessage = nil
+        prUrl = nil
+        defer { busy = false }
         var params: [String: JSONValue] = [
-            "idempotencyKey": .string(UUID().uuidString),
             "sessionKey": .string(sessionKey),
+            "selection": publisher.selection
         ]
-        let t = prTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { params["title"] = .string(t) }
-        let b = prBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !b.isEmpty { params["body"] = .string(b) }
+        let title = prTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { params["title"] = .string(title) }
+        let body = prBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty { params["body"] = .string(body) }
+        // A transport failure can happen after publication. A retry of the same request
+        // must use the original key until the gateway gives us a definitive result.
+        if lastPublication?.params != params { lastPublication = (params, UUID().uuidString) }
+        guard let key = lastPublication?.key else { return }
+        params["idempotencyKey"] = .string(key)
         do {
             let res = try await client.openClawNativeRequest("sessions.github.publish", params: .object(params), timeout: .seconds(45))
-            if let url = RosterText.trimmed(res["effect"]?["url"] ?? res["url"]) {
-                prUrl = url
-                noticeMessage = "Published PR: \(url)"
-                return
-            }
-            if let reqId = RosterText.trimmed(res["requestId"]) {
-                await checkGitHubStatus(requestId: reqId)
-            } else {
-                noticeMessage = RosterText.trimmed(res["message"]) ?? "PR publication status: \(res["status"]?.string ?? "ok")"
+            applyPublication(res)
+            if let requestID = pendingPublicationID {
+                try await checkGitHubStatus(requestID)
             }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
-    func checkGitHubStatus(requestId: String) async {
-        do {
-            let st = try await client.openClawNativeRequest("sessions.github.status", params: .object([
-                "sessionKey": .string(sessionKey),
-                "requestId": .string(requestId),
-            ]), timeout: .seconds(20))
-            if let url = RosterText.trimmed(st["result"]?["effect"]?["url"] ?? st["result"]?["url"]) {
-                prUrl = url
-                noticeMessage = "Published PR: \(url)"
+    /// A dispatched push can include a URL even when opening the PR failed. Treat only
+    /// the final publication result as success, and keep pending requests resumable.
+    private func applyPublication(_ result: JSONValue, restoring: Bool = false) {
+        let status = result["status"]?.string
+        publicationProgress = nil
+        pendingPublicationID = nil
+        switch status {
+        case "failed":
+            lastPublication = nil
+            let message = RosterText.trimmed(result["message"]) ?? "GitHub couldn’t publish this pull request."
+            let next = RosterText.trimmed(result["nextAction"])
+            errorMessage = [message, next].compactMap { $0 }.joined(separator: " ")
+        case "published":
+            lastPublication = nil
+            if let repo = RosterText.trimmed(result["repository"]) { prRepository = repo }
+            if let address = RosterText.trimmed(result["url"] ?? result["effect"]?["url"]),
+               let url = URL(string: address), url.scheme?.lowercased() == "https", url.host != nil,
+               url.user == nil, url.password == nil {
+                prUrl = address
             }
-            if let conf = st["confirmation"]?.object,
-               let digest = conf["requestDigest"]?.string,
-               let gen = conf["generation"],
-               let acct = conf["account"] {
-                pendingGitHubConfirmation = GitHubConfirmation(
-                    requestId: requestId,
-                    generation: gen,
-                    account: acct,
-                    requestDigest: digest,
-                    repository: conf["repository"]?.string ?? conf["pushRepository"]?.string ?? "",
-                    branch: conf["branch"]?.string ?? "",
-                    baseBranch: conf["baseBranch"]?.string ?? ""
-                )
-            } else if let msg = RosterText.trimmed(st["result"]?["message"]) {
-                noticeMessage = msg
-            }
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            if !restoring { noticeMessage = "Pull request published." }
+        case "requested", "publishing", "needs_confirmation":
+            pendingPublicationID = RosterText.trimmed(result["requestId"])
+            publicationProgress = RosterText.trimmed(result["message"]) ?? "Waiting for GitHub."
+        default:
+            errorMessage = "The gateway didn’t confirm publication. Check GitHub before trying again."
+        }
+    }
+
+    func refreshPublication() async {
+        guard !busy, let requestID = pendingPublicationID else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do { try await checkGitHubStatus(requestID) }
+        catch { errorMessage = OpenClawErrors.message(for: error) }
+    }
+
+    private func checkGitHubStatus(_ requestID: String) async throws {
+        let status = try await client.openClawNativeRequest("sessions.github.status", params: .object([
+            "sessionKey": .string(sessionKey), "requestId": .string(requestID)
+        ]), timeout: .seconds(20))
+        guard let result = status["result"], result["requestId"]?.string == requestID else {
+            errorMessage = "The gateway couldn’t verify this publication request."
+            return
+        }
+        applyPublication(result)
+        if result["status"]?.string == "needs_confirmation", let conf = status["confirmation"],
+           let digest = RosterText.trimmed(conf["requestDigest"]), let generation = conf["generation"],
+           let account = conf["account"], let repository = RosterText.trimmed(conf["repository"]),
+           let branch = RosterText.trimmed(conf["branch"]), let base = RosterText.trimmed(conf["baseBranch"]) {
+            pendingGitHubConfirmation = GitHubConfirmation(
+                requestId: requestID, generation: generation, account: account, requestDigest: digest,
+                repository: repository, pushRepository: RosterText.trimmed(conf["pushRepository"]) ?? repository,
+                branch: branch, baseBranch: base
+            )
         }
     }
 
     func confirmGitHubPublish(_ conf: GitHubConfirmation) async {
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        guard !busy, pendingGitHubConfirmation == conf, pendingPublicationID == conf.requestId,
+              supports("sessions.github.confirm", scope: "operator.write") else { return }
+        busy = true
+        errorMessage = nil
+        noticeMessage = nil
+        defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("sessions.github.confirm", params: .object([
                 "sessionKey": .string(sessionKey),
                 "requestId": .string(conf.requestId),
                 "generation": conf.generation,
                 "account": conf.account,
-                "requestDigest": .string(conf.requestDigest),
+                "requestDigest": .string(conf.requestDigest)
             ]), timeout: .seconds(45))
             pendingGitHubConfirmation = nil
-            if let url = RosterText.trimmed(res["result"]?["effect"]?["url"] ?? res["effect"]?["url"] ?? res["url"]) {
-                prUrl = url
-                noticeMessage = "Confirmed & published PR: \(url)"
-            } else {
-                noticeMessage = RosterText.trimmed(res["message"]) ?? "GitHub PR confirmed."
-            }
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-        }
-    }
-
-    // MARK: Session Files (`sessions.files.{list,get,set,reveal}`)
-
-    func loadFiles() async {
-        var params: [String: JSONValue] = ["sessionKey": .string(sessionKey)]
-        let q = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty { params["search"] = .string(q) }
-        guard let res = try? await client.openClawNativeRequest("sessions.files.list", params: .object(params), timeout: .seconds(15)) else { return }
-        let raw = res["files"]?.array ?? res["entries"]?.array ?? []
-        sessionFiles = raw.compactMap { item in
-            guard let path = RosterText.trimmed(item["path"]), !path.isEmpty else { return nil }
-            let name = RosterText.trimmed(item["name"]) ?? (path as NSString).lastPathComponent
-            let isDir = (item["kind"]?.string?.lowercased() == "directory") || (item["isDirectory"]?.bool == true)
-            let touched = item["touched"]?.bool ?? (item["source"]?.string == "touched")
-            return SessionFileEntry(path: path, name: name, isDirectory: isDir, touched: touched)
-        }
-    }
-
-    func openSessionFile(_ entry: SessionFileEntry) async {
-        guard !entry.isDirectory else { return }
-        busy = true; errorMessage = nil; defer { busy = false }
-        do {
-            let res = try await client.openClawNativeRequest("sessions.files.get", params: .object([
-                "sessionKey": .string(sessionKey),
-                "path": .string(entry.path),
-            ]), timeout: .seconds(15))
-            let file = res["file"] ?? res
-            let encoding = (file["encoding"]?.string ?? "utf8").lowercased()
-            let binary = encoding != "utf8" && encoding != "utf-8"
-            openFile = OpenFileEditor(
-                path: entry.path,
-                content: binary ? "" : (file["content"]?.string ?? ""),
-                hash: RosterText.trimmed(file["hash"] ?? res["hash"]),
-                binary: binary
-            )
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-        }
-    }
-
-    func saveOpenFile() async {
-        guard let editor = openFile, let hash = editor.hash, !hash.isEmpty else {
-            errorMessage = "File hash unavailable; re-open file before saving."
-            return
-        }
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
-        do {
-            let res = try await client.openClawNativeRequest("sessions.files.set", params: .object([
-                "sessionKey": .string(sessionKey),
-                "path": .string(editor.path),
-                "content": .string(editor.content),
-                "expectedHash": .string(hash),
-            ]), timeout: .seconds(20))
-            if let newHash = RosterText.trimmed(res["hash"] ?? res["file"]?["hash"]) {
-                openFile?.hash = newHash
-            }
-            noticeMessage = "Saved \(editor.path)."
-            await loadDiff()
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-        }
-    }
-
-    func revealWorkspaceOnHost() async {
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
-        do {
-            // Note: `SessionsFilesRevealParamsSchema` requires `key` (not `sessionKey`)!
-            _ = try await client.openClawNativeRequest("sessions.files.reveal", params: .object([
-                "key": .string(sessionKey),
-            ]), timeout: .seconds(15))
-            noticeMessage = "Revealed session workspace on gateway host."
+            applyPublication(res["result"] ?? res)
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -396,28 +471,35 @@ final class OpenClawSessionWorkspaceModel {
 
     // MARK: Branches & Persisted User Turns (Fork / Rewind)
 
-    func loadBranchesAndUserTurns() async {
-        if let br = try? await client.openClawNativeRequest("sessions.branches.list", params: .object(["sessionKey": .string(sessionKey)]), timeout: .seconds(15)) {
+    private func loadBranchesAndUserTurns() async throws {
+        let token = currentRead
+        if supports("sessions.branches.list") {
+            let br = try await client.openClawNativeRequest("sessions.branches.list", params: .object(["sessionKey": .string(sessionKey)]), timeout: .seconds(15))
+            guard !Task.isCancelled, currentRead == token else { return }
             branches = (br["branches"]?.array ?? []).compactMap { b in
                 guard let leaf = b["leafEntryId"]?.string else { return nil }
                 return BranchRow(
                     id: leaf,
-                    headline: b["headline"]?.string ?? leaf,
+                    headline: RosterText.trimmed(b["headline"]) ?? "Untitled branch",
                     messageCount: b["messageCount"]?.int ?? 0,
                     active: b["active"]?.bool ?? false
                 )
             }
         }
         // Load persisted user message `entryId`s for valid `sessions.fork` / `sessions.rewind` targets.
-        if let hist = try? await client.openClawNativeRequest("chat.history", params: .object([
-            "sessionKey": .string(sessionKey),
-            "limit": .number(100),
-        ]), timeout: .seconds(15)) {
+        if canFork || canRewind {
+            let hist = try await client.openClawNativeRequest("chat.history", params: .object([
+                "sessionKey": .string(sessionKey),
+                "limit": .number(100),
+            ]), timeout: .seconds(15))
+            guard !Task.isCancelled, currentRead == token else { return }
             let rawMsgs = hist["messages"]?.array ?? []
             userTurns = rawMsgs.compactMap { m in
                 let role = (m["role"]?.string ?? "").lowercased()
                 guard role == "user" || role == "human" else { return nil }
-                guard let entryId = RosterText.trimmed(m["entryId"] ?? m["id"]), !entryId.isEmpty else { return nil }
+                guard m["display"]?.bool != false,
+                      let entryId = RosterText.trimmed(m["__openclaw"]?["id"] ?? m["entryId"] ?? m["id"]),
+                      !entryId.hasPrefix("pending:") else { return nil }
                 let text = OpenClawTranslation.extractText(m["content"] ?? m["text"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let preview = text.isEmpty ? "(Attachment)" : String(text.prefix(140))
                 let ts = OpenClawTranslation.unixSeconds(m["timestamp"] ?? m["ts"] ?? m["createdAt"]).map { Date(timeIntervalSince1970: $0) }
@@ -427,7 +509,11 @@ final class OpenClawSessionWorkspaceModel {
         }
     }
 
+    var canFork: Bool { supports("sessions.fork", scope: "operator.write") }
+    var canRewind: Bool { supports("sessions.rewind", scope: "operator.admin") }
+
     func switchBranch(_ branch: BranchRow) async {
+        guard !busy, !branch.active, supports("sessions.branches.switch", scope: "operator.admin") else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         do {
             _ = try await client.openClawNativeRequest("sessions.branches.switch", params: .object([
@@ -435,13 +521,14 @@ final class OpenClawSessionWorkspaceModel {
                 "leafEntryId": .string(branch.id),
             ]), timeout: .seconds(15))
             noticeMessage = "Switched active conversation branch."
-            await loadBranchesAndUserTurns()
+            if tab == .branches { await loadCurrentTab() }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func forkAtUserTurn(_ turn: UserTurnEntry) async {
+        guard !busy, canFork else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("sessions.fork", params: .object([
@@ -449,7 +536,7 @@ final class OpenClawSessionWorkspaceModel {
                 "entryId": .string(turn.id),
             ]), timeout: .seconds(20))
             let newKey = RosterText.trimmed(res["sessionKey"] ?? res["key"]) ?? "new session"
-            restoredEditorText = RosterText.trimmed(res["editorText"])
+            restoredEditorText = res["editorText"]?.string
             restoredAttachmentCount = res["editorAttachments"]?.array?.count ?? 0
             noticeMessage = "Forked into \(newKey)."
         } catch {
@@ -458,16 +545,17 @@ final class OpenClawSessionWorkspaceModel {
     }
 
     func rewindToUserTurn(_ turn: UserTurnEntry) async {
+        guard !busy, canRewind else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("sessions.rewind", params: .object([
                 "sessionKey": .string(sessionKey),
                 "entryId": .string(turn.id),
             ]), timeout: .seconds(20))
-            restoredEditorText = RosterText.trimmed(res["editorText"])
+            restoredEditorText = res["editorText"]?.string
             restoredAttachmentCount = res["editorAttachments"]?.array?.count ?? 0
             noticeMessage = "Rewound session before selected user message."
-            await loadBranchesAndUserTurns()
+            if tab == .branches { await loadCurrentTab() }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -475,8 +563,10 @@ final class OpenClawSessionWorkspaceModel {
 
     // MARK: Storage (`sessions.storage.{status,run}`)
 
-    func loadStorage() async {
-        guard let st = try? await client.openClawNativeRequest("sessions.storage.status", params: .object([:]), timeout: .seconds(15)) else { return }
+    private func loadStorage() async throws {
+        let token = currentRead
+        let st = try await client.openClawNativeRequest("sessions.storage.status", params: .object([:]), timeout: .seconds(15))
+        guard !Task.isCancelled, currentRead == token else { return }
         let agents = st["agents"]?.array ?? []
         hotTranscripts = agents.reduce(0) { $0 + ($1["hotTranscripts"]?.int ?? 0) }
         coldTranscripts = agents.reduce(0) { $0 + ($1["coldTranscripts"]?.int ?? 0) }
@@ -495,11 +585,12 @@ final class OpenClawSessionWorkspaceModel {
     }
 
     func runStorageMaintenance() async {
+        guard !busy, !maintenanceRunning, supports("sessions.storage.run", scope: "operator.admin") else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         do {
             _ = try await client.openClawNativeRequest("sessions.storage.run", params: .object([:]), timeout: .seconds(30))
             noticeMessage = "Session storage maintenance started."
-            await loadStorage()
+            if tab == .storage { await loadCurrentTab() }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -510,42 +601,42 @@ struct OpenClawSessionWorkspaceView: View {
     @Bindable var model: OpenClawSessionWorkspaceModel
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private var wide: Bool { sizeClass == .regular }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var wide: Bool { sizeClass == .regular && !typeSize.isAccessibilitySize }
 
     /// A phone opens a patch in a sheet; a wide pane shows it beside the file list.
     private var diffSheet: Binding<OpenClawSessionWorkspaceModel.DiffFile?> {
         Binding(get: { wide ? nil : model.selectedDiff }, set: { if $0 == nil { model.selectedDiff = nil } })
     }
 
-    /// A phone opens a file in a sheet; a wide pane shows it beside the file list.
-    private var fileSheet: Binding<OpenClawSessionWorkspaceModel.OpenFileEditor?> {
-        Binding(get: { wide ? nil : model.openFile }, set: { if $0 == nil { model.openFile = nil } })
-    }
-
     var body: some View {
         OCPage {
             sessionHead
-            OCTabs(OpenClawSessionWorkspaceModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.session-tools.tabs") { $0.rawValue }
+            if !model.availableTabs.isEmpty {
+                OCTabs(model.availableTabs, selection: $model.tab, identifier: "openclaw.session-tools.tabs") { $0.rawValue }
+                    .disabled(model.busy || model.saving)
+            }
             if let notice = model.noticeMessage {
                 OCNotice(notice, tone: .ok)
             }
             if let err = model.errorMessage {
                 OCNotice(err, tone: .bad)
             }
-            switch model.tab {
-            case .diff:
-                OpenClawSessionDiffTab(model: model, wide: wide)
-            case .files:
-                OpenClawSessionFilesTab(model: model, wide: wide)
-            case .companion:
-                OpenClawSessionCompanionTab(model: model)
-            case .branches:
-                OpenClawSessionBranchesTab(model: model)
-            case .storage:
-                OpenClawSessionStorageTab(model: model)
+            if let error = model.readError {
+                OCNotice(error, tone: .bad) {
+                    Button("Try Again") { Task { await model.loadCurrentTab() } }.ocButton(.outline)
+                        .disabled(model.loading)
+                }
+            }
+            if model.loading && model.tab != .companion {
+                ProgressView("Loading \(model.tab.rawValue)…").controlSize(.small).frame(maxWidth: .infinity)
+            }
+            if !model.availableTabs.isEmpty && (model.readError == nil || model.tab == .files || model.tab == .diff) {
+                tabContent
             }
         }
-        .refreshable { await model.loadAll() }
+        .task(id: model.readKey) { await model.loadCurrentTab(debounce: true) }
+        .refreshable { await model.loadCurrentTab() }
         .sheet(item: diffSheet) { file in
             NavigationStack {
                 OCPage {
@@ -556,46 +647,51 @@ struct OpenClawSessionWorkspaceView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.selectedDiff = nil } } }
             }
         }
-        .sheet(item: fileSheet) { editor in
-            NavigationStack {
-                OpenClawSessionFileEditorBody(model: model, binary: editor.binary)
-                    .padding(dp(12))
-                    .background(OCColor.page.ignoresSafeArea())
-                    .navigationTitle((editor.path as NSString).lastPathComponent)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Close") { model.openFile = nil } }
-                        if !editor.binary {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(model.busy ? "Saving…" : "Save") { Task { await model.saveOpenFile() } }
-                                    .disabled(model.busy)
-                            }
-                        }
-                    }
-            }
+        .sheet(isPresented: $model.showFileSheet, onDismiss: { if !wide { model.openFile = nil } }) {
+            OpenClawSessionFileSheet(model: model)
         }
         .sheet(item: $model.pendingGitHubConfirmation) { conf in
-            NavigationStack {
-                OCPage {
-                    OCSection("Confirm GitHub push / PR", hint: "Nothing is pushed until you confirm.") {
-                        OCRows {
-                            OCRow("Repository", value: conf.repository, monoValue: true)
-                            OCRow("Branch", value: "\(conf.branch) → \(conf.baseBranch)", monoValue: true)
-                        }
+            githubSheet(conf)
+        }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch model.tab {
+        case .diff: OpenClawSessionDiffTab(model: model, wide: wide)
+        case .files: OpenClawSessionFilesTab(model: model, wide: wide)
+        case .companion: OpenClawSessionCompanionTab(model: model)
+        case .branches:
+            if !model.loading { OpenClawSessionBranchesTab(model: model) }
+        case .storage:
+            if !model.loading { OpenClawSessionStorageTab(model: model) }
+        }
+    }
+
+    private func githubSheet(_ conf: OpenClawSessionWorkspaceModel.GitHubConfirmation) -> some View {
+        NavigationStack {
+            OCPage {
+                OCSection("Confirm GitHub push / PR", hint: "Nothing is pushed until you confirm.") {
+                    OCRows {
+                        if let login = conf.account["login"]?.string { OCRow("Publisher", value: "@\(login)") }
+                        if conf.pushRepository != conf.repository { OCRow("Push to", value: conf.pushRepository, monoValue: true) }
+                        OCRow("Repository", value: conf.repository, monoValue: true)
+                        OCRow("Branch", value: "\(conf.branch) → \(conf.baseBranch)", monoValue: true)
                     }
-                    Button(model.busy ? "Confirming…" : "Confirm & Publish") {
-                        Task { await model.confirmGitHubPublish(conf) }
-                    }
-                    .ocButton(.primary, fullWidth: true)
-                    .disabled(model.busy)
                 }
-                .navigationTitle("Confirm Pull Request")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.pendingGitHubConfirmation = nil } }
+                if let error = model.errorMessage { OCNotice(error, tone: .bad) }
+                Button(model.busy ? "Confirming…" : "Confirm & Publish") {
+                    Task { await model.confirmGitHubPublish(conf) }
                 }
+                .ocButton(.primary, fullWidth: true)
+                .disabled(model.busy)
+            }
+            .navigationTitle("Confirm Pull Request")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.pendingGitHubConfirmation = nil }.disabled(model.busy) }
             }
         }
+        .interactiveDismissDisabled(model.busy)
     }
 
     /// The agent a session key names ("agent:<id>:…"), when it names one.
@@ -629,14 +725,15 @@ struct OpenClawSessionWorkspaceView: View {
                         if !model.branchName.isEmpty { Text("·").font(Font.hq(.footnote)) }
                     }
                     if !model.branchName.isEmpty {
-                        Text(model.branchName).font(OCLook.mono).lineLimit(1).truncationMode(.tail)
+                        Text(model.branchName).font(OCLook.mono)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .foregroundStyle(Color.hqLabel2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if wide {
-                if model.tab == .files {
+                if model.tab == .files && model.canRevealWorkspace {
                     Button {
                         Task { await model.revealWorkspaceOnHost() }
                     } label: { Label("Reveal Workspace on Host", systemImage: "desktopcomputer") }
@@ -644,7 +741,7 @@ struct OpenClawSessionWorkspaceView: View {
                     .disabled(model.busy)
                 }
                 Button {
-                    Task { await model.loadAll() }
+                    Task { await model.loadCurrentTab() }
                 } label: { Image(systemName: "arrow.clockwise") }
                 .ocButton(iconOnly: true)
                 .accessibilityLabel("Refresh")
@@ -702,6 +799,9 @@ private struct OpenClawSessionDiffTab: View {
     @Bindable var model: OpenClawSessionWorkspaceModel
     var wide: Bool
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var reviewPublisher: OpenClawSessionWorkspaceModel.GitHubPublisher?
+
     private var scopes: [(title: String, value: String)] {
         var all: [(title: String, value: String)] = [("Uncommitted", "uncommitted"), ("All Branch", "all")]
         if !model.diffCommits.isEmpty || model.diffScope == "commit" { all.append(("Commit", "commit")) }
@@ -722,7 +822,9 @@ private struct OpenClawSessionDiffTab: View {
 
     var body: some View {
         scopeBar
-        if model.diffUnavailableReason != nil || model.diffFiles.isEmpty {
+        if model.loading || model.readError != nil {
+            EmptyView()
+        } else if model.diffUnavailableReason != nil || model.diffFiles.isEmpty {
             OCCard { OCEmpty(model.diffUnavailableCopy, systemImage: "arrow.triangle.branch") }
         } else if wide {
             HStack(alignment: .top, spacing: dp(14)) {
@@ -742,7 +844,10 @@ private struct OpenClawSessionDiffTab: View {
                 }
             }
         }
-        pullRequest
+        if model.supports("sessions.github.publish", scope: "operator.sessions.write"), model.supports("sessions.github.options"),
+           model.diffUnavailableReason == nil, model.readError == nil {
+            pullRequest
+        }
     }
 
     /// The scope, as a named section like the ones under it (one leading edge for every heading): the choice fills the
@@ -751,8 +856,6 @@ private struct OpenClawSessionDiffTab: View {
         OCSection("Scope") {
             OCCard(spacing: 10) { scopeCard }
         }
-        .onChange(of: model.diffScope) { _, _ in Task { await model.loadDiff() } }
-        .onChange(of: model.selectedCommitSha) { _, _ in Task { await model.loadDiff() } }
     }
 
     @ViewBuilder private var scopeCard: some View {
@@ -776,11 +879,9 @@ private struct OpenClawSessionDiffTab: View {
             Text(branchLine)
                 .font(OCLook.mono)
                 .foregroundStyle(Color.hqLabel2)
-                .lineLimit(2)
-                .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if model.diffUnavailableReason == nil {
+        if !model.loading && model.readError == nil && model.diffUnavailableReason == nil {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text("+\(model.totalAdditions)").foregroundStyle(Color.hqGreen)
                 Text("/").foregroundStyle(Color.hqLabel2)
@@ -808,17 +909,23 @@ private struct OpenClawSessionDiffTab: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(wide && shownFile?.id == file.id ? OCColor.accentText : Color.hqLabel2)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: dp(2)) {
-                            Text(file.path)
-                                .font(OCLook.mono)
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Text(file.status).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
+                        let layout = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(6)))
+                            : AnyLayout(HStackLayout(spacing: dp(10)))
+                        layout {
+                            VStack(alignment: .leading, spacing: dp(2)) {
+                                Text(file.path)
+                                    .font(OCLook.mono)
+                                    .foregroundStyle(Color.hqLabel)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(file.status).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: dp(8)) {
+                                Text("+\(file.additions)").foregroundStyle(Color.hqGreen)
+                                Text("−\(file.deletions)").foregroundStyle(Color.hqRed)
+                            }.font(OCLook.mono)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("+\(file.additions)").font(OCLook.mono).foregroundStyle(Color.hqGreen)
-                        Text("-\(file.deletions)").font(OCLook.mono).foregroundStyle(Color.hqRed)
                     }
                     .padding(.horizontal, dp(14))
                     .padding(.vertical, dp(10))
@@ -837,18 +944,19 @@ private struct OpenClawSessionDiffTab: View {
             OCCard(spacing: 12) {
                 if let repo = model.prRepository {
                     OCFieldGroup("Repository") {
-                        Text(repo).lineLimit(1).truncationMode(.middle)
+                        Text(repo).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .ocField(mono: true)
                     }
                 }
-                if !model.branchName.isEmpty || model.prPublisherSummary != nil {
-                    // Branch and Publisher side by side on every width (sessions-2); each wraps to two lines rather
-                    // than cutting its value.
-                    HStack(alignment: .top, spacing: dp(10)) {
+                if !model.branchName.isEmpty || model.publisher != nil {
+                    let fields = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10)))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: dp(10)))
+                    fields {
                         if !model.branchName.isEmpty {
                             OCFieldGroup("Branch") {
-                                Text(model.branchName).lineLimit(2).truncationMode(.tail)
+                                Text(model.branchName).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -856,13 +964,23 @@ private struct OpenClawSessionDiffTab: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        if let pub = model.prPublisherSummary {
+                        if let pub = model.publisher {
                             OCFieldGroup("Publisher") {
-                                Text(pub).lineLimit(2).truncationMode(.tail)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.vertical, dp(6))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .ocField()
+                                if model.publishers.count > 1 {
+                                    Menu {
+                                        Picker("Publisher", selection: $model.publisherID) {
+                                            ForEach(model.publishers) { option in Text(option.label).tag(option.id) }
+                                        }
+                                    } label: { OCMenuLabel(text: pub.label) }
+                                    .disabled(model.busy || model.pendingPublicationID != nil)
+                                    .accessibilityLabel("GitHub publisher")
+                                } else {
+                                    Text(pub.label).lineLimit(2).truncationMode(.tail)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.vertical, dp(6))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .ocField()
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -882,166 +1000,45 @@ private struct OpenClawSessionDiffTab: View {
                             .accessibilityIdentifier("openclaw.session-tools.pr-body")
                     }
                 }
-                let foot = AnyLayout(wide ? AnyLayout(HStackLayout(spacing: dp(12))) : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))))
-                foot {
-                    OCHint("Publishing asks you to confirm the repository and branch first.")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(model.busy || model.pendingPublicationID != nil)
+                if let progress = model.publicationProgress {
+                    OCNotice(progress)
+                    Button("Check Publication Status") { Task { await model.refreshPublication() } }
+                        .ocButton()
+                        .disabled(model.busy)
+                } else if let issue = model.publisherError {
+                    OCNotice(issue, tone: .warn)
+                } else if model.loadingPublishers {
+                    ProgressView("Checking GitHub…").controlSize(.small)
+                } else if model.publisher == nil {
+                    OCHint("Connect a GitHub account or configure a shared publisher on the gateway.")
+                } else {
+                    if let issue = model.publicationValidation { OCNotice(issue, tone: .warn) }
                     Button {
-                        Task { await model.publishPR() }
+                        reviewPublisher = model.publisher
                     } label: {
-                        Label(model.busy ? "Publishing…" : "Publish GitHub Pull Request", systemImage: "arrow.triangle.pull")
+                        Label(model.busy ? "Publishing…" : "Publish Pull Request", systemImage: "arrow.triangle.pull")
                     }
-                    .ocButton(.primary)
-                    .fixedSize()
-                    .frame(maxWidth: wide ? nil : .infinity, alignment: .trailing)
-                    .disabled(model.busy)
+                    .ocButton(.primary, fullWidth: !wide)
+                    .disabled(model.busy || model.loading || model.publicationValidation != nil)
                     .accessibilityIdentifier("openclaw.session-tools.publish")
+                    .alert("Publish pull request?", isPresented: Binding(
+                        get: { reviewPublisher != nil }, set: { if !$0 { reviewPublisher = nil } }
+                    ), presenting: reviewPublisher) { publisher in
+                        Button("Publish") {
+                            guard model.publisher == publisher else { return }
+                            Task { await model.publishPR() }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { publisher in
+                        Text("Use \(publisher.label) to push \(model.branchName.isEmpty ? "this branch" : model.branchName) and open a pull request on GitHub.")
+                    }
                 }
                 if let pr = model.prUrl, let url = URL(string: pr) {
                     Link("Open Pull Request", destination: url)
                         .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(OCColor.accentText)
                 }
-            }
-        }
-    }
-}
-
-// MARK: - Files
-
-/// The open file: its text to edit, or the note that a binary file cannot be edited.
-private struct OpenClawSessionFileEditorBody: View {
-    @Bindable var model: OpenClawSessionWorkspaceModel
-    var binary: Bool
-
-    var body: some View {
-        if binary {
-            OCCard { OCEmpty("Binary File", message: "Binary files cannot be edited inline.", systemImage: "doc.fill") }
-        } else {
-            TextEditor(text: Binding(
-                get: { model.openFile?.content ?? "" },
-                set: { model.openFile?.content = $0 }
-            ))
-            .font(Font.hqSystem(.footnote, design: .monospaced))
-            .foregroundStyle(Color.hqLabel)
-            .scrollContentBackground(.hidden)
-            .padding(dp(8))
-            .ocCardBack(.control, fill: OCColor.inset)
-            .accessibilityLabel("File text")
-        }
-    }
-}
-
-private struct OpenClawSessionFilesTab: View {
-    @Bindable var model: OpenClawSessionWorkspaceModel
-    var wide: Bool
-
-    private var touchedCount: Int { model.sessionFiles.filter(\.touched).count }
-
-    var body: some View {
-        if wide {
-            HStack(alignment: .top, spacing: dp(14)) {
-                listColumn.frame(width: dp(270))
-                editorColumn
-            }
-        } else {
-            listColumn
-        }
-    }
-
-    private var listColumn: some View {
-        OCSection("Session workspace", count: model.sessionFiles.isEmpty ? nil : model.sessionFiles.count) {
-            HStack(spacing: dp(8)) {
-                OCSearchField("Filter files…", text: $model.fileSearch)
-                    .onSubmit { Task { await model.loadFiles() } }
-                    .accessibilityIdentifier("openclaw.session-tools.file-search")
-                Button("Search") { Task { await model.loadFiles() } }
-                    .ocButton()
-            }
-            if !wide {
-                Button {
-                    Task { await model.revealWorkspaceOnHost() }
-                } label: { Label("Reveal Workspace on Host", systemImage: "desktopcomputer") }
-                .ocButton(fullWidth: true)
-                .disabled(model.busy)
-            }
-            if model.sessionFiles.isEmpty {
-                OCCard { OCEmpty("No workspace files listed for this session.", systemImage: "folder") }
-            } else {
-                OCRows {
-                    ForEach(model.sessionFiles) { file in
-                        fileRow(file)
-                    }
-                }
-                if touchedCount > 0 {
-                    HStack(spacing: dp(8)) {
-                        OCChip("Touched in session", tone: .accent)
-                        Text(touchedCount == 1 ? "1 file" : "\(touchedCount) files")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                }
-            }
-        }
-    }
-
-    private func fileRow(_ file: OpenClawSessionWorkspaceModel.SessionFileEntry) -> some View {
-        let open = wide && model.openFile?.path == file.path
-        return Button {
-            Task { await model.openSessionFile(file) }
-        } label: {
-            HStack(spacing: dp(10)) {
-                Image(systemName: file.isDirectory ? "folder" : "doc")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(file.touched ? OCColor.accentText : Color.hqLabel2)
-                    .frame(width: dp(20))
-                    .accessibilityHidden(true)
-                Text(file.path)
-                    .font(OCLook.mono)
-                    .foregroundStyle(Color.hqLabel)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if file.isDirectory {
-                    Text("folder").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(10))
-            .frame(maxWidth: .infinity, minHeight: dp(DeviceWord.isMac ? 32 : 42), alignment: .leading)
-            .background(open ? OCColor.pressed : Color.clear)
-            .contentShape(Rectangle())
-        }
-        .ocPress()
-        .disabled(file.isDirectory)
-        .accessibilityLabel(file.touched ? "\(file.path), touched in session" : file.path)
-    }
-
-    @ViewBuilder private var editorColumn: some View {
-        if let editor = model.openFile {
-            OCCard(spacing: 10) {
-                HStack(spacing: dp(8)) {
-                    Text(editor.path)
-                        .font(OCLook.mono)
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Close") { model.openFile = nil }
-                        .ocButton()
-                    if !editor.binary {
-                        Button(model.busy ? "Saving…" : "Save") { Task { await model.saveOpenFile() } }
-                            .ocButton(.primary)
-                            .disabled(model.busy)
-                    }
-                }
-                OpenClawSessionFileEditorBody(model: model, binary: editor.binary)
-                    .frame(minHeight: dp(360))
-                OCHint("Saving sends the file hash; if it is missing HQ asks you to re-open the file.")
-            }
-        } else {
-            OCCard {
-                OCEmpty("No file open", message: "Pick a file to read or edit it here.", systemImage: "doc.text")
             }
         }
     }
@@ -1060,73 +1057,16 @@ private struct OpenClawSessionCompanionTab: View {
                     .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !companion.turns.isEmpty {
-                    Button("Reset Companion", role: .destructive) { Task { await companion.clear() } }
-                        .ocButton(.danger)
-                }
+                OpenClawCompanionClearButton(model: companion)
             }
-            if companion.turns.isEmpty {
-                OCHint("Ask the Session Companion questions about this conversation without adding turns to the main chat.")
-            } else {
-                ForEach(companion.turns) { turn in
-                    OpenClawCompanionTurnView(turn: turn) { Task { await companion.retry(turnId: turn.id) } }
-                }
+            OpenClawCompanionStatus(model: companion)
+            if companion.turns.isEmpty && !companion.loadingHistory && companion.unavailableReason == nil {
+                OCHint("Ask about this conversation without interrupting your agent. Answers also appear in Side Chat.")
             }
-            HStack(spacing: dp(8)) {
-                TextField("Ask companion (max 400 chars)…", text: Bindable(companion).draft)
-                    .ocField()
-                    .onSubmit { if companion.canSendDraft { Task { await companion.ask() } } }
-                    .accessibilityIdentifier("openclaw.session-tools.companion-draft")
-                Button("Ask") { Task { await companion.ask() } }
-                    .ocButton()
-                    .disabled(!companion.canSendDraft)
+            ForEach(companion.turns) { turn in
+                OpenClawCompanionTurnView(model: companion, turn: turn)
             }
-            if companion.trimmedDraftUTF16Count > 280 {
-                Text("\(companion.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
-                    .font(Font.hq(.caption2).monospacedDigit())
-                    .foregroundStyle(companion.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
-            }
-        }
-    }
-}
-
-/// One question and its answer, as Side Chat draws them: the question at the right, the answer at the left.
-private struct OpenClawCompanionTurnView: View {
-    var turn: OpenClawSideChatTurn
-    var retry: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: dp(8)) {
-            HStack {
-                Spacer(minLength: dp(36))
-                Text(turn.question)
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel)
-                    .padding(.horizontal, dp(12))
-                    .padding(.vertical, dp(8))
-                    .ocCardBack(.control, fill: OCColor.accent.opacity(0.12))
-                    .textSelection(.enabled)
-            }
-            HStack {
-                VStack(alignment: .leading, spacing: dp(6)) {
-                    if turn.isPending {
-                        Text("Thinking…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                    } else if let answer = turn.answer {
-                        Text(answer)
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(turn.isError ? Color.hqRed : Color.hqLabel)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if turn.isError {
-                            Button("Retry", action: retry).ocButton()
-                        }
-                    }
-                }
-                .padding(.horizontal, dp(12))
-                .padding(.vertical, dp(8))
-                .ocCardBack(.control, fill: OCColor.inset)
-                Spacer(minLength: dp(36))
-            }
+            OpenClawCompanionComposer(model: companion, inSheet: false)
         }
     }
 }
@@ -1135,6 +1075,7 @@ private struct OpenClawCompanionTurnView: View {
 
 private struct OpenClawSessionBranchesTab: View {
     @Bindable var model: OpenClawSessionWorkspaceModel
+    @State private var rewindTarget: OpenClawSessionWorkspaceModel.UserTurnEntry?
 
     var body: some View {
         OCSection("Transcript branches") {
@@ -1148,7 +1089,7 @@ private struct OpenClawSessionBranchesTab: View {
                         } trailing: {
                             if branch.active {
                                 OCChip("Active", tone: .ok)
-                            } else {
+                            } else if model.supports("sessions.branches.switch", scope: "operator.admin") {
                                 Button("Switch to Branch") { Task { await model.switchBranch(branch) } }
                                     .ocButton()
                                     .disabled(model.busy)
@@ -1159,15 +1100,25 @@ private struct OpenClawSessionBranchesTab: View {
             }
         }
 
-        OCSection("Fork or rewind at user message") {
-            if model.userTurns.isEmpty {
-                OCCard { OCEmpty("No persisted user messages with entry IDs available on the active path.") }
-            } else {
-                OCRows {
-                    ForEach(Array(model.userTurns.prefix(30))) { turn in
-                        turnRow(turn)
+        if model.canRewind || model.canFork {
+            OCSection("Your messages") {
+                if model.userTurns.isEmpty {
+                    OCCard { OCEmpty("No saved messages on this branch yet.") }
+                } else {
+                    OCRows {
+                        ForEach(model.userTurns) { turn in
+                            turnRow(turn)
+                        }
                     }
                 }
+            }
+            .alert("Rewind this session?", isPresented: Binding(
+                get: { rewindTarget != nil }, set: { if !$0 { rewindTarget = nil } }
+            ), presenting: rewindTarget) { turn in
+                Button("Rewind", role: .destructive) { Task { await model.rewindToUserTurn(turn) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { turn in
+                Text("This message and everything after it will leave the active conversation.\n\n\(turn.preview)")
             }
         }
 
@@ -1214,14 +1165,18 @@ private struct OpenClawSessionBranchesTab: View {
     }
 
     @ViewBuilder private func turnButtons(_ turn: OpenClawSessionWorkspaceModel.UserTurnEntry, fullWidth: Bool) -> some View {
-        Button {
-            Task { await model.forkAtUserTurn(turn) }
-        } label: { Label("Fork Before Message", systemImage: "arrow.triangle.branch") }
-        .ocButton(fullWidth: fullWidth)
-        Button(role: .destructive) {
-            Task { await model.rewindToUserTurn(turn) }
-        } label: { Label("Rewind Here", systemImage: "arrow.uturn.backward") }
-        .ocButton(.danger, fullWidth: fullWidth)
+        if model.canFork {
+            Button {
+                Task { await model.forkAtUserTurn(turn) }
+            } label: { Label("Fork Before Message", systemImage: "arrow.triangle.branch") }
+            .ocButton(fullWidth: fullWidth)
+        }
+        if model.canRewind {
+            Button(role: .destructive) {
+                rewindTarget = turn
+            } label: { Label("Rewind Here", systemImage: "arrow.uturn.backward") }
+            .ocButton(.danger, fullWidth: fullWidth)
+        }
     }
 }
 
@@ -1263,7 +1218,7 @@ private struct OpenClawSessionStorageTab: View {
                 Label(model.busy ? "Running…" : "Run Storage Maintenance", systemImage: "externaldrive")
             }
             .ocButton(fullWidth: true)
-            .disabled(model.busy)
+            .disabled(model.busy || model.maintenanceRunning || !model.supports("sessions.storage.run", scope: "operator.admin"))
             .accessibilityIdentifier("openclaw.session-tools.storage-run")
         }
     }

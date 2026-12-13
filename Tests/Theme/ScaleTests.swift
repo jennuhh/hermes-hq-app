@@ -2,6 +2,7 @@
 // scripts/scale-check.py enforces on every commit are the same lists.
 
 import Foundation
+import UIKit
 import Testing
 @testable import HermesHQNative
 
@@ -19,6 +20,20 @@ import Testing
         #expect(try Self.scriptSteps("RADIUS") == HQRadius.steps)
         #expect(try Self.scriptSteps("TEXT") == HQTextSize.steps)
         #expect(try Self.scriptSteps("ALPHA") == HQAlpha.steps)
+    }
+
+    @Test func macMetadataFloorIsAppliedAfterSnapping() {
+        for desktop in [false, true] {
+            for style in [UIFont.TextStyle.footnote, .caption1, .caption2] {
+                for factor in [CGFloat(0.9), 1, 1.5] {
+                    let step = MacTypeSteps.step(style, desktopLook: desktop) ?? 0
+                    let actual = MacTypeSteps.screenPoints(style, desktopLook: desktop, factor: factor)
+                    #expect(actual == max(12, (step * factor).rounded()))
+                }
+            }
+            #expect(MacTypeSteps.screenPoints(.body, desktopLook: desktop, factor: 1) == 15)
+            #expect(MacTypeSteps.screenPoints(.caption2, desktopLook: desktop, factor: 0.9) == 12)
+        }
     }
 
     @Test func stepsClimb() {

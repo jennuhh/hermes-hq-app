@@ -4,11 +4,17 @@ import AVFoundation
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 #if !targetEnvironment(macCatalyst)
 import VisionKit
 #endif
 
 struct OpenClawQRScannerSheet: View {
+    private enum QRImage: Equatable {
+        case photo(PhotosPickerItem)
+        case file(URL)
+    }
+
     private enum Availability: Equatable {
         case checking
         case ready
@@ -29,7 +35,10 @@ struct OpenClawQRScannerSheet: View {
     @State private var toastMessage: String?
     @State private var toastDismissTask: Task<Void, Never>?
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var isDecodingPhoto = false
+    @State private var choosingFile = false
+    @State private var qrImage: QRImage?
+    @State private var finished = false
+    private var isDecodingPhoto: Bool { qrImage != nil }
 
     var body: some View {
         NavigationStack {
@@ -38,7 +47,7 @@ struct OpenClawQRScannerSheet: View {
                 case .checking:
                     VStack(spacing: dp(12)) {
                         ProgressView()
-                        Text("Preparing camera…")
+                        Text(DeviceWord.isMac ? "Preparing importer…" : "Preparing camera…")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel2)
                     }
@@ -90,19 +99,21 @@ struct OpenClawQRScannerSheet: View {
                     )
                 }
             }
-            .navigationTitle("Scan OpenClaw QR")
+            .navigationTitle(DeviceWord.isMac ? "OpenClaw Setup" : "Scan OpenClaw QR")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { onDismiss() }
+                    Button("Cancel") { finish(onDismiss) }
                         .accessibilityIdentifier("openclaw-qr-cancel")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        Label("Photos", systemImage: "photo")
+                if availability == .ready {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { choosingFile = true } label: {
+                            Label("Choose QR Image from Files", systemImage: "folder")
+                        }
+                        .disabled(isDecodingPhoto)
+                        .accessibilityIdentifier("openclaw-qr-file-toolbar")
                     }
-                    .disabled(isDecodingPhoto)
-                    .accessibilityIdentifier("openclaw-qr-photos-toolbar")
                 }
             }
         }
@@ -114,7 +125,20 @@ struct OpenClawQRScannerSheet: View {
         .onChange(of: selectedPhoto) { _, item in
             guard let item else { return }
             selectedPhoto = nil
-            Task { await handleSelectedPhoto(item) }
+            qrImage = .photo(item)
+        }
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
+            switch result {
+            case .success(let url): qrImage = .file(url)
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    showToast(OpenClawSetupCodeError.unreadableImage.userMessage)
+                }
+            }
+        }
+        .task(id: qrImage) {
+            guard let qrImage, !finished else { return }
+            await decode(qrImage)
         }
         .onDisappear {
             toastDismissTask?.cancel()
@@ -129,8 +153,7 @@ struct OpenClawQRScannerSheet: View {
             OpenClawDataScannerRepresentable(
                 torchEnabled: $torchEnabled,
                 onSetupLink: { link in
-                    torchEnabled = false
-                    onSetupLink(link)
+                    finish { onSetupLink(link) }
                 },
                 onInvalidPayload: { message in
                     showToast(message)
@@ -204,28 +227,29 @@ struct OpenClawQRScannerSheet: View {
                         .accessibilityLabel(torchEnabled ? "Turn off flashlight" : "Turn on flashlight")
                     }
 
+                    let readingPhoto = isDecodingPhoto
+                    let photoSpacing = dp(6)
                     PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        HStack(spacing: dp(6)) {
-                            if isDecodingPhoto {
+                        HStack(spacing: photoSpacing) {
+                            if readingPhoto {
                                 ProgressView().tint(Color.white).controlSize(.small)
                             } else {
                                 Image(systemName: "photo.on.rectangle")
                             }
                             Text("Photos")
                         }
-                        .font(Font.hq(.subheadline, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, dp(14))
-                        .padding(.vertical, dp(10))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(Color.black.opacity(0.68), in: Capsule())
                     }
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(10))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background(Color.black.opacity(0.68), in: Capsule())
                     .disabled(isDecodingPhoto)
                     .accessibilityLabel("Choose QR code from Photos")
 
                     Button {
-                        torchEnabled = false
-                        onPasteCode()
+                        finish(onPasteCode)
                     } label: {
                         Label("Paste Code", systemImage: "doc.on.clipboard")
                             .font(Font.hq(.subheadline, weight: .semibold))
@@ -301,25 +325,29 @@ struct OpenClawQRScannerSheet: View {
                         .controlSize(.large)
                     }
 
-                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        HStack(spacing: dp(8)) {
-                            if isDecodingPhoto {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "photo.on.rectangle")
-                            }
-                            Text(isDecodingPhoto ? "Scanning Photo…" : "Choose QR from Photos")
-                        }
-                        .font(Font.hq(.headline))
-                        .frame(maxWidth: .infinity)
+                    if isDecodingPhoto { ProgressView("Reading QR code…") }
+                    Button { choosingFile = true } label: {
+                        Label(DeviceWord.isMac ? "Choose Image from Finder" : "Choose Image from Files", systemImage: "folder")
+                            .font(Font.hq(.headline))
+                            .frame(maxWidth: .infinity)
                     }
+                    .hqGlassButtonStyle()
+                    .controlSize(.large)
+                    .disabled(isDecodingPhoto)
+                    .accessibilityIdentifier("openclaw-qr-choose-file")
+
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label("Choose QR from Photos", systemImage: "photo.on.rectangle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .font(Font.hq(.headline))
                     .hqGlassButtonStyle()
                     .controlSize(.large)
                     .disabled(isDecodingPhoto)
                     .accessibilityIdentifier("openclaw-qr-choose-photo")
 
                     Button {
-                        onPasteCode()
+                        finish(onPasteCode)
                     } label: {
                         Label("Paste Setup Code", systemImage: "doc.on.clipboard")
                             .font(Font.hq(.headline))
@@ -347,7 +375,7 @@ struct OpenClawQRScannerSheet: View {
 
     private func evaluateAvailability(requestPermissionIfNeeded: Bool) async {
         #if targetEnvironment(macCatalyst)
-        availability = .unavailable("Choose a screenshot of your /pair qr or openclaw qr code from Photos, or paste the setup code instead.")
+        availability = .unavailable("Choose a screenshot of your OpenClaw QR code from Finder or Photos, or paste the setup code.")
         #else
         guard DataScannerViewController.isSupported else {
             availability = .unavailable("Live camera QR scanning isn’t supported on this device. Choose a QR image from Photos or paste a setup code instead.")
@@ -375,23 +403,39 @@ struct OpenClawQRScannerSheet: View {
         #endif
     }
 
-    private func handleSelectedPhoto(_ item: PhotosPickerItem) async {
-        isDecodingPhoto = true
-        defer { isDecodingPhoto = false }
-        guard let data = try? await item.loadTransferable(type: Data.self) else {
-            showToast(OpenClawSetupCodeError.unreadableImage.userMessage)
-            Haptics.play(.error)
-            return
+    private func finish(_ action: () -> Void) {
+        guard !finished else { return }
+        finished = true
+        torchEnabled = false
+        qrImage = nil
+        action()
+    }
+
+    private func decode(_ source: QRImage) async {
+        let result: Result<OpenClawSetupLink, OpenClawSetupCodeError>
+        switch source {
+        case .photo(let item):
+            let data = try? await item.loadTransferable(type: Data.self)
+            guard !Task.isCancelled else { return }
+            result = await Task.detached(priority: .userInitiated) {
+                data.map(OpenClawSetupCode.decodeImage) ?? .failure(.unreadableImage)
+            }.value
+        case .file(let url):
+            result = await Task.detached(priority: .userInitiated) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                    return Result<OpenClawSetupLink, OpenClawSetupCodeError>.failure(.unreadableImage)
+                }
+                return OpenClawSetupCode.decodeImage(data)
+            }.value
         }
-        let result = await Task.detached(priority: .userInitiated) {
-            OpenClawSetupCode.decodeImage(data)
-        }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !finished, qrImage == source else { return }
+        qrImage = nil
         switch result {
         case .success(let link):
             Haptics.play(.success)
-            torchEnabled = false
-            onSetupLink(link)
+            finish { onSetupLink(link) }
         case .failure(let error):
             showToast(error.userMessage)
             Haptics.play(.error)
@@ -399,6 +443,7 @@ struct OpenClawQRScannerSheet: View {
     }
 
     private func showToast(_ message: String) {
+        HQAnnounce.say(message, priority: .high, coalesce: true)
         toastMessage = message
         toastDismissTask?.cancel()
         toastDismissTask = Task { @MainActor in

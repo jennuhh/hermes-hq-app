@@ -20,8 +20,10 @@ nonisolated struct ComposioKeychain: Sendable {
     var account = "api-key"
 
     private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
-         kSecAttrSynchronizable as String: false]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        KeychainGroups.apply(.app, to: &q)
+        return q
     }
 
     /// 8 to 256 characters of `[A-Za-z0-9_.-]`.

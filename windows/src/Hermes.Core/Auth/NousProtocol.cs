@@ -71,6 +71,22 @@ public static class NousProtocol
     public static bool SameState(string? a, string b) =>
         a != null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
+    /// RFC 9207 issuer check: absent `iss` is accepted for backwards compatibility; when present, it must match the
+    /// gateway's exact scheme, host, port (no userinfo/query/fragment), and either origin or gateway base path.
+    public static bool SameIssuer(string? iss, GatewayAddress gw)
+    {
+        if (string.IsNullOrEmpty(iss)) return true;
+        if (!Uri.TryCreate(iss, UriKind.Absolute, out var parsed)
+            || parsed.UserInfo.Length > 0 || parsed.Query.Length > 0 || parsed.Fragment.Length > 0)
+            return false;
+        if (!string.Equals(parsed.Scheme, gw.Base.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(parsed.IdnHost, gw.Base.IdnHost, StringComparison.OrdinalIgnoreCase)
+            || parsed.Port != gw.Base.Port)
+            return false;
+        var issPath = parsed.AbsolutePath.TrimEnd('/');
+        return issPath.Length == 0 || string.Equals(issPath, gw.BasePath, StringComparison.Ordinal);
+    }
+
     public static Uri AuthorizeUrl(GatewayAddress gw, Pkce p, Uri redirect) => gw.Endpoint("/auth/native/authorize",
     [
         new("provider", "nous"),

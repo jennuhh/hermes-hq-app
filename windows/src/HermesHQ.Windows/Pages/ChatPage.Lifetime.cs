@@ -59,7 +59,7 @@ public sealed partial class ChatPage
             if (AppShutdown.Stopping || !Owns(opening)) return;
             LoadingRing.IsActive = false;
             opening.RaiseTranscriptChanged(); // the first message replaces the empty-chat intro
-            if (Owns(opening) && _stickToEnd) ui.TryEnqueue(DispatcherQueuePriority.Low, () => { if (!AppShutdown.Stopping && Owns(opening)) ScrollToEnd(); });
+            if (Owns(opening) && _stickToEnd) ui.TryEnqueue(DispatcherQueuePriority.Low, () => { if (!AppShutdown.Stopping && Owns(opening) && _stickToEnd) ScrollToEnd(); });
         }
         session.TitleChanged += TitleChanged;
         session.OpenRecovered += Recovered;
@@ -78,6 +78,7 @@ public sealed partial class ChatPage
     {
         GatewayException? refusal = null;
         try { await vm.Session.OpenAsync(); }
+        catch (OperationCanceledException) when (!Owns(opening) || AppShutdown.Stopping) { return; }
         catch (GatewayException x) { refusal = x; } // only the gateway open, not UI callbacks or application exit
 
         if (!Owns(opening)) return;

@@ -108,6 +108,17 @@ extension UIButton {
     }
 }
 
+extension UISlider {
+    /// [mac-idiom] A slider with custom track or thumb styling: under the Mac idiom, AppKit-backed sliders throw
+    /// `_UICatalystUnsupportedMacIdiomBehavior` on `minimumTrackTintColor`, `maximumTrackTintColor`, `thumbTintColor`,
+    /// and custom track/thumb images. Set before customising so the slider uses the iPad style on Mac too. A no-op on
+    /// the iPhone and iPad.
+    @discardableResult func hqPad() -> Self {
+        preferredBehavioralStyle = .pad
+        return self
+    }
+}
+
 extension UIHostingConfiguration {
     /// [mac-idiom] The system's side margins (20 pt) in design points: the Mac idiom draws them at 100 %, where the iPad
     /// idiom's 77 % made them 15.4 pt on the screen, so every hosted card and row stood about 5 pt further in. Set first,

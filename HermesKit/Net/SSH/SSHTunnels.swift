@@ -14,12 +14,17 @@ nonisolated final class SSHTunnels: @unchecked Sendable {
     static let shared = SSHTunnels()
 
     private let lock = NSLock()
+    /// Active tunnel links keyed by each saved tunnel's stable logical `localPort` identifier.
+    /// Every link binds an OS-chosen ephemeral loopback port (`port: 0`) on each launch/rebind and requires `authToken`.
     private var links: [Int: SSHLink] = [:]
     /// Ports of a sign-in in progress: not yet saved, so the saved list must not end them.
     private var pending: Set<Int> = []
     private var observer: (any NSObjectProtocol)?
+    /// Per-launch random secret required on `X-Hermes-Tunnel-Auth` for every local loopback request to this owner.
+    let authToken: String
 
-    init(observesForeground: Bool = true) {
+    init(observesForeground: Bool = true, authToken: String = SSHTunnelAuth.makeToken()) {
+        self.authToken = authToken
         guard observesForeground else { return }
         // Back from the background: iOS may have closed the listener's socket, and the SSH connection is likely dead
         // without knowing it. Listen again and let the next request dial afresh.
@@ -41,18 +46,21 @@ nonisolated final class SSHTunnels: @unchecked Sendable {
                 links[port] = nil
             }
             for (port, tunnel) in wanted where !pending.contains(port) {
-                if let link = links[port], link.tunnel == tunnel { continue }
+                if let link = links[port], link.tunnel == tunnel {
+                    if link.boundPort == nil { start.append(link) }
+                    continue
+                }
                 if let old = links[port] { stop.append(old) }
-                let link = SSHLink(tunnel: tunnel)
+                let link = SSHLink(tunnel: tunnel, bindPort: 0, authToken: authToken)
                 links[port] = link
                 start.append(link)
             }
         }
-        // Old ones first: a replaced tunnel's port must be free before its successor binds it.
+        // Old ones first: a replaced tunnel must end cleanly before its successor starts.
         for link in stop { try? link.stop().wait() }
         for link in start {
             do { try link.listen().wait() }
-            catch { AppLog.note("ssh", "tunnel could not listen on its saved port") }
+            catch { AppLog.note("ssh", "tunnel could not listen on an ephemeral loopback port; requests will fail closed") }
         }
         if !start.isEmpty || !stop.isEmpty { AppLog.note("ssh", "tunnels: \(start.count) started, \(stop.count) ended") }
     }
@@ -62,16 +70,80 @@ nonisolated final class SSHTunnels: @unchecked Sendable {
         let all = lock.withLock { Array(links.values) }
         for link in all {
             link.drop()
-            link.listen().whenFailure { _ in AppLog.note("ssh", "tunnel could not listen again after the return") }
+            link.listen().whenFailure { _ in AppLog.note("ssh", "tunnel could not listen again after the return; requests will fail closed") }
         }
     }
 
-    /// A free port on this device's loopback for a new tunnel, none of `taken` (the saved tunnels' ports, whether
-    /// they are listening right now or not). nil when the whole range is busy.
+    /// Live listener ownership lookup for a saved SSH tunnel's logical `localPort`.
+    /// Returns `(boundPort, authToken)` ONLY while this process actively owns a bound listener for that tunnel.
+    func liveEndpoint(forSavedPort savedLocalPort: Int) -> (port: Int, token: String)? {
+        lock.withLock {
+            guard let link = links[savedLocalPort], let port = link.boundPort else { return nil }
+            return (port, link.authToken)
+        }
+    }
+
+    /// True only when this process currently owns an active bound loopback listener for `savedLocalPort`.
+    func isOwned(savedLocalPort: Int) -> Bool { liveEndpoint(forSavedPort: savedLocalPort) != nil }
+
+    /// The live OS-assigned ephemeral loopback port currently bound for `savedLocalPort`, or `nil` if not listening.
+    func boundPort(forSavedPort savedLocalPort: Int) -> Int? { liveEndpoint(forSavedPort: savedLocalPort)?.port }
+
+    /// All live OS-assigned ephemeral loopback ports currently bound by this manager.
+    var activeBoundPorts: Set<Int> {
+        lock.withLock { Set(links.values.compactMap(\.boundPort)) }
+    }
+
+    /// Limit a development preview to this saved gateway's established SSH transport. Never transfer an
+    /// in-flight request to a new account if the same logical port is reassigned while binding.
+    func openPreview(_ target: SSHPreviewTarget, forSavedPort savedPort: Int, idleSeconds: Int) async throws -> SSHPreviewForward {
+        func owner() -> SSHLink? { lock.withLock { pending.contains(savedPort) ? nil : links[savedPort] } }
+        guard let link = owner() else { throw SSHFailure.unreachable }
+        let forward = try await link.openPreview(target, idleSeconds: idleSeconds)
+        guard owner() === link, !Task.isCancelled else {
+            forward.close()
+            throw SSHFailure.unreachable
+        }
+        return forward
+    }
+
+    /// Verifies this process actively owns the tunnel for `savedLocalPort`, rewrites the loopback request URL onto the
+    /// live OS-chosen ephemeral port, and attaches the per-launch `X-Hermes-Tunnel-Auth` secret header.
+    /// Fails closed with `.ssh(.portBusy)` whenever the listener is missing, unbound, or the URL targets anything else.
+    func authorizeRequest(_ request: URLRequest, forSavedPort savedLocalPort: Int) throws(GatewayFailure) -> URLRequest {
+        guard let endpoint = liveEndpoint(forSavedPort: savedLocalPort) else {
+            throw .ssh(.portBusy)
+        }
+        guard let url = request.url,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "ws",
+              url.host?.lowercased() == "127.0.0.1",
+              url.user == nil, url.password == nil,
+              url.port == savedLocalPort || url.port == endpoint.port
+        else {
+            throw .ssh(.portBusy)
+        }
+        var updated = request
+        if url.port != endpoint.port {
+            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                throw .invalidURL
+            }
+            parts.port = endpoint.port
+            guard let rewritten = parts.url else { throw .invalidURL }
+            updated.url = rewritten
+        }
+        updated.setValue(endpoint.token, forHTTPHeaderField: SSHTunnelAuth.headerName)
+        return updated
+    }
+
+    /// Allocates an unused logical port identifier for a newly saved SSH tunnel (avoiding `taken` and any live slots).
+    /// Listeners always bind an OS-chosen ephemeral port (`port: 0`) at runtime; this value only anchors the stable
+    /// saved account identity across launches.
     func freeLocalPort(avoiding taken: Set<Int>) -> Int? {
-        let busy = lock.withLock { Set(links.keys).union(pending) }.union(taken)
-        for port in SSHTunnel.firstLocalPort..<(SSHTunnel.firstLocalPort + SSHTunnel.localPortCount) where !busy.contains(port) {
-            if Self.canBind(port) { return port }
+        let busy = lock.withLock { Set(links.keys).union(pending).union(links.values.compactMap(\.boundPort)) }.union(taken)
+        let candidates = Array(SSHTunnel.firstLocalPort..<(SSHTunnel.firstLocalPort + SSHTunnel.localPortCount))
+        for port in candidates.shuffled() where !busy.contains(port) {
+            return port
         }
         return nil
     }
@@ -110,7 +182,7 @@ nonisolated final class SSHTunnels: @unchecked Sendable {
             pending.insert(tunnel.localPort)
             let old = links[tunnel.localPort]
             if let old, old.tunnel == tunnel { return (old, nil) }
-            let link = SSHLink(tunnel: tunnel)
+            let link = SSHLink(tunnel: tunnel, bindPort: 0, authToken: authToken)
             links[tunnel.localPort] = link
             return (link, old)
         }
@@ -157,14 +229,20 @@ nonisolated struct SSHIdentity: Sendable {
     let service: String
     static let app = SSHIdentity(service: AppIdentity.current.keychainService)
     static let account = "ssh-key"
+    private static let keyLock = NSLock()
 
     private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: Self.account]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: Self.account, kSecAttrSynchronizable as String: false]
+        KeychainGroups.apply(.app, to: &q)
+        return q
     }
 
     /// The saved key, or a new one saved now. nil only when the Keychain can't be read or written (the phone is
     /// locked before its first unlock).
     func key() -> Data? {
+        Self.keyLock.lock()
+        defer { Self.keyLock.unlock() }
         var read = query
         read[kSecReturnData as String] = true
         read[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -179,5 +257,9 @@ nonisolated struct SSHIdentity: Sendable {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess ? made : nil
     }
 
-    func remove() { SecItemDelete(query as CFDictionary) }
+    func remove() {
+        Self.keyLock.lock()
+        defer { Self.keyLock.unlock() }
+        SecItemDelete(query as CFDictionary)
+    }
 }

@@ -4,12 +4,16 @@
 import SwiftUI
 
 nonisolated struct PhoneSetupCheck: Equatable, Sendable {
+    static let optimizationNotice = "This updates speech recognition, interruptions, noise suppression, timing and recording on the samplehost assistant everywhere it’s used. Your greeting and voice stay the same."
+
     nonisolated enum State: String, Equatable, Sendable { case pass, fail, warn, unknown }
     nonisolated struct Row: Identifiable, Equatable, Sendable {
         let id: String
         let state: State
         let sentence: String
         var fix: String? = nil
+        var relink = false
+        var enableTelephony = false
     }
 
     /// What the reads answered. `nil`: not read (an earlier read failed); a failure: couldn't check.
@@ -38,24 +42,28 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
         switch reads.numbers {
         case .success?: rows.append(Row(id: "key", state: .pass, sentence: "Your samplehost key works."))
         case .failure(.badKey)?: rows.append(Row(id: "key", state: .fail, sentence: "samplehost didn't accept your key.",
-                                                 fix: "Make a new API key in the samplehost portal, then Disconnect and connect again."))
+                                                 fix: "Use Replace API Key in Phone Calls settings. Your local history will stay on this device."))
+        case .failure(.forbidden)?: rows.append(Row(id: "key", state: .fail, sentence: "This key can’t read your samplehost numbers.",
+                                                    fix: "Check the key’s permissions in the samplehost portal."))
         default: rows.append(Row(id: "key", state: .unknown, sentence: "Your samplehost key: " + couldNotCheck))
         }
         // The From number.
+        var numberCountry: String?
         if case .success(let numbers)? = reads.numbers {
             if let number = numbers.first(where: { $0.phone_number == from }) {
+                numberCountry = number.country
                 if number.status != nil && number.status != "active" {
                     rows.append(Row(id: "number", state: .fail, sentence: "\(from) isn't active (\(number.status ?? "")).",
                                     fix: "Wait until samplehost shows it as active, or choose another number."))
                 } else if number.connection_id != setup.connectionID {
                     rows.append(Row(id: "number", state: .fail, sentence: "\(from) isn't on the voice connection you chose.",
-                                    fix: "In the samplehost portal, put the number on that connection, or choose its own connection here."))
+                                    fix: "Link the number below or choose its existing connection in Phone Calls settings.", relink: true))
                 } else {
                     rows.append(Row(id: "number", state: .pass, sentence: "\(from) is active and on your voice connection."))
                 }
             } else {
                 rows.append(Row(id: "number", state: .fail, sentence: "\(from.isEmpty ? "No From number" : from) isn't on this samplehost account.",
-                                fix: "Choose one of your samplehost numbers above."))
+                                fix: "Choose an active number in Phone Calls settings."))
             }
         } else {
             rows.append(Row(id: "number", state: .unknown, sentence: "Your From number: " + couldNotCheck))
@@ -86,21 +94,26 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
         }
         switch reads.profile {
         case .success(let profile)?:
-            if profile.enabled == false {
+            if profile.enabled == nil {
+                rows.append(Row(id: "profile", state: .unknown, sentence: "The outbound voice profile: " + couldNotCheck))
+            } else if profile.enabled == false {
                 rows.append(Row(id: "profile", state: .fail, sentence: "The outbound voice profile is turned off.",
                                 fix: "Turn it on in the samplehost portal (Voice › Outbound Voice Profiles)."))
             } else {
                 rows.append(Row(id: "profile", state: .pass, sentence: "The outbound voice profile is on."))
             }
             let allowed = (profile.whitelisted_destinations ?? []).map { $0.uppercased() }
-            if let country = country(of: from), !allowed.isEmpty {
+            if let country = numberCountry ?? country(of: from), !allowed.isEmpty {
                 rows.append(allowed.contains(country)
                     ? Row(id: "country", state: .pass, sentence: "The profile allows calls to \(country).")
-                    : Row(id: "country", state: .fail, sentence: "The profile doesn't allow calls to \(country).",
+                    : Row(id: "country", state: .warn, sentence: "This profile doesn’t allow calls to \(country). Other destinations may work.",
                           fix: "Add \(country) to the profile's allowed destinations in the samplehost portal."))
             } else {
                 rows.append(Row(id: "country", state: .unknown, sentence: "Allowed countries: " + couldNotCheck))
             }
+        case .failure(let error)? where error.isNotFound:
+            rows.append(Row(id: "profile", state: .fail, sentence: "The outbound voice profile no longer exists.",
+                            fix: "Fix the voice connection or select a profile in the samplehost portal."))
         case .failure?:
             rows.append(Row(id: "profile", state: .unknown, sentence: "The outbound voice profile: " + couldNotCheck))
         case nil:
@@ -111,11 +124,11 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
         // The assistant.
         switch reads.assistant {
         case .success(let assistant)?:
-            if assistant.enabledFeatures.contains("telephony") {
+            if assistant.enabledFeatures.contains("telephony"), assistant.telephony != nil {
                 rows.append(Row(id: "assistant", state: .pass, sentence: "\(assistant.name ?? "The assistant") exists and has telephony on."))
             } else {
-                rows.append(Row(id: "assistant", state: .fail, sentence: "\(assistant.name ?? "The assistant") doesn't have telephony on.",
-                                fix: "Turn on telephony for it in the samplehost portal (AI Assistants)."))
+                rows.append(Row(id: "assistant", state: .fail, sentence: "\(assistant.name ?? "The assistant") isn’t configured for phone calls.",
+                                fix: "Optimize this assistant below or turn on telephony in samplehost.", enableTelephony: true))
             }
             if (assistant.model ?? "").lowercased().contains("gpt-live") {
                 rows.append(Row(id: "model", state: .warn, sentence: "Its model is a GPT Live model: answers to its questions may not reach it.",
@@ -126,8 +139,8 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
             if let recording = assistant.recordingOn {
                 rows.append(recording == setup.records
                     ? Row(id: "recording", state: .pass, sentence: recording ? "Recording is on, as set here." : "Recording is off, as set here.")
-                    : Row(id: "recording", state: .fail, sentence: "Recording is \(recording ? "on" : "off") on the assistant but \(setup.records ? "on" : "off") here.",
-                          fix: "\(DeviceWord.Tap) Save. The next call also sets it."))
+                    : Row(id: "recording", state: .fail, sentence: "samplehost recording is \(recording ? "on" : "off"). You chose \(setup.records ? "on" : "off") here.",
+                          fix: "Sync recording below or try again before your next call."))
             } else {
                 rows.append(Row(id: "recording", state: .unknown, sentence: "Recording: " + couldNotCheck))
             }
@@ -139,7 +152,7 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
             }
         case .failure(let err)? where err.isNotFound:
             rows.append(Row(id: "assistant", state: .fail, sentence: "The chosen assistant isn't on this samplehost account.",
-                            fix: "Choose another assistant above."))
+                            fix: "Choose another assistant in Phone Calls settings."))
         default:
             rows.append(Row(id: "assistant", state: .unknown, sentence: "Your assistant: " + couldNotCheck))
         }
@@ -150,8 +163,8 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
             if let amount = balance.amount, amount > 1 {
                 rows.append(Row(id: "balance", state: .pass, sentence: "Your balance is \(shown)."))
             } else if balance.amount != nil {
-                rows.append(Row(id: "balance", state: .fail, sentence: "Your balance is \(shown), too low to call.",
-                                fix: "Add funds in the samplehost portal (Billing)."))
+                rows.append(Row(id: "balance", state: .warn, sentence: "Your balance is \(shown).",
+                                fix: "Check available credit and rates for your destination before dialing."))
             } else {
                 rows.append(Row(id: "balance", state: .unknown, sentence: "Your balance: " + couldNotCheck))
             }
@@ -161,23 +174,29 @@ nonisolated struct PhoneSetupCheck: Equatable, Sendable {
         return rows
     }
 
-    /// Runs the reads one after another (wire fact 11).
-    @MainActor static func read(_ api: samplehostAPI, setup: PhoneSetup) async -> Reads {
-        func typed<T>(_ result: Result<T, Error>) -> Result<T, samplehostError> {
-            result.mapError { ($0 as? samplehostError) ?? .network }
-        }
+    /// Independent checks run together. A profile depends only on its connection.
+    private static func readValue<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, samplehostError> {
+        do { return .success(try await work()) }
+        catch { return .failure((error as? samplehostError) ?? .network) }
+    }
+
+    static func read(_ api: samplehostAPI, setup: PhoneSetup) async -> Reads {
+        async let numbers = readValue { try await api.allPhoneNumbers() }
+        async let balance = readValue { try await api.balance() }
+        async let assistant: Result<samplehostAssistantDetail, samplehostError>? = {
+            guard let id = setup.assistantID, !id.isEmpty else { return nil }
+            return await readValue { try await api.assistant(id: id) }
+        }()
         var reads = Reads()
-        reads.numbers = typed(await Result.of { try await api.allPhoneNumbers() })
         if let connection = setup.connectionID, !connection.isEmpty {
-            reads.app = typed(await Result.of { try await api.callControlApp(id: connection) })
+            reads.app = await readValue { try await api.callControlApp(id: connection) }
             if case .success(let app)? = reads.app, let profile = app.outbound?.outbound_voice_profile_id, !profile.isEmpty {
-                reads.profile = typed(await Result.of { try await api.voiceProfile(id: profile) })
+                reads.profile = await readValue { try await api.voiceProfile(id: profile) }
             }
         }
-        if let assistant = setup.assistantID, !assistant.isEmpty {
-            reads.assistant = typed(await Result.of { try await api.assistant(id: assistant) })
-        }
-        reads.balance = typed(await Result.of { try await api.balance() })
+        reads.numbers = await numbers
+        reads.assistant = await assistant
+        reads.balance = await balance
         return reads
     }
 }
@@ -187,15 +206,27 @@ struct PhoneSetupCheckView: View {
     @State private var rows: [PhoneSetupCheck.Row] = []
     @State private var loadedNumbers: [samplehostNumber] = []
     @State private var running = false
-    @State private var optimizing = false
-    @State private var fixingConnection = false
-    @State private var optimizeError: String?
+    @State private var actionError: String?
+    @State private var confirmation: Repair?
+    @State private var checked: PhoneSetup?
+    var onChange: () -> Void = {}
 
-    private var canOptimize: Bool { rows.contains { $0.id == "voice" && $0.state == .warn } }
+    private enum Repair: String, Identifiable {
+        case connection = "Fix Voice Connection"
+        case link = "Link Number"
+        case optimize = "Optimize Assistant for Calls"
+        case recording = "Sync Recording"
+        var id: String { rawValue }
+    }
+
+    private var controller: PhoneCallController { .shared(for: accountID) }
+    private var canOptimize: Bool { rows.contains { ($0.id == "voice" && $0.state == .warn) || $0.enableTelephony } }
     private var canFixConnection: Bool {
         rows.contains { ($0.id == "connection" || $0.id == "profile") && $0.state == .fail }
-            || rows.contains { $0.id == "number" && $0.state == .fail && $0.sentence.contains("voice connection") }
     }
+    private var needsLink: Bool { rows.contains(where: \.relink) }
+    private var targetNumber: samplehostNumber? { loadedNumbers.first { $0.phone_number == checked?.fromNumber && ($0.status == nil || $0.status == "active") } }
+    private var busy: Bool { running || controller.changingSetup }
 
     var body: some View {
         Form {
@@ -216,24 +247,21 @@ struct PhoneSetupCheckView: View {
             } footer: {
                 Text("HQ reads these from samplehost with your key. Checking changes nothing.")
             }
-            if let optimizeError {
-                Section { Text(optimizeError).foregroundStyle(Color.hqRed) }
+            if let actionError {
+                Section { Text(actionError).foregroundStyle(Color.hqRed) }
             }
             Section {
-                if canFixConnection {
-                    Button(fixingConnection ? "Fixing Voice Connection…" : "Fix Voice Connection") {
-                        Task { await fixConnection() }
-                    }
-                    .disabled(running || optimizing || fixingConnection)
-                    .accessibilityIdentifier("phone.check.fix-connection")
+                if canFixConnection, targetNumber != nil {
+                    repairButton(.connection, id: "fix-connection")
+                } else if needsLink, rows.contains(where: { $0.id == "connection" && $0.state == .pass }) {
+                    repairButton(.link, id: "link")
                 }
-                if canOptimize {
-                    Button(optimizing ? "Optimizing…" : "Optimize Assistant for Calls") { Task { await optimize() } }
-                        .disabled(running || optimizing || fixingConnection)
-                        .accessibilityIdentifier("phone.check.optimize")
+                if canOptimize { repairButton(.optimize, id: "optimize") }
+                if rows.contains(where: { $0.id == "recording" && $0.state == .fail }) {
+                    repairButton(.recording, id: "recording")
                 }
                 Button(running ? "Checking…" : "Check Again") { Task { await run() } }
-                    .disabled(running || optimizing || fixingConnection)
+                    .disabled(busy)
                     .accessibilityIdentifier("phone.check.again")
                 NavigationLink("Setup & how to use guide") {
                     PhoneGuideView().navigationTitle("Setup & how to use")
@@ -243,45 +271,67 @@ struct PhoneSetupCheckView: View {
         }
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .task { await run() }
+        .alert(item: $confirmation) { action in
+            let message: String
+            switch action {
+            case .connection: message = "HQ may update or create a Voice API application and outbound profile. Linking the number can change incoming call routing."
+            case .link: message = "This moves \(phoneShown(checked?.fromNumber ?? "")) to the saved voice connection and can change incoming call routing."
+            case .optimize: message = PhoneSetupCheck.optimizationNotice
+            case .recording: message = "\(checked?.records == true ? "Enable" : "Disable") recording for this samplehost assistant everywhere it’s used?"
+            }
+            return Alert(title: Text(action.rawValue), message: Text(message),
+                         primaryButton: .default(Text(action.rawValue)) { Task { await repair(action) } },
+                         secondaryButton: .cancel())
+        }
     }
 
-    private func fixConnection() async {
-        guard !fixingConnection, var setup = PhoneKeyStore.app.load(for: accountID) else { return }
-        fixingConnection = true; optimizeError = nil
-        defer { fixingConnection = false }
-        let targetNumber = loadedNumbers.first { $0.phone_number == setup.fromNumber }
-        let api = samplehostAPI(key: setup.apiKey)
-        let repaired = await Result.of {
-            try await api.repairVoiceConnection(connectionID: setup.connectionID, for: targetNumber)
-        }
-        switch repaired {
-        case .success(let updated):
-            setup.connectionID = updated.connectionID
-            try? PhoneKeyStore.app.save(setup, for: accountID)
+    private func repairButton(_ action: Repair, id: String) -> some View {
+        Button(action.rawValue) { confirmation = action }
+            .disabled(busy || controller.hasActiveCall)
+            .accessibilityIdentifier("phone.check." + id)
+    }
+
+    private func repair(_ action: Repair) async {
+        guard !busy, let checked, let assistant = checked.assistantID else { return }
+        actionError = nil
+        let api = controller.makeAPI(checked.apiKey)
+        do {
+            try await controller.changeSetup(from: checked) {
+                switch action {
+                case .connection:
+                    guard let targetNumber else { return }
+                    let updated = try await api.repairVoiceConnection(connectionID: checked.connectionID, for: targetNumber)
+                    var next = checked
+                    next.connectionID = updated.connectionID
+                    try controller.saveSetup(next, replacing: checked)
+                case .link:
+                    guard let targetNumber, let id = checked.connectionID else { return }
+                    _ = try await api.assignNumberConnection(targetNumber, connectionID: id)
+                case .optimize:
+                    try await api.optimizeAssistant(id: assistant, recording: checked.records)
+                case .recording:
+                    try await api.prepareAssistantForCall(assistantID: assistant, recording: checked.records)
+                }
+            }
+            onChange()
             await run()
-        case .failure(let error):
-            optimizeError = phoneMessage(error)
-        }
-    }
-
-    private func optimize() async {
-        guard !optimizing, let setup = PhoneKeyStore.app.load(for: accountID), let assistantID = setup.assistantID else { return }
-        optimizing = true; optimizeError = nil
-        defer { optimizing = false }
-        let updated = await Result.of { try await samplehostAPI(key: setup.apiKey).optimizeAssistant(id: assistantID, recording: setup.records) }
-        switch updated {
-        case .success: await run()
-        case .failure(let error): optimizeError = phoneMessage(error)
-        }
+        } catch { actionError = phoneMessage(error) }
     }
 
     private func run() async {
-        guard !running, let setup = PhoneKeyStore.app.load(for: accountID) else { return }
+        guard !busy, let setup = controller.setup else { return }
         running = true
+        actionError = nil
         defer { running = false }
-        let reads = await PhoneSetupCheck.read(samplehostAPI(key: setup.apiKey), setup: setup)
-        if case .success(let nums)? = reads.numbers { loadedNumbers = nums }
+        let reads = await PhoneSetupCheck.read(controller.makeAPI(setup.apiKey), setup: setup)
+        guard !Task.isCancelled, controller.setup == setup else { return }
+        checked = setup
+        if case .success(let nums)? = reads.numbers { loadedNumbers = nums } else { loadedNumbers = [] }
         rows = PhoneSetupCheck.rows(setup: setup, reads: reads)
+        let blocking = rows.filter { ["key", "number", "connection", "profile", "assistant"].contains($0.id) }
+        if blocking.contains(where: { $0.state == .fail }) || (blocking.count == 5 && blocking.allSatisfy({ $0.state == .pass })) {
+            controller.noteSetupProblem(blocking.contains { $0.state == .fail }, for: setup)
+        }
         AppLog.note("phone", "setup checked: \(rows.filter { $0.state == .fail }.count) to fix")
     }
 

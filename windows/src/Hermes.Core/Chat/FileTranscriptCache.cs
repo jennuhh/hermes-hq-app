@@ -14,6 +14,39 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
 {
     private const int KeepMessages = 40, MaxEntryBytes = 256 * 1024, MaxEntries = 64;
     private readonly object _lock = new();
+    private readonly Dictionary<(string Account, string Profile, string Id), IReadOnlyList<ChatMessage>> _pending = [];
+    private Timer? _writer;
+    private readonly object _queueGate = new();
+    private Dictionary<string, long>? _access;
+    private long _lastAccess;
+    private long MarkUsed() => _lastAccess = Math.Max(DateTime.UtcNow.Ticks, _lastAccess + 1);
+
+    public void ScheduleWrite(string account, string profile, string id, IReadOnlyList<ChatMessage> messages)
+    {
+        lock (_queueGate)
+        {
+            _pending[(account, profile, id)] = messages;
+            if (_writer == null)
+                _writer = new Timer(_ => Flush(), null, 100, Timeout.Infinite);
+        }
+    }
+
+    public void Flush()
+    {
+        lock (_lock)
+        {
+            // Detach the batch quickly so a UI enqueue never waits for serialization or disk I/O.
+            Dictionary<(string Account, string Profile, string Id), IReadOnlyList<ChatMessage>> batch;
+            lock (_queueGate)
+            {
+                _writer?.Dispose();
+                _writer = null;
+                batch = new(_pending);
+                _pending.Clear();
+            }
+            foreach (var (key, messages) in batch) WriteNow(key.Account, key.Profile, key.Id, messages);
+        }
+    }
 
     private sealed record Dto(
         string Id,
@@ -33,8 +66,13 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         {
             lock (_lock)
             {
+                lock (_queueGate)
+                    if (_pending.TryGetValue((account, profile, storedId), out var queued))
+                        return queued.Where(m => !m.Id.StartsWith("local-")).TakeLast(KeepMessages).ToArray();
                 if (!File.Exists(path)) return null;
-                File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+                var touched = DateTime.UtcNow;
+                File.SetLastWriteTimeUtc(path, touched);
+                if (_access != null) _access[Path.GetFullPath(path)] = MarkUsed();
                 var dtos = JsonSerializer.Deserialize<List<Dto>>(File.ReadAllBytes(path));
                 return dtos?.Select(FromDto).ToList();
             }
@@ -43,6 +81,15 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
     }
 
     public void Write(string account, string profile, string storedId, IReadOnlyList<ChatMessage> messages)
+    {
+        lock (_lock)
+        {
+            lock (_queueGate) _pending.Remove((account, profile, storedId));
+            WriteNow(account, profile, storedId, messages);
+        }
+    }
+
+    private void WriteNow(string account, string profile, string storedId, IReadOnlyList<ChatMessage> messages)
     {
         var stored = messages.Where(m => !m.Id.StartsWith("local-")).TakeLast(KeepMessages).Select(ToDto).ToList();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(stored);
@@ -55,21 +102,27 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         var path = PathFor(account, profile, storedId);
         try
         {
-            lock (_lock)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                var tmp = path + ".tmp";
-                File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, path, overwrite: true);
-                Trim();
-            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, path, overwrite: true);
+            Trim(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public void Purge(string account)
     {
-        try { lock (_lock) Directory.Delete(Path.Combine(root, AccountDir(account)), recursive: true); }
+        try
+        {
+            lock (_lock)
+            {
+                lock (_queueGate)
+                    foreach (var key in _pending.Keys.Where(k => k.Account == account).ToArray()) _pending.Remove(key);
+                _access = null;
+                Directory.Delete(Path.Combine(root, AccountDir(account)), recursive: true);
+            }
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
@@ -83,6 +136,8 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         {
             lock (_lock)
             {
+                Flush();
+                _access = null;
                 if (!Directory.Exists(root)) return;
                 foreach (var accountDir in Directory.EnumerateDirectories(root))
                     RenameProfileInAccountDir(accountDir, fromSafe, toSafe);
@@ -100,7 +155,11 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         try
         {
             lock (_lock)
+            {
+                Flush();
+                _access = null;
                 RenameProfileInAccountDir(Path.Combine(root, AccountDir(account)), fromSafe, toSafe);
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
@@ -125,11 +184,24 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private void Trim()
+    // Only the first write after startup, purge or rename needs a directory walk.
+    private void Trim(string path)
     {
-        var files = new DirectoryInfo(root).EnumerateFiles("*.json", SearchOption.AllDirectories)
-            .OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-        foreach (var f in files.Skip(MaxEntries)) f.Delete();
+        if (_access == null)
+        {
+            var index = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in new DirectoryInfo(root).EnumerateFiles("*.json", SearchOption.AllDirectories))
+                index[file.FullName] = file.LastWriteTimeUtc.Ticks;
+            _access = index;
+        }
+        path = Path.GetFullPath(path);
+        _access[path] = MarkUsed();
+        while (_access.Count > MaxEntries)
+        {
+            var oldest = _access.Where(entry => entry.Key != path).MinBy(entry => entry.Value).Key;
+            File.Delete(oldest);
+            _access.Remove(oldest);
+        }
     }
 
     private string PathFor(string account, string profile, string storedId) =>

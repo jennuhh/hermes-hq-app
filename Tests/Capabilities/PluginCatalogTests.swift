@@ -114,6 +114,26 @@ import Testing
         #expect(PluginCatalogEntry.search(list, "  ").count == list.count)
     }
 
+    @MainActor @Test func installedPluginSearchUsesTheDisplayedNameAndKeepsTheOriginalRows() throws {
+        let services = CapabilitiesFakeServices(CapabilitiesStore(client: BotsFakeGatewayClient()))
+        let model = CapabilitiesModel(services: services, profile: "ivy", tab: .plugins)
+        let clipper = try #require(PluginInfo.read(["name": "web-clipper", "key": "catalog:web-clipper",
+                                                   "description": "Save café menus.", "catalog_name": "page-saver"]))
+        let notes = try #require(PluginInfo.read(["name": "notes", "description": "Save notes.", "status": "enabled"]))
+        model.plugins = [clipper, notes]
+
+        for query in ["Web Clipper", "web-clipper", "  CAFE   clip  ", "page-saver"] {
+            model.query = query
+            #expect(model.shownPlugins == [clipper], "\(query)")
+        }
+        model.query = "clip notes"
+        #expect(model.shownPlugins.isEmpty)
+        for query in ["save", " \n ", ""] {
+            model.query = query
+            #expect(model.shownPlugins == [clipper, notes])
+        }
+    }
+
     @Test func picksSpreadAcrossKinds() throws {
         let list = try entries()
         let memories = (0..<4).map { i in var e = list[0]; e.name = "memory-\(i)"; return e }

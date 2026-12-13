@@ -33,7 +33,9 @@ import SwiftUI
     }
 }
 
-/// The exact Capabilities control, above the selected bot's page on every platform.
+/// Scopes a Models or Advanced settings page to the selected bot; the page renders `SettingsBotSection(router:)`
+/// inline as its first List section so it scrolls naturally with the form (just like Capabilities) instead of
+/// floating over scrolled rows.
 struct SettingsBotPage<Content: View>: View {
     let router: SettingsRouter
     let content: (SettingsRouter, GatewayConfigStore) -> Content
@@ -51,20 +53,24 @@ struct SettingsBotPage<Content: View>: View {
             let scoped = router.copy(botSettingsOverride: scope)
             content(scoped, store)
                 .id(scope.profile)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    List {
-                        Section {
-                            MoreBotPicker(bots: router.services.bots, selection: Binding(get: { scope.profile }, set: {
-                                Haptics.play(.selection)
-                                scope.select($0)
-                            }), identifier: "settings.bot")
-                        }
-                    }
-                    .settingsList().hqMacSettingsRows()
-                    .scrollDisabled(true)
-                    .frame(height: DeviceWord.isMac ? dp(84) : dp(92))
-                }
                 .onDisappear { store.flush() }
+        }
+    }
+}
+
+/// Inline top List section for the selected bot when wrapped by `SettingsBotPage`; renders nothing when opened
+/// directly for a specific bot (e.g. Bot Info › Brain or More › Bot Profiles).
+struct SettingsBotSection: View {
+    let router: SettingsRouter
+
+    var body: some View {
+        if let scope = router.botSettingsOverride {
+            Section {
+                MoreBotPicker(bots: router.services.bots, selection: Binding(get: { scope.profile }, set: {
+                    Haptics.play(.selection)
+                    scope.select($0)
+                }), identifier: "settings.bot")
+            }
         }
     }
 }

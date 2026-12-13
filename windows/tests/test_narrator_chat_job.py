@@ -21,7 +21,7 @@ MAC_1240 = '784f6c222cf04b5b09e631ea3b467a48d21ad556'
 MAC_1245 = '484cd6acf574259345242ef5c4e61a74a13ca8ce'
 SUBJECT = 'Proof: narrator-chat-only'
 MESSAGE = SUBJECT + '\n\nFrom feat/windows at abcdef012.'
-UPLOAD = 'actions/upload-artifact@v4'
+UPLOAD = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02'
 
 
 def wire_trace():
@@ -88,7 +88,10 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(self.job['timeout-minutes'], 20)
         self.assertEqual(self.job['defaults'], {'run': {'shell': 'pwsh', 'working-directory': 'windows'}})
         self.assertEqual([s.get('uses') for s in self.steps], [
-            'actions/checkout@v4', 'actions/setup-dotnet@v4', 'actions/setup-python@v5', None, None, None, None, UPLOAD])
+            'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+            'actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9',
+            'actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065',
+            None, None, None, None, UPLOAD])
         self.assertEqual(self.steps[0]['with'], {'ref': '${{ github.sha }}', 'persist-credentials': False})
         build = self.doc['jobs']['build']
         self.assertNotIn('needs', build)

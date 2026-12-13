@@ -51,7 +51,7 @@ import Foundation
 
     private func save(_ entries: [String: Entry], _ account: GatewayAccount) {
         accounts[RosterDisk.accountKey(account)] = entries
-        PagesCache.write(entries, to: url(account))
+        PagesCache.write(entries, to: url(account), coalescing: true)
     }
 
     /// The bot's list if it was read within `keep` (a time ahead of the clock counts as stale).

@@ -4,9 +4,8 @@
 //   1. The face flies from Hermes is here up into the chat's header (`ArrivalFlight`), so it never leaves the screen.
 //   2. Their own Hermes writes the first message, live: the app asks it to with a turn that shows no bubble
 //      (`LiveChatSession.sendHidden`, the gateway's own `prompt.submit … display_kind: "hidden"`; no add-on needed).
-//   3. Once it has, one card above the message bar offers pings (the app's own notification-permission road,
-//      `AppModel.requestPermission`), only while iOS has never been asked.
-//   4. Then three starter questions, which go out as a typed message would.
+//   3. Starters are available immediately. A completed greeting may add a permission card
+//      above them while the chat is untouched; only its explicit button requests permission.
 //
 // Only where the first run is drawn (`FirstRunArrival`), once per arrival. Nothing here runs with the switch off.
 
@@ -14,27 +13,21 @@ import UIKit
 import UserNotifications
 
 @MainActor final class ArrivalFirstWords {
-    nonisolated enum Step: Equatable, Sendable { case greeting, ping, starters, done }
+    nonisolated enum Step: Equatable, Sendable { case ping, starters, done }
 
-    /// How long the rest waits for the greeting (a slow model, a dropped link): then it carries on without it.
-    nonisolated static let greetingWait: TimeInterval = 25
-
-    /// What follows the greeting, or nil while it is still awaited (its turn was seen running and hasn't ended): the
-    /// pings card while iOS has never been asked, else the starters. A greeting that never started, or never ends,
-    /// holds the rest up no longer than `greetingWait`.
-    nonisolated static func afterGreeting(ran: Bool, running: Bool, waited: TimeInterval, canAsk: Bool) -> Step? {
-        guard (ran && !running) || waited >= greetingWait else { return nil }
-        return canAsk ? .ping : .starters
+    nonisolated static func presentation(replied: Bool, running: Bool, engaged: Bool, canAsk: Bool) -> Step {
+        if engaged { return .done }
+        return replied && !running && canAsk ? .ping : .starters
     }
 
     private weak var chat: ChatViewController?
-    private(set) var step = Step.greeting
-    private var begun = Date()
-    /// The greeting's turn was seen running (it ends when the reply is whole).
-    private var ran = false
+    private(set) var step = Step.starters
     private var canAsk = false
     private var asking = false
-    private var timer: Task<Void, Never>?
+    private var initialAssistant: String?
+    private var initialUser: String?
+    private var editingObserver: NSObjectProtocol?
+    private let cards = UIStackView()
     private let ping = ChatNoticeCard(identifier: "chat.firstRun.ping")
 
     private init(chat: ChatViewController) { self.chat = chat }
@@ -57,40 +50,48 @@ import UserNotifications
         words.start(live)
     }
 
+    isolated deinit {
+        if let editingObserver { NotificationCenter.default.removeObserver(editingObserver) }
+    }
+
     private func start(_ live: LiveChatSession) {
-        begun = Date()
-        AppLog.note("onboard", "first-run first words: greeting asked for")
+        guard let chat, !live.isRunning, live.queuedMessages.isEmpty, chat.composer.text.isEmpty,
+              !chat.composer.textView.isFirstResponder, chat.composer.viewOnlyReason == nil,
+              live.messages.last?.role != .user else { step = .done; return }
+        initialAssistant = live.messages.last { $0.role == .assistant }?.id
+        initialUser = live.messages.last { $0.role == .user }?.id
+        editingObserver = NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification,
+                                                                  object: chat.composer.textView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish() }
+        }
+        cards.axis = .vertical
+        cards.spacing = dp(8)
+        cards.addArrangedSubview(ArrivalStartersView(titles: OnboardingCopy.Arrival.starters) { [weak self] text in
+            self?.picked(text)
+        })
+        chat.setGuestCard(cards)
         live.sendHidden(OnboardingCopy.Arrival.greetingPrompt, display: nil)
-        ran = live.isRunning
         Task { [weak self] in
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            self?.canAsk = status == .notDetermined
-        }
-        timer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.greetingWait))
-            guard !Task.isCancelled else { return }
-            self?.changed()
+            guard let self, self.step == .starters else { return }
+            self.canAsk = status == .notDetermined
+            self.changed()
         }
     }
 
-    /// The chat changed (every change of its session comes here).
     func changed() {
-        guard let chat else { return }
-        let running = chat.session.isRunning
-        switch step {
-        case .greeting:
-            if running { ran = true }
-            guard let next = Self.afterGreeting(ran: ran, running: running, waited: Date().timeIntervalSince(begun),
-                                                canAsk: canAsk) else { return }
-            timer?.cancel()
-            AppLog.note("onboard", "first-run first words: greeting \(ran ? "done" : "never ran"), \(next == .ping ? "pings card" : "starters")")
-            if next == .ping { showPing() } else { showStarters() }
-        case .starters:
-            // A turn began (their own words went out): the starters have done their work.
-            if running { finish() }
-        case .ping, .done:
-            break
+        guard step != .done, let chat, let live = chat.session as? LiveChatSession else { return }
+        guard chat.viewIfLoaded?.window != nil, live.account.id == MainTabController.current?.services.account?.id else {
+            return finish()
         }
+        let engaged = !chat.composer.text.isEmpty || chat.composer.textView.isFirstResponder || !live.queuedMessages.isEmpty
+            || live.messages.last(where: { $0.role == .user })?.id != initialUser
+        let last = live.messages.last
+        let replied = last?.role == .assistant && last?.id != initialAssistant && last?.isStreaming == false
+            && last?.interrupted == false && last?.error == nil
+        let next = Self.presentation(replied: replied, running: live.isRunning, engaged: engaged, canAsk: canAsk)
+        if next == .done { finish() }
+        else if next == .ping, step == .starters { showPing() }
     }
 
     // MARK: Pings
@@ -103,7 +104,7 @@ import UserNotifications
         ping.onPrimary = { [weak self] in self?.turnOn() }
         ping.onClose = { [weak self] in self?.showStarters() }
         ping.show(ChatNoticeCard.Content(title: copy.pingTitle, body: copy.pingBody, primary: copy.pingOn, copyText: nil, bell: true))
-        chat?.setGuestCard(ping)
+        cards.insertArrangedSubview(ping, at: 0)
         HQAnnounce.say("\(copy.pingTitle). \(copy.pingBody)", coalesce: true)
     }
 
@@ -125,22 +126,23 @@ import UserNotifications
     // MARK: Starters
 
     private func showStarters() {
-        guard let chat, step != .starters, step != .done else { return }
+        guard step == .ping else { return }
+        canAsk = false
         step = .starters
-        let starters = ArrivalStartersView(titles: OnboardingCopy.Arrival.starters) { [weak self] text in self?.picked(text) }
-        chat.setGuestCard(starters)
+        ping.removeFromSuperview()
     }
 
     private func picked(_ text: String) {
-        guard step == .starters, let chat else { return }
-        ArrivalSound.play(.sent)
+        guard step != .done, let chat, chat.composer.text.isEmpty, chat.composer.viewOnlyReason == nil else { return }
         finish()
-        chat.sendFromCard(text, display: text)
+        if chat.sendFromCard(text, display: text) { ArrivalSound.play(.sent) }
     }
 
     private func finish() {
+        guard step != .done else { return }
         step = .done
-        timer?.cancel()
+        if let editingObserver { NotificationCenter.default.removeObserver(editingObserver) }
+        editingObserver = nil
         chat?.setGuestCard(nil)
     }
 }
@@ -212,13 +214,13 @@ final class ArrivalStartersView: UIView {
 
 /// Say Hello → the chat: the face stays on screen while the app opens under it, then flies up into the chat's header
 /// (the mock's S[5] opening). A window of its own over the app, touches let through; gone after the landing, or after
-/// `patience` when no chat came (the app's own screens are never left covered).
+/// a short visual fallback. The longer chat lookup never covers the tab shell.
 @MainActor final class ArrivalFlight {
     static private(set) var current: ArrivalFlight?
-    /// How long the face waits for the app to open, and the first words for their chat.
+    /// How long to look for the chat without holding the visual transition.
     nonisolated static let patience: TimeInterval = 7
     /// Once the app shows, how long the face still covers it while the chat comes on.
-    nonisolated static let landWait: TimeInterval = 2.5
+    nonisolated static let landWait: TimeInterval = 0.25
 
     private let window: UIWindow
     private let page = UIView()
@@ -237,7 +239,7 @@ final class ArrivalStartersView: UIView {
         // motion-ok: opacity only (the words fading to the page under the face); Reduce Motion never gets here.
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut]) { flight.page.alpha = 1 } completion: { _ in then() }
         flight.giveUp = Task { [weak flight] in
-            try? await Task.sleep(for: .seconds(patience))
+            try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             flight?.end()
         }
@@ -305,25 +307,29 @@ final class ArrivalStartersView: UIView {
     /// words begin. Waits at most `patience`.
     static func expect(chatOf profile: String, in root: MainTabController) {
         ArrivalFirstWords.expected = profile
-        Task { @MainActor in
-            defer { ArrivalFirstWords.expected = nil }
+        let account = root.services.account?.id
+        let flight = current
+        Task { @MainActor [weak root] in
+            defer { if ArrivalFirstWords.expected == profile { ArrivalFirstWords.expected = nil } }
             let began = Date(), until = began.addingTimeInterval(patience)
             while Date() < until {
+                guard let root, root === MainTabController.current, account != nil,
+                      root.services.account?.id == account else { flight?.end(); return }
                 if let chat = root.chatOnShow ?? root.botsViewController.navigationController?.paneChat,
                    chat.session.profile == profile,
                    chat.viewIfLoaded?.window != nil,
                    chat.navigationController?.transitionCoordinator == nil {
-                    current?.land(on: chat)
-                    try? await Task.sleep(for: .milliseconds(current == nil ? 300 : 700))
+                    guard (chat.session as? LiveChatSession)?.account.id == account else { flight?.end(); return }
+                    flight?.land(on: chat)
                     ArrivalFirstWords.begin(in: chat)
                     return
                 }
                 // The app is up and the chat isn't on this screen yet (an iPad's second pane, a slow list): the face
                 // lets the app show; the first words still begin if the chat comes.
-                if Date().timeIntervalSince(began) > landWait { current?.end() }
+                if Date().timeIntervalSince(began) > landWait { flight?.end() }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            current?.end()
+            flight?.end()
         }
     }
 }

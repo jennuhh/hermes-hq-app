@@ -8,7 +8,7 @@ import SwiftUI
 import UIKit
 
 /// A list's side margin: its rows, captions and headers start and end this far from the list's edges.
-/// 24 pt on Mac (`MacCanvas.leading`, locking list titles and rows onto one clean rail with a 12 pt selection inset);
+/// Mac lists and their selection insets follow `MacCanvas` in the current idiom;
 /// 20 pt on iPhone and iPad.
 nonisolated enum ListGutter {
     static var side: CGFloat {
@@ -194,7 +194,7 @@ extension View {
     /// full-height button (owner 2026-10-16: rows read too big), inside a 44 pt touch target. The look keeps its own
     /// outlined button; the Mac its push button (`HQButtonStyle`, regular).
     func hqRowActionButtonStyle(prominent: Bool = false) -> some View {
-        buttonStyle(HQButtonStyle(prominent ? .primary : .secondary, touchTarget: true))
+        buttonStyle(HQButtonStyle(prominent ? .primary : .secondary))
     }
 
     /// A row that draws nothing behind it (a note standing on the page): in the look its section gets no outline.

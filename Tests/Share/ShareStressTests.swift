@@ -438,7 +438,14 @@ nonisolated final class ShareNousFamily: @unchecked Sendable {
     }
 
     @Test func hostileSharedItemsStayInsideTheSharesFolder() async throws {
-        let source = ShareTemp.folder("stress-items"), home = ShareTemp.folder("stress-items-staging")
+        // Compare the directory a "../../" traversal would escape into. The process
+        // temp directory is shared by the other suites and by NSItemProvider.
+        let parent = ShareTemp.folder("stress-items")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let source = parent.appendingPathComponent("source", isDirectory: true)
+        let home = parent.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let staging = ShareItemLoader.newFolder(in: home)
         let outside = Set(try FileManager.default.contentsOfDirectory(atPath: home.deletingLastPathComponent().path))
         let note = ShareTemp.file("note.txt", text: "A note", in: source)

@@ -24,6 +24,10 @@ extension LiveChatSession: ChatCompleting {
     var completionFolder: String? { menus.cwd }
 
     func completeSlash(_ text: String) async throws -> ComposerDrawerModel.Answer {
+        if account.isOpenClaw {
+            // Argument choices come from commands.list and are filtered locally as the user types.
+            return .init(items: [], replaceFrom: nil)
+        }
         let result = try await sessionCall("complete.slash", timeout: Self.completionTimeout, runtime: .optional) { _ in
             ["text": .string(text)]
         }

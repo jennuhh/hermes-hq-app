@@ -678,7 +678,7 @@ struct ArrivalConnectView: View {
     let back: () -> Void
 
     var body: some View {
-        if state.full {
+        if state.full || model.engine == .openclaw {
             SignInView(model: model)
                 .background(Color.hqPage.ignoresSafeArea())
         } else {

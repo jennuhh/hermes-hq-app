@@ -71,6 +71,123 @@ struct OpenClawWave7Tests {
         #expect(OpenClawDevicesUpdatesSupport.evaluateUpdateHoldResult(.object(["ok": .bool(true)])) == true)
     }
 
+    @MainActor @Test func gatewayReadsQuotaResetTimesAndActualProcessSamples() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawGatewayControlModel(client: client, account: client.account)
+        client.on("status") { _, _ in ["sessions": ["count": 12]] }
+        client.on("system.info") { _, _ in
+            ["eventLoop": ["delayP99Ms": 12, "utilization": 0.12, "cpuCoreRatio": 0.3],
+             "processMemory": ["heapUsedBytes": 2048], "memoryTotalBytes": 8192, "cpuCount": 4]
+        }
+        client.on("usage.status") { _, _ in
+            ["providers": [
+                ["provider": "demo", "windows": [["label": "5h", "usedPercent": 0, "resetAt": 1_800_000_000_000],
+                                                 ["label": "Missing"]]],
+                ["provider": "demo", "windows": [["label": "Week", "usedPercent": 70]]]
+            ]]
+        }
+        await model.loadAll()
+        #expect(model.healthOk)
+        #expect(model.sessionCount == 12)
+        let loop = try #require(model.eventLoopSummary)
+        #expect(loop.contains("p99") && !loop.contains("mean"))
+        #expect(model.gatewayHost?.stats?.memoryFraction == nil)
+        #expect(Set(model.providerWindows.map(\.id)).count == 2)
+        let windows = try #require(model.providerWindows.first?.windows)
+        #expect(windows.count == 1)
+        #expect(windows.first?.usedPercent == 0)
+        #expect(windows.first?.resetAt?.timeIntervalSince1970 == 1_800_000_000)
+
+        client.on("status") { _, _ in [:] }
+        client.on("health") { _, _ in throw MenusError("Health unavailable") }
+        client.on("system.info") { _, _ in ["eventLoop": ["delayP99Ms": 0]] }
+        await model.loadAll(probeHealth: true)
+        #expect(!model.healthOk)
+        #expect(model.sessionCount == nil)
+        #expect(model.gatewayCpuRatio == nil)
+        #expect(model.cpuHistory == [0.3])
+        #expect(model.heapBytes == nil)
+        #expect(model.heapHistory == [2048])
+        #expect(model.delayHistory == [12, 0])
+        client.on("health") { _, _ in [:] }
+        client.on("status") { _, _ in ["processMemory": ["heapUsedBytes": 512]] }
+        client.on("system.info") { _, _ in throw MenusError("No host information") }
+        await model.loadAll()
+        #expect(!model.healthOk)
+        #expect(model.heapBytes == 512)
+        #expect(model.gatewayHost == nil)
+    }
+
+    @MainActor @Test func gatewayFollowsColdQuotaMarker() async {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawGatewayControlModel(client: client, account: client.account)
+        client.on("usage.status") { [weak client] _, _ in
+            client?.on("usage.status") { _, _ in ["providers": [["provider": "demo"]]] }
+            return ["refreshing": true, "providers": []]
+        }
+        await model.loadAll()
+        #expect(!model.usageRefreshing)
+        #expect(model.providerWindows.first?.provider == "demo")
+    }
+
+    @MainActor @Test func devicesDirectLoadAndRefreshAfterPairingAccessChanges() async throws {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawGatewayControlModel(client: client, account: client.account, initialTab: .devices)
+        client.on("system.info") { _, _ in ["uptimeMs": 90000, "memoryTotalBytes": 8192, "memoryFreeBytes": 2048] }
+        client.on("system-presence") { _, _ in
+            [["mode": "gateway", "reason": "self"], ["mode": "ui", "reason": "connect", "deviceId": "phone"],
+             ["mode": "ui", "reason": "disconnect", "deviceId": "old"]]
+        }
+        client.on("device.pair.list") { _, _ in
+            ["pending": [["requestId": "request"]], "paired": [["deviceId": "phone", "connected": true]]]
+        }
+        client.on("node.pair.list") { _, _ in ["pending": [["requestId": "node"]]] }
+        await model.loadAll()
+        #expect(model.gatewayHost?.uptimeMs == 90000)
+        #expect(model.gatewayHost?.stats?.memoryFraction == 0.75)
+        #expect(model.gatewayPresence != nil)
+        #expect(model.presenceCount == 1)
+        model.selectedEntry = try #require(model.allEntries.first)
+        #expect(model.pendingDevices.count == 1 && model.pendingNodes.count == 1)
+
+        client.updateHandshake(OpenClawHandshakeInfo(grantedScopes: ["operator.read"], isPopulated: true))
+        client.on("system-presence") { _, _ in throw MenusError("Unavailable") }
+        await model.loadAll()
+        #expect(model.allEntries.isEmpty)
+        #expect(model.pendingDevices.isEmpty && model.pendingNodes.isEmpty)
+        #expect(model.selectedEntry == nil)
+        #expect(model.presenceCount == 0)
+        #expect(model.gatewayPresence == nil)
+    }
+
+    @MainActor @Test func systemsDoesNotResampleOldFiguresOrInventEmptyDisks() async {
+        let client = FakeOpenClawNativeClient()
+        let model = OpenClawSystemsWorktreesModel(client: client, account: client.account)
+        client.on("system.info") { _, _ in
+            ["loadAverage": [1, 2, 3], "memoryTotalBytes": 8192, "memoryFreeBytes": 2048, "uptimeMs": 90000,
+             "disks": [["path": "/work", "totalBytes": 100, "availableBytes": 40], ["path": "/unknown"]]]
+        }
+        client.on("node.list") { _, _ in
+            ["nodes": [["nodeId": "demo", "hostStats": ["memoryTotalBytes": 4096, "memoryFreeBytes": 2048]]]]
+        }
+        await model.loadAll()
+        #expect(model.companionNodes.first?.statsText == "RAM 50%")
+        #expect(!model.loadAvgText.isEmpty && !model.memUsedText.isEmpty)
+        #expect(model.disks.map(\.usedPercent) == [60])
+        #expect(model.statHistory["gateway"]?.count == 1)
+        client.on("system.info") { _, _ in throw MenusError("Unavailable") }
+        client.on("node.list") { _, _ in throw MenusError("Unavailable") }
+        await model.loadAll()
+        #expect(model.hostStats == nil && model.hostSampledAt == nil)
+        #expect(model.statHistory["gateway"]?.count == 1)
+        #expect(model.statHistory["node:demo"]?.count == 1)
+        client.on("system.info") { _, _ in ["memoryTotalBytes": 8192] }
+        await model.loadAll()
+        #expect(model.hostStats?.memUsed == nil)
+        #expect(model.loadAvgText.isEmpty && model.memUsedText.isEmpty && model.uptimeText.isEmpty)
+        #expect(model.disks.isEmpty)
+    }
+
     @Test("Structured log parser strips ANSI, parses tslog JSON, and computes latency percentiles")
     func structuredLogsAndLatency() {
         let jsonLine = #"{"0":"\u001b[31mDisk full\u001b[0m","_meta":{"logLevelName":"ERROR","name":"storage"},"time":"2026-12-08T12:00:00Z"}"#

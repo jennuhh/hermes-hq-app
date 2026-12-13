@@ -200,6 +200,21 @@ struct ChatFindTests {
                                    .text("Second part: AND café")]),
     ]
 
+    @Test func incrementalFindTracksTailFoldsAndSelection() throws {
+        var input = ChatFind.Input(messages: Self.messages)
+        let initial = try #require(ChatFind.Scan(input, query: "cafe"))
+        let selected = try #require(initial.matches.first)
+        input.messages.append(Self.message("stream", .assistant, [.text("CAFÉ cafe")]))
+        let next = try #require(ChatFind.Scan(input, query: "cafe", previous: initial))
+        #expect(next.matches == ChatFind.matches("cafe", in: input.messages))
+        #expect(ChatFind.keepCurrent(selected, in: next.matches) == 0)
+        input.messages[input.messages.count - 1].parts = [.text("Café!")]
+        input.foldedIds = ["a2"]
+        let last = try #require(ChatFind.Scan(input, query: "cafe", previous: next))
+        #expect(last.matches == ChatFind.matches("cafe", in: input.messages, foldedIds: input.foldedIds))
+        #expect(last.units == ChatFind.units(input.messages, foldedIds: input.foldedIds))
+    }
+
     @Test func unitsMirrorBubbles() {
         let units = ChatFind.units(Self.messages)
         #expect(units.map(\.rowId) == ["u1|b0", "a1|b0", "a2|b0", "a2|b2"])

@@ -52,22 +52,24 @@ struct PhoneCallScreen: View {
     @State private var hangUpDisarmTask: Task<Void, Never>?
     @State private var message = ""
     @State private var answer = ""
-    @State private var retryAction: Retry?
+    @State private var showingGoal = false
     @State private var questionHeight: CGFloat = 180
     @FocusState private var editing: Field?
     @AccessibilityFocusState private var firstChoice: Bool
 
     private enum Field: Hashable { case message, answer }
-    private enum Retry { case answer(PhoneTranscript.Question, String), tell(String), hangUp }
 
     var body: some View {
         Group {
             if let call = controller.call(id) {
                 VStack(spacing: dp(8)) {
-                    let activeTitle = call.name ?? phoneShown(call.to)
-                    let activeSubtitle = call.name == nil ? nil : phoneShown(call.to)
-                    PhoneScreenHeader(title: call.active ? activeTitle : "Call Summary",
-                                      subtitle: call.active ? activeSubtitle : dateLabel(call.placedAt), close: close) {
+                    // At accessibility sizes put the full caller identity in the scrollable content.
+                    // An unbounded pinned name otherwise crowds out the question and the keyboard.
+                    let compact = typeSize.isAccessibilitySize
+                    let title = call.active ? (call.name ?? phoneShown(call.to)) : "Call Summary"
+                    let subtitle = call.active ? call.name.map { _ in phoneShown(call.to) } : dateLabel(call.placedAt)
+                    PhoneScreenHeader(title: compact ? (call.active ? "Call" : "Summary") : title,
+                                      subtitle: compact ? nil : subtitle, close: close) {
                         Menu {
                             Button("Copy Number", systemImage: "doc.on.doc") {
                                 UIPasteboard.general.string = call.to
@@ -93,7 +95,8 @@ struct PhoneCallScreen: View {
                         .accessibilityIdentifier("phone.call.options")
                     }
                     if !call.active {
-                        PhoneCallSummary(call: call, sendsResults: controller.setup?.sendsResults != false,
+                        PhoneCallSummary(call: call, controller: controller, scrollDate: compact ? subtitle : nil,
+                                         sendsResults: controller.setup?.sendsResults != false,
                                          shareText: PhoneCallPresentation.share(call, redacting: controller.setup?.apiKey),
                                          action: { perform($0, call: call) })
                     } else if call.state == .calling || (call.state == .ending && call.answeredAt == nil && call.liveAt == nil) {
@@ -110,8 +113,21 @@ struct PhoneCallScreen: View {
                 } message: {
                     Text("The call and its transcript will be removed from this device.")
                 }
-                .onAppear { controller.sheetAppeared(call.sessionID) }
-                .onDisappear { controller.sheetDisappeared(call.sessionID) }
+                .sheet(isPresented: $showingGoal) {
+                    NavigationStack {
+                        ScrollView {
+                            Text(call.purpose).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                        }
+                        .navigationTitle("Call Goal")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingGoal = false } } }
+                    }
+                }
+                .onChange(of: call.question) { _, next in if next != nil { showingGoal = false } }
+                .onChange(of: call.active) { _, active in if !active { showingGoal = false } }
+                .onAppear { controller.sheetAppeared(call.id) }
+                .onDisappear { controller.sheetDisappeared(call.id) }
             } else {
                 VStack(spacing: dp(16)) {
                     PhoneScreenHeader(title: "Call Summary", close: close)
@@ -123,11 +139,29 @@ struct PhoneCallScreen: View {
         .phonePage()
     }
 
+    @ViewBuilder private func scrollableIdentity(_ call: PhoneCallRecord) -> some View {
+        if typeSize.isAccessibilitySize {
+            VStack(spacing: dp(4)) {
+                if let name = call.name {
+                    Text(name).font(Font.hq(.headline))
+                }
+                Text(phoneShown(call.to)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, dp(12))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("phone.call.recipient")
+        }
+    }
+
     private func ringing(_ call: PhoneCallRecord) -> some View {
         VStack(spacing: dp(10)) {
             GeometryReader { viewport in
                 ScrollView {
                     VStack(spacing: dp(8)) {
+                        scrollableIdentity(call)
                         goal(call)
                         VStack(spacing: dp(14)) {
                             PhoneRingingMark()
@@ -171,12 +205,12 @@ struct PhoneCallScreen: View {
                         ScrollView {
                             VStack(spacing: dp(8)) {
                                 status(call)
+                                scrollableIdentity(call)
                                 if call.question == nil && editing == nil { goal(call) }
                                 PhoneConversation(lines: call.shownLines, catchingUp: call.question == nil,
                                                   botName: call.botName, calleeName: call.name,
                                                   callingOwner: call.callingOwner == true)
                                     .frame(height: dp(300))
-                                    .opacity(call.question == nil ? 1 : 0.55)
                                 if let question = call.question {
                                     questionCard(question, call: call).id(Field.answer)
                                 }
@@ -198,7 +232,6 @@ struct PhoneCallScreen: View {
                     PhoneConversation(lines: call.shownLines, catchingUp: call.question == nil,
                                       botName: call.botName, calleeName: call.name,
                                       callingOwner: call.callingOwner == true)
-                        .opacity(call.question == nil ? 1 : 0.55)
                         .frame(minHeight: dp(40))
                     if let question = call.question {
                         ScrollView {
@@ -263,14 +296,21 @@ struct PhoneCallScreen: View {
     }
 
     private func goal(_ call: PhoneCallRecord) -> some View {
-        (Text("Goal").hqWeight(.semibold, in: .footnote) + Text(" · " + call.purpose).foregroundStyle(Color.hqLabel2))
-            .font(Font.hq(.footnote))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, dp(12)).padding(.vertical, dp(8))
-            .background(Color.hqFill3, in: .rect(cornerRadius: HQShape.radius(12, .card)))
-            .accessibilityIdentifier("phone.call.goal")
-            .padding(.horizontal, call.state == .calling ? 0 : dp(16))
+        HStack(alignment: .firstTextBaseline) {
+            Text("\(Text("Goal").hqWeight(.semibold, in: .footnote))\(Text(" · " + call.purpose).foregroundStyle(Color.hqLabel2))")
+                .font(Font.hq(.footnote))
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("phone.call.goal")
+            if call.purpose.count > 55 || call.purpose.contains(where: \.isNewline) || typeSize.isAccessibilitySize {
+                Button("Show Full Goal", systemImage: "arrow.up.left.and.arrow.down.right") { showingGoal = true }
+                    .labelStyle(.iconOnly).frame(minWidth: dp(44), minHeight: dp(44))
+            }
+        }
+        .padding(.horizontal, dp(12)).padding(.vertical, dp(8))
+        .background(Color.hqFill3, in: .rect(cornerRadius: HQShape.radius(12, .card)))
+        .padding(.horizontal, call.state == .calling ? 0 : dp(16))
     }
 
     private func questionCard(_ question: PhoneTranscript.Question, call: PhoneCallRecord) -> some View {
@@ -278,8 +318,10 @@ struct PhoneCallScreen: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: dp(8)), count: typeSize.isAccessibilitySize ? 1 : 2)
         let asker = call.botName.flatMap { $0.isEmpty ? nil : $0 } ?? "The assistant"
         return VStack(alignment: .leading, spacing: dp(8)) {
-            Text("\(asker.uppercased()) ASKS YOU").font(Font.hq(.caption, weight: .bold)).foregroundStyle(Color.hqOrange)
-            Text(question.text).font(Font.hq(.title3, weight: .semibold))
+            Text(typeSize.isAccessibilitySize ? "Question" : "\(asker.uppercased()) ASKS YOU")
+                .font(Font.hq(.caption, weight: .bold)).foregroundStyle(Color.hqOrange)
+                .accessibilityLabel("\(asker) asks you")
+            Text(question.text).font(Font.hq(typeSize.isAccessibilitySize ? .body : .title3, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("phone.question")
             LazyVGrid(columns: columns, alignment: .leading, spacing: dp(8)) {
@@ -317,6 +359,7 @@ struct PhoneCallScreen: View {
                 }
             }
         }
+        .disabled(call.state == .ending)
         .padding(dp(14)).phoneCard(radius: 22)
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(22, .card)).strokeBorder(Color(uiColor: PhoneCardColors.attention), lineWidth: dp(2)).allowsHitTesting(false) }
         .shadow(color: Color(uiColor: PhoneCardColors.attention).opacity(0.24), radius: 12, y: 5)
@@ -452,11 +495,12 @@ struct PhoneCallScreen: View {
                 Text(words).font(Font.hq(.footnote)).accessibilityIdentifier("phone.call.issue")
                 Spacer(minLength: 4)
                 Button("Retry") {
-                    if call.issue != nil, let retryAction { run(retryAction) }
+                    if let retryAction = call.failedAction { run(retryAction) }
                     else { Task { await controller.refresh(id) } }
                 }
                 .font(Font.hq(.footnote, weight: .semibold))
                 .frame(minWidth: dp(44), minHeight: dp(44))
+                .disabled(call.state == .ending || call.sendingMessage || call.sendingAnswer != nil)
             }
             .padding(.horizontal, dp(12))
             .phoneCard(radius: 14)
@@ -464,8 +508,7 @@ struct PhoneCallScreen: View {
         }
     }
 
-    private func run(_ action: Retry) {
-        retryAction = action
+    private func run(_ action: PhoneFailedAction) {
         Task {
             switch action {
             case .answer(let question, let words):
@@ -524,17 +567,22 @@ struct PhoneConversation: View {
     let lines: [PhoneTranscript.Line]
     var catchingUp: Bool
     var readOnly = false
+    var transcriptHeading: String? = nil
     var botName: String? = nil
     var calleeName: String? = nil
     var callingOwner: Bool = false
     @State private var following = true
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var position = ScrollPosition()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
                 LazyVStack(spacing: dp(8)) {
+                    if let transcriptHeading {
+                        Text(transcriptHeading).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(lines) { line in
                         bubble(line, width: viewport.size.width - dp(32))
                     }
@@ -612,6 +660,8 @@ struct PhoneConversation: View {
 
 private struct PhoneCallSummary: View {
     let call: PhoneCallRecord
+    let controller: PhoneCallController
+    let scrollDate: String?
     let sendsResults: Bool
     let shareText: String
     let action: (PhoneCallPresentation.Action) -> Void
@@ -621,6 +671,9 @@ private struct PhoneCallSummary: View {
         ScrollView {
             VStack(spacing: dp(10)) {
                 hero
+                if controller.historySaveFailed {
+                    PhoneHistoryWarning(controller: controller).padding(dp(14)).phoneCard(radius: 18)
+                }
                 if !call.purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     card("GOAL") {
                         Text(call.purpose)
@@ -671,25 +724,12 @@ private struct PhoneCallSummary: View {
                     card("YOU WERE ASKED") {
                         VStack(alignment: .leading, spacing: dp(6)) {
                             ForEach(Array(call.asked.enumerated()), id: \.offset) { _, pair in
-                                Text(pair.question) + Text(" → " + (pair.answer ?? "Unanswered")).foregroundStyle(Color.hqLabel2)
+                                Text("\(pair.question)\(Text(" → " + (pair.answer ?? "Unanswered")).foregroundStyle(Color.hqLabel2))")
                             }
                         }
                     }
                 }
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(8)))
-                layout {
-                    ForEach(PhoneCallPresentation.actions(call), id: \.self) { item in
-                        if item == .share {
-                            ShareLink(item: shareText) {
-                                Text(item.rawValue)
-                            }
-                            .buttonStyle(PhoneCallButtons.quiet)
-                            .accessibilityIdentifier("phone.call.share")
-                        } else {
-                            Button(item.rawValue) { action(item) }.buttonStyle(PhoneCallButtons.quiet)
-                        }
-                    }
-                }
+                summaryActions
                 card(nil) {
                     VStack(spacing: dp(8)) {
                         ForEach(PhoneCallPresentation.facts(call, sendsResults: sendsResults)) { fact in
@@ -716,6 +756,38 @@ private struct PhoneCallSummary: View {
         .accessibilityIdentifier("phone.summary")
     }
 
+    /// Fit complete labels before adding a column. In particular, never hyphenate “Transcript”
+    /// to squeeze three large buttons into the width of a phone.
+    private var summaryActions: some View {
+        let actions = PhoneCallPresentation.actions(call)
+        return ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: dp(8)) { buttons(actions, singleLine: true) }
+                if actions.count == 3 {
+                    VStack(spacing: dp(8)) {
+                        buttons([.again], singleLine: true)
+                        HStack(spacing: dp(8)) { buttons(Array(actions.dropFirst()), singleLine: true) }
+                    }
+                }
+            }
+            VStack(spacing: dp(8)) { buttons(actions, singleLine: false) }
+        }
+    }
+
+    private func buttons(_ actions: [PhoneCallPresentation.Action], singleLine: Bool) -> some View {
+        ForEach(actions, id: \.self) { item in
+            let label = Text(item.rawValue).fixedSize(horizontal: singleLine, vertical: true)
+            if item == .share {
+                ShareLink(item: shareText) { label }
+                    .buttonStyle(PhoneCallButtons.quiet)
+                    .accessibilityIdentifier("phone.call.share")
+            } else {
+                Button { action(item) } label: { label }
+                    .buttonStyle(PhoneCallButtons.quiet)
+            }
+        }
+    }
+
     private var hero: some View {
         VStack(spacing: dp(8)) {
             ZStack {
@@ -724,6 +796,10 @@ private struct PhoneCallSummary: View {
             }
             Text(PhoneCallPresentation.title(call.outcome, duration: call.duration))
                 .font(Font.hq(.title2, weight: .bold)).accessibilityIdentifier("phone.call.status")
+            if let scrollDate {
+                Text(scrollDate).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    .accessibilityIdentifier("phone.call.date")
+            }
             Text([call.name, phoneShown(call.to), PhoneCallPresentation.pickup(call)].compactMap { $0 }.joined(separator: " · "))
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
         }

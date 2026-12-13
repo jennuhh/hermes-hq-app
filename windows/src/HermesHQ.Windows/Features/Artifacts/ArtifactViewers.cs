@@ -1,4 +1,6 @@
 using Hermes.Core.Artifacts;
+using Hermes.Core.Net;
+using Hermes.Core.Transcripts;
 using HermesHQ.Controls;
 using HermesHQ.Services;
 using Microsoft.UI.Text;
@@ -111,24 +113,57 @@ internal static class Look
 
     public static async Task EnsureAsync(WebView2 web)
     {
-        await web.EnsureCoreWebView2Async(await WebViewEnv.GetAsync());
+        var env = await WebViewEnv.GetAsync();
+        var options = WebViewEnv.CreateSurfaceOptions(env, WebViewEnv.ArtifactsProfile, inPrivate: true);
+        await web.EnsureCoreWebView2Async(env, options);
     }
 
-    /// A page's own links stay in it; a web link opens in the browser; nothing else is followed (the Mac's PageLinkGuard).
+    /// Serves the single artifact HTML file on an isolated virtual host with strict CSP, blocks all external/file/loopback
+    /// subresources and all subframes, disables DevTools/context menus/accelerator keys, and forwards only user-initiated
+    /// external HTTP(S) links to the browser (SEC-H14 / WUW-04).
     public static void Guard(WebView2 web, string file)
     {
-        var page = new Uri(file).AbsoluteUri;
-        web.CoreWebView2.NavigationStarting += (_, e) =>
+        var core = web.CoreWebView2;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+
+        var drawable = PageEncoding.DrawableFile(file);
+        byte[] htmlBytes;
+        try { htmlBytes = File.ReadAllBytes(drawable); }
+        catch (Exception) { htmlBytes = []; }
+
+        var page = WebViewSecurityPolicy.ArtifactPageUri;
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.WebResourceRequested += (_, e) =>
         {
-            if (e.Uri.StartsWith(page, StringComparison.OrdinalIgnoreCase) || e.Uri.StartsWith("about:", StringComparison.Ordinal)
-                || e.Uri.StartsWith("data:", StringComparison.Ordinal)) return;
+            var action = WebViewSecurityPolicy.ClassifyArtifactResource(
+                e.Request.Uri, page, e.ResourceContext == CoreWebView2WebResourceContext.Image);
+            if (action == WebViewSecurityPolicy.ResourceAction.ServeDocument)
+            {
+                var stream = new MemoryStream(htmlBytes, writable: false).AsRandomAccessStream();
+                var headers = $"Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: {WebViewSecurityPolicy.ArtifactCsp}\r\nCache-Control: no-store";
+                e.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK", headers);
+            }
+            else if (action == WebViewSecurityPolicy.ResourceAction.Block)
+            {
+                e.Response = WebViewEnv.BlockedResponse(core);
+            }
+        };
+        core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        core.NavigationStarting += (_, e) =>
+        {
+            if (WebViewSecurityPolicy.IsExactPageNavigation(e.Uri, page)) return;
             e.Cancel = true;
             if (e.IsUserInitiated) ArtifactActions.OpenOutside(e.Uri);
         };
-        web.CoreWebView2.NewWindowRequested += (_, e) =>
+        core.NewWindowRequested += (_, e) =>
         {
             e.Handled = true;
-            ArtifactActions.OpenOutside(e.Uri);
+            if (e.IsUserInitiated) ArtifactActions.OpenOutside(e.Uri);
         };
     }
 }
@@ -543,7 +578,7 @@ internal sealed class ArtifactHtmlView : ArtifactViewer
                 ArtifactActions.Log($"page preview: its process went ({e.ProcessFailedKind})");
                 Act(_life.ProcessGone(attempt));
             };
-            core.Navigate(new Uri(_preview).AbsoluteUri);
+            core.Navigate(WebViewSecurityPolicy.ArtifactPageUri);
         }
         catch (Exception e)
         {

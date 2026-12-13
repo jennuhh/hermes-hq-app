@@ -800,7 +800,7 @@ final class MacSidebarHeading: UIControl {
         chevron.contentMode = .center
         statusDot.translatesAutoresizingMaskIntoConstraints = false
         statusDot.isUserInteractionEnabled = false
-        statusDot.layer.cornerRadius = 3.5
+        statusDot.layer.cornerRadius = dp(4)
         statusDot.isHidden = true
         statusWord.translatesAutoresizingMaskIntoConstraints = false
         statusWord.isUserInteractionEnabled = false
@@ -815,8 +815,8 @@ final class MacSidebarHeading: UIControl {
             heightAnchor.constraint(equalToConstant: MacSidebar.headingHeight + below),
             statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading),
             statusDot.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-            statusDot.widthAnchor.constraint(equalToConstant: 7),
-            statusDot.heightAnchor.constraint(equalToConstant: 7),
+            statusDot.widthAnchor.constraint(equalToConstant: dp(8)),
+            statusDot.heightAnchor.constraint(equalToConstant: dp(8)),
             leading,
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3 - below),
             toChevron,
@@ -859,7 +859,7 @@ final class MacSidebarHeading: UIControl {
         case .pending: .systemOrange
         case .offline: .systemGray2
         }
-        labelLeading?.constant = MacSidebar.contentLeading + dp(12)
+        labelLeading?.constant = MacSidebar.contentLeading + dp(16)
         let note: String? = if let status, !status.isEmpty {
             status
         } else if isFolded, let count, count > 0 {

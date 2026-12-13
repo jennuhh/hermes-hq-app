@@ -130,9 +130,13 @@ actor GatewayConnection {
     private var helloEpoch = 0
     nonisolated let declinesNotShown = Locked(false)
     nonisolated let supportsClientActivity = Locked(false)
+    nonisolated let supportsClientActivityConnection = Locked(false)
     nonisolated let supportsProjectSessionsPaging = Locked(false)
     nonisolated let supportsDeviceBridge = Locked(false)
+    nonisolated let supportsDeviceBridgeProfiles = Locked(false)
+    nonisolated let supportsDeviceBridgeConnections = Locked(false)
     nonisolated let skinEtag = Locked<String?>(nil)
+    nonisolated let profileSkins = Locked(ProfileSkinRegistry())
     private var activity = ClientActivityAggregator()
 
     // Requests
@@ -230,7 +234,7 @@ actor GatewayConnection {
             sendAggregatedActivity()
         case .noteActivityInput:
             activity.noteInput()
-            if !activity.isAway, !activity.sessions.isEmpty { sendAggregatedActivity() }
+            if !activity.isAway, !activity.sessions.isEmpty || supportsClientActivityConnection.value { sendAggregatedActivity() }
         case .setMacOccluded(let occluded):
             setMacOccluded(occluded)
         case .setPowerSaving(let saving):
@@ -766,6 +770,9 @@ actor GatewayConnection {
         switch frame {
         case .event(let event):
             if event.type == "gateway.ready" { return ready(event.payload, epoch: epoch) }
+            if event.type == "skin" {
+                profileSkins.mutate { $0.applySkinEvent(event.payload, defaultProfile: socketProfile) }
+            }
             if AppLog.detailed { traceEvent(event, size: size) }
             if let generation = event.generation { noteGeneration(generation, for: event.sessionId) }   // [authority]
             noteStreaming(event)
@@ -874,8 +881,11 @@ actor GatewayConnection {
         helloSessions = []
         declinesNotShown.set(false)
         supportsClientActivity.set(false)
+        supportsClientActivityConnection.set(false)
         supportsProjectSessionsPaging.set(false)
         supportsDeviceBridge.set(false)
+        supportsDeviceBridgeProfiles.set(false)
+        supportsDeviceBridgeConnections.set(false)
         heartbeatsOutstanding.removeAll()
         lastHeartbeatSent = nil
         pingInFlight = nil
@@ -898,6 +908,7 @@ actor GatewayConnection {
         heartbeat = payload["heartbeat"]?.bool == true
         sessionAuthority = payload["session_authority"]?.bool == true   // [authority]
         if let etag = payload["skin_etag"]?.nonEmptyString { skinEtag.set(etag) }
+        profileSkins.mutate { $0.reconcileReady(payload) }
         if sessionAuthority { AppLog.note("socket", "served by the gateway's session authority") }
         startLiveness(epoch: epoch)
         let heldEpoch = book.epoch
@@ -1490,10 +1501,14 @@ actor GatewayConnection {
         declinesNotShown.set(summary.declinesNotShown)
         supportsProjectSessionsPaging.set(summary.projectSessionsPaging)
         supportsDeviceBridge.set(summary.deviceBridge)
+        supportsDeviceBridgeProfiles.set(summary.deviceBridgeProfiles)
+        supportsDeviceBridgeConnections.set(summary.deviceBridgeConnections)
+        let hadConnectionPresence = supportsClientActivityConnection.value
+        supportsClientActivityConnection.set(summary.clientActivityConnection)
         if summary.clientActivity {
             let wasSupported = supportsClientActivity.value
             supportsClientActivity.set(true)
-            if !wasSupported { sendAggregatedActivity() }
+            if !wasSupported || (!hadConnectionPresence && summary.clientActivityConnection) { sendAggregatedActivity() }
         }
     }
 
@@ -1567,10 +1582,14 @@ actor GatewayConnection {
         let summary = ClientCapabilitiesSummary.parse(value)
         if summary.projectSessionsPaging { supportsProjectSessionsPaging.set(true) }
         if summary.deviceBridge { supportsDeviceBridge.set(true) }
+        if summary.deviceBridgeProfiles { supportsDeviceBridgeProfiles.set(true) }
+        if summary.deviceBridgeConnections { supportsDeviceBridgeConnections.set(true) }
+        let hadConnectionPresence = supportsClientActivityConnection.value
+        if summary.clientActivityConnection { supportsClientActivityConnection.set(true) }
         if summary.clientActivity {
             let wasSupported = supportsClientActivity.value
             supportsClientActivity.set(true)
-            if !wasSupported { sendAggregatedActivity() }
+            if !wasSupported || (!hadConnectionPresence && summary.clientActivityConnection) { sendAggregatedActivity() }
         }
     }
 
@@ -1578,6 +1597,7 @@ actor GatewayConnection {
     private func sendAggregatedActivity() {
         guard !shutDown, supportsClientActivity.value, let socket, socketReady else { return }
         let report = activity.report()
+        if report.requiresConnectionPresence, !supportsClientActivityConnection.value { return }
         let id = nextId
         nextId += 1
         socket.send(.string(RPCFrame.request(id: id, method: "client.activity", params: report.json))) { _ in }

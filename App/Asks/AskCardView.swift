@@ -2,9 +2,8 @@ import UIKit
 
 // [asks] Concept 1 — Elevated Decision Card:
 // Bare asks (no external app/sender/link) omit header chrome completely and lead with the 17 pt semibold question,
-// followed directly by the `then` safety promise (iOS Alert order), a hairline, full-width wrapping action rows
-// (no hollow radio circles, no trailing chevrons), an optional WCAG-checked `Recommended` pill + rationale, and
-// a left-aligned "Something else…" row with a quiet trailing pencil.
+// followed directly by the `then` safety promise (iOS Alert order), full-width choices with the question dock’s marks,
+// an optional `Recommended` pill + rationale, and a "Something else…" row with a pencil in the same column.
 // Rich external asks add a Grok-style header with a real brand icon tile (`AppBrandTileView`) and trailing `↗` link,
 // a muted 2 pt quote bar (clamped at 4 lines with independent "More" toggle), and borderless `fill4` attachment chips.
 // v2 ready replies expand inline as an accordion directly underneath the picked choice row.
@@ -22,15 +21,8 @@ nonisolated struct AskCardGeometry: @unchecked Sendable {
         var why: String
         /// Layout-drawn `Recommended` badge pill frame in row coordinates (nil when not recommended).
         var tagFrame: CGRect?
-        /// Trailing checkmark frame when picked in v2.
-        var checkFrame: CGRect?
-        /// Bottom corners rounded if this row is somehow last in the card.
-        var roundBottom: Bool
-    }
-
-    struct Divider: Sendable {
-        var frame: CGRect
-        var fullWidth: Bool
+        /// The question dock’s single-choice mark, aligned with the first line.
+        var markFrame: CGRect
     }
 
     /// Each choice's interactive row (0-based index) in row coordinates; empty once answered or collapsed.
@@ -39,9 +31,8 @@ nonisolated struct AskCardGeometry: @unchecked Sendable {
     var titles: [String]
     var font: UIFont
     var stacked: Bool
-    /// "Something else…" full-width row (and trailing pencil frame) in row coordinates.
+    /// "Something else…" full-width row (and leading pencil frame) in row coordinates.
     var other: CGRect?
-    var otherVisual: CGRect? = nil
     var otherPencilFrame: CGRect? = nil
     /// Trailing `↗` link touch target & glyph frame in header (or body link on expanded receipts).
     var link: CGRect?
@@ -56,13 +47,13 @@ nonisolated struct AskCardGeometry: @unchecked Sendable {
     var quoteToggleTitle: String = ""
     /// Each attachment's borderless `fill4` chip and document/paperclip icon frame.
     var chips: [(chip: CGRect, icon: CGRect)]
-    /// Hairline dividers drawn inside the card (header separator, choice list top rule, inset row rules).
-    var dividers: [Divider] = []
+    /// Hairlines below the header and above each choice or answered status.
+    var dividers: [CGRect] = []
     /// [asks v2] The choice picked (0-based) whose ready reply expands inline underneath it.
     var picked: Int? = nil
     /// [asks v2] Background band behind the picked row + inline accordion drawer.
     var pickedBand: CGRect? = nil
-    /// [asks v2] The inset `fill4` paper panel holding the ready reply, its Edit/Send buttons, and Show All target.
+    /// The reply text and its Show All target, inside the selected row’s single backing.
     var paper: CGRect? = nil
     var replyButtons: [(DraftButton, CGRect)] = []
     var replyStacked = false
@@ -76,6 +67,28 @@ nonisolated struct AskCardGeometry: @unchecked Sendable {
     var toggleLabel = ""
     var toggleExpanded = false
     var backingFrame: CGRect? = nil
+}
+
+nonisolated extension PromptRowLayout {
+    /// Measurements are cached off-main. At display time the cell knows which edge is leading.
+    /// Mirror the choice columns and their reply controls together, leaving glyph order to TextKit.
+    mutating func mirrorAskChoices() {
+        guard var g = ask, let cardFrame, let top = g.choiceRows.first?.frame.minY else { return }
+        func mirror(_ rect: CGRect) -> CGRect {
+            CGRect(x: cardFrame.maxX - (rect.maxX - cardFrame.minX), y: rect.minY, width: rect.width, height: rect.height)
+        }
+        for i in texts.indices where texts[i].frame.minY >= top { texts[i].frame = mirror(texts[i].frame) }
+        for i in symbols.indices where symbols[i].frame.minY >= top { symbols[i].frame = mirror(symbols[i].frame) }
+        for i in g.choiceRows.indices {
+            g.choiceRows[i].markFrame = mirror(g.choiceRows[i].markFrame)
+            g.choiceRows[i].tagFrame = g.choiceRows[i].tagFrame.map(mirror)
+        }
+        g.otherPencilFrame = g.otherPencilFrame.map(mirror)
+        g.paper = g.paper.map(mirror)
+        g.showAll = g.showAll.map(mirror)
+        g.replyButtons = g.replyButtons.map { ($0.0, mirror($0.1)) }
+        ask = g
+    }
 }
 
 nonisolated enum AskCardLayout {
@@ -95,6 +108,7 @@ nonisolated enum AskCardLayout {
     private static func linkText(_ string: String, _ font: UIFont, _ color: UIColor) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byWordWrapping
+        p.alignment = .left   // Fit the link ink to its own frame, including when measured without a width.
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: p]
         if HQAccessibility.buttonShapes { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         return NSAttributedString(string: string, attributes: attrs)
@@ -110,7 +124,7 @@ nonisolated enum AskCardLayout {
         if lead.isEmpty { lead = ask.link?.title ?? "" }
         let out = NSMutableAttributedString(attributedString: PromptLayout.text(lead, strong, ChatPalette.label))
         let tail = rest.joined(separator: " · ")
-        if !tail.isEmpty { out.append(PromptLayout.text(" · " + tail, quiet, ChatPalette.label2)) }
+        if !tail.isEmpty { out.append(PromptLayout.text(" · " + tail, quiet, ChatPalette.askDetail)) }
         return (out, ([lead] + rest).joined(separator: ", "))
     }
 
@@ -143,7 +157,7 @@ nonisolated enum AskCardLayout {
         let x = side + padH
         var texts = leadingTexts
         var symbols = leadingSymbols
-        var dividers: [AskCardGeometry.Divider] = []
+        var dividers: [CGRect] = []
         var spoken: [String] = []
 
         let brandSpec = a.hasExternalSource ? AppBrandResolver.resolve(ask: a) : nil
@@ -199,7 +213,7 @@ nonisolated enum AskCardLayout {
             if !sourceSpoken.isEmpty { spoken.append(sourceSpoken) }
             y = headContentY + firstH + headPadV
             headerBandH = max(44, y - top)
-            dividers.append(AskCardGeometry.Divider(frame: CGRect(x: side, y: y, width: cardW, height: 0), fullWidth: true))
+            dividers.append(CGRect(x: side, y: y, width: cardW, height: 0))
         } else {
             // Bare expanded receipt still needs a quiet collapse chevron in the top-trailing corner.
             if card.answer != nil {
@@ -214,7 +228,6 @@ nonisolated enum AskCardLayout {
         }
 
         let bodyFont = font(.subheadline, category)
-        let smallFont = font(.footnote, category)
         var hasContentAboveQuestion = false
 
         // 2. Quoted external message (2 pt muted left bar, 4-line clamp + independent "More" toggle).
@@ -226,7 +239,7 @@ nonisolated enum AskCardLayout {
             let inset: CGFloat = dp(12)
             let quoteW = max(60, innerW - inset)
             let (q, cut) = PromptLayout.clamped(
-                PromptLayout.text("“\(a.quote)”", bodyFont, ChatPalette.label2),
+                PromptLayout.text("“\(a.quote)”", bodyFont, ChatPalette.askDetail),
                 width: quoteW,
                 maxLines: card.quoteExpanded ? 0 : quoteLines
             )
@@ -259,7 +272,7 @@ nonisolated enum AskCardLayout {
             for (i, file) in a.attachments.enumerated() {
                 if i > 0 { y += 6 }
                 let words = NSMutableAttributedString(attributedString: PromptLayout.text(file.name, nameFont, ChatPalette.label))
-                if !file.note.isEmpty { words.append(PromptLayout.text(" · " + file.note, chipFont, ChatPalette.label2)) }
+                if !file.note.isEmpty { words.append(PromptLayout.text(" · " + file.note, chipFont, ChatPalette.askDetail)) }
                 let room = max(40, innerW - 2 * padX - icon - 6)
                 let (t, _) = PromptLayout.clamped(words, width: room, maxLines: 1)
                 let chipW = min(innerW, ceil(t.size.width) + 2 * padX + icon + 6)
@@ -304,8 +317,8 @@ nonisolated enum AskCardLayout {
         spoken.append(a.question)
 
         if card.answer == nil, !a.then.isEmpty {
-            y += 5
-            let thenLayout = TextKitLayout(PromptLayout.text(a.then, bodyFont, ChatPalette.label2), width: innerW)
+            y += dp(4)
+            let thenLayout = TextKitLayout(PromptLayout.text(a.then, bodyFont, ChatPalette.askDetail), width: innerW)
             texts.append(PromptPlacedText(text: thenLayout, frame: CGRect(x: x, y: y, width: innerW, height: thenLayout.size.height)))
             y += thenLayout.size.height
             spoken.append(a.then)
@@ -316,7 +329,6 @@ nonisolated enum AskCardLayout {
         var choiceRows: [AskCardGeometry.ChoiceRow] = []
         let btnFont = PromptFonts.button(category)
         var otherFrame: CGRect?
-        var otherVisual: CGRect?
         var otherPencilFrame: CGRect?
         var block: ReplyBlock?
         var pickedBand: CGRect?
@@ -330,7 +342,7 @@ nonisolated enum AskCardLayout {
             let lineH = ceil(statusFont.lineHeight)
             let first = max(lineH, m)
             y += 14
-            dividers.append(AskCardGeometry.Divider(frame: CGRect(x: side, y: y, width: cardW, height: 0), fullWidth: true))
+            dividers.append(CGRect(x: side, y: y, width: cardW, height: 0))
             y += 12
             let statusIcon: (name: String, style: PromptSymbol.Style) = {
                 switch card.delivery {
@@ -339,7 +351,7 @@ nonisolated enum AskCardLayout {
                 case .failed: ("exclamationmark.circle", .dim)
                 }
             }()
-            let (st, _) = PromptLayout.clamped(PromptLayout.text(status, statusFont, ChatPalette.label2), width: innerW - m - 6, maxLines: 2)
+            let (st, _) = PromptLayout.clamped(PromptLayout.text(status, statusFont, ChatPalette.askDetail), width: innerW - m - 6, maxLines: 2)
             texts.append(PromptPlacedText(text: st, frame: CGRect(x: x + m + 6, y: y + (first - lineH) / 2, width: innerW - m - 6, height: st.size.height)))
             symbols.append(PromptSymbol(frame: CGRect(x: x, y: y + (first - m) / 2, width: m, height: m), name: statusIcon.name, style: statusIcon.style))
             y += max(first, st.size.height + (first - lineH) / 2)
@@ -348,7 +360,7 @@ nonisolated enum AskCardLayout {
                 // The reply that went, clamped like the drawer's (a long email would fill the screen), with its Show All.
                 y += 8
                 let w = innerW - m - 6
-                let (r, cut) = PromptLayout.clamped(PromptLayout.text(reply, bodyFont, ChatPalette.label2), width: w,
+                let (r, cut) = PromptLayout.clamped(PromptLayout.text(reply, bodyFont, ChatPalette.askDetail), width: w,
                                                     maxLines: card.replyExpanded ? 0 : PromptRows.askReplyLines)
                 texts.append(PromptPlacedText(text: r, frame: CGRect(x: x + m + 6, y: y, width: w, height: r.size.height)))
                 y += r.size.height
@@ -365,169 +377,81 @@ nonisolated enum AskCardLayout {
             }
             y += padV
         } else {
-            // Hairline-divided full-width action list.
-            y += 14
-            dividers.append(AskCardGeometry.Divider(frame: CGRect(x: side, y: y, width: cardW, height: 0), fullWidth: true))
-
-            let hasAnyReply = a.replyTo != nil && a.replies.contains { !$0.isEmpty }
-            let rowFont = font(.body, category, weight: .regular)
-            let pickedFont = font(.body, category, weight: .semibold)
+            // As in the question dock, the whole row is live. The mark and label share a first line
+            // even when the title wraps or the recommendation needs a line of its own.
+            y += dp(12)
+            let markSide = dp(24)
+            let titleX = x + markSide + dp(12)
+            let titleWidth = max(1, x + innerW - titleX)
+            let titleFont = font(.body, category)
             let tagFont = font(.caption1, category, weight: .semibold, cap: 18)
-            let cueFont = font(.caption1, category, weight: .regular, cap: 18)
-            let whyFont = font(.footnote, category, weight: .regular)
-            let rowPadV: CGFloat = dp(12)
-            var prevHadDrawer = false
+            let detailFont = font(.footnote, category)
+            let rowPad = dp(10)
+            let markLine = max(markSide, ceil(titleFont.lineHeight))
 
-            for i in 0..<a.choices.count {
-                if i > 0 {
-                    let full = prevHadDrawer
-                    dividers.append(AskCardGeometry.Divider(
-                        frame: CGRect(x: full ? side : x, y: y, width: full ? cardW : (cardW - padH), height: 0),
-                        fullWidth: full
-                    ))
-                }
-                prevHadDrawer = false
-
+            for (i, choice) in a.choices.enumerated() {
                 let rowTop = y
-                let displayTitle = AskCards.choiceTitle(a.choices[i])
-                let isPicked = card.picked == i
-                let isRec = a.recommended == i
+                dividers.append(CGRect(x: side, y: y, width: cardW, height: 0))
+                let title = AskCards.choiceTitle(choice)
+                let picked = card.picked == i
+                let recommended = a.recommended == i
                 let hasReply = AskCards.reply(a, index: i) != nil
-                let showPreviewCue = hasAnyReply && hasReply && !isPicked
-                let whyText = (isRec && !a.why.isEmpty) ? a.why : ""
+                let why = recommended ? a.why : ""
 
-                let titleFont = isPicked ? pickedFont : rowFont
-                let titleColor = isPicked ? ChatPalette.tintText : ChatPalette.label
-
+                // Use one trailing slot. Give long choices the entire text column before wrapping.
+                let detail: TextKitLayout?
+                if recommended && !picked {
+                    detail = TextKitLayout(PromptLayout.text("Recommended", tagFont, ChatPalette.decisionTagFg, align: .left),
+                                           width: max(1, titleWidth - dp(16)))
+                } else if hasReply && !picked {
+                    detail = TextKitLayout(PromptLayout.text("Preview reply", detailFont, ChatPalette.askDetail, align: .left), width: titleWidth)
+                } else {
+                    detail = nil
+                }
+                let padX: CGFloat = recommended ? dp(8) : 0
+                let padY: CGFloat = recommended ? dp(2) : 0
+                let detailW = ceil(detail?.size.width ?? 0) + 2 * padX
+                let detailH = ceil(detail?.size.height ?? 0) + 2 * padY
+                let available = titleWidth - detailW - dp(8)
+                let words = PromptLayout.text(title, titleFont, ChatPalette.label)
+                let compact = detail != nil && !category.isAccessibilityCategory && available > 0
+                    ? TextKitLayout(words, width: available) : nil
+                let inline = compact.flatMap { PromptLayout.lineCount($0) == 1 ? $0 : nil }
+                let titleText = inline ?? TextKitLayout(words, width: titleWidth)
+                let firstH = max(markLine, inline != nil ? detailH : 0)
+                let midY = rowTop + rowPad + firstH / 2
+                let mark = CGRect(x: x, y: (midY - markSide / 2).rounded(), width: markSide, height: markSide)
+                let titleFrame = CGRect(x: titleX, y: (midY - ceil(titleFont.lineHeight) / 2).rounded(),
+                                        width: inline != nil ? available : titleWidth, height: titleText.size.height)
+                texts.append(PromptPlacedText(text: titleText, frame: titleFrame))
+                y = max(rowTop + rowPad + firstH, titleFrame.maxY)
                 var tagFrame: CGRect?
-                var tagTextLayout: TextKitLayout?
-                var cueTextLayout: TextKitLayout?
-                var cueInline = false
-                var tagInline = false
-                var checkFrame: CGRect?
-
-                let singleTitleW = ceil((displayTitle as NSString).size(withAttributes: [.font: titleFont]).width)
-                var titleMaxW = innerW
-
-                if isPicked {
-                    titleMaxW = max(60, innerW - 24)
-                } else if isRec {
-                    let tl = TextKitLayout(PromptLayout.text("Recommended", tagFont, ChatPalette.decisionTagFg), width: nil)
-                    tagTextLayout = tl
-                    let pillW = ceil(tl.size.width) + dp(16)
-                    if !category.isAccessibilityCategory, singleTitleW + 10 + pillW <= innerW {
-                        tagInline = true
-                        titleMaxW = max(60, innerW - pillW - 10)
-                    }
-                } else if showPreviewCue {
-                    let cl = TextKitLayout(PromptLayout.text("Preview reply", cueFont, ChatPalette.label3), width: nil)
-                    cueTextLayout = cl
-                    let cueW = ceil(cl.size.width)
-                    if !category.isAccessibilityCategory, singleTitleW + 10 + cueW <= innerW {
-                        cueInline = true
-                        titleMaxW = max(60, innerW - cueW - 10)
-                    }
+                if let detail {
+                    let frame = CGRect(x: inline != nil ? x + innerW - detailW : titleX,
+                                       y: inline != nil ? (midY - detailH / 2).rounded() : y + dp(4),
+                                       width: detailW, height: detailH)
+                    if recommended { tagFrame = frame }
+                    texts.append(PromptPlacedText(text: detail, frame: frame.insetBy(dx: padX, dy: padY)))
+                    y = max(y, frame.maxY)
                 }
-
-                let titleLayout = TextKitLayout(PromptLayout.text(displayTitle, titleFont, titleColor), width: titleMaxW)
-                var contentH = titleLayout.size.height
-
-                var stackedTagOffsetY: CGFloat?
-                var stackedCueOffsetY: CGFloat?
-                if let tl = tagTextLayout, !tagInline {
-                    stackedTagOffsetY = contentH + 5
-                    contentH += 5 + ceil(tl.size.height) + dp(6)
-                } else if let cl = cueTextLayout, !cueInline {
-                    stackedCueOffsetY = contentH + 3
-                    contentH += 3 + ceil(cl.size.height)
+                if !why.isEmpty {
+                    let note = TextKitLayout(PromptLayout.text(why, detailFont, ChatPalette.askDetail), width: titleWidth)
+                    let noteFrame = CGRect(x: titleX, y: y + dp(4), width: titleWidth, height: note.size.height)
+                    texts.append(PromptPlacedText(text: note, frame: noteFrame))
+                    y = noteFrame.maxY
                 }
-
-                var whyLayout: TextKitLayout?
-                var whyOffsetY: CGFloat = 0
-                if !whyText.isEmpty {
-                    let wl = TextKitLayout(PromptLayout.text(whyText, whyFont, ChatPalette.label2), width: innerW)
-                    whyLayout = wl
-                    whyOffsetY = contentH + 4
-                    contentH += 4 + wl.size.height
-                }
-
-                let rowH = max(46, ceil(contentH) + 2 * rowPadV)
-                let startY = rowTop + ((rowH - contentH) / 2).rounded()
-
-                texts.append(PromptPlacedText(
-                    text: titleLayout,
-                    frame: CGRect(x: x, y: startY, width: titleMaxW, height: titleLayout.size.height)
-                ))
-
-                if isPicked {
-                    let checkSide: CGFloat = dp(15)
-                    let firstLineMidY = startY + min(titleLayout.size.height, ceil(titleFont.lineHeight)) / 2
-                    checkFrame = CGRect(x: x + innerW - checkSide, y: (firstLineMidY - checkSide / 2).rounded(),
-                                        width: checkSide, height: checkSide)
-                } else if let tl = tagTextLayout {
-                    let pillW = ceil(tl.size.width) + dp(16)
-                    let pillH = ceil(tl.size.height) + dp(6)
-                    let pillRect: CGRect
-                    if tagInline {
-                        let firstLineMidY = startY + min(titleLayout.size.height, ceil(titleFont.lineHeight)) / 2
-                        pillRect = CGRect(x: x + innerW - pillW, y: (firstLineMidY - pillH / 2).rounded(),
-                                          width: pillW, height: pillH)
-                    } else {
-                        pillRect = CGRect(x: x, y: startY + (stackedTagOffsetY ?? 0), width: pillW, height: pillH)
-                    }
-                    tagFrame = pillRect
-                    texts.append(PromptPlacedText(
-                        text: tl,
-                        frame: CGRect(x: pillRect.minX + dp(8), y: pillRect.minY + ((pillH - tl.size.height) / 2).rounded(),
-                                      width: tl.size.width, height: tl.size.height)
-                    ))
-                } else if let cl = cueTextLayout {
-                    if cueInline {
-                        let firstLineMidY = startY + min(titleLayout.size.height, ceil(titleFont.lineHeight)) / 2
-                        texts.append(PromptPlacedText(
-                            text: cl,
-                            frame: CGRect(x: x + innerW - cl.size.width, y: (firstLineMidY - cl.size.height / 2).rounded(),
-                                          width: cl.size.width, height: cl.size.height)
-                        ))
-                    } else {
-                        texts.append(PromptPlacedText(
-                            text: cl,
-                            frame: CGRect(x: x, y: startY + (stackedCueOffsetY ?? 0),
-                                          width: cl.size.width, height: cl.size.height)
-                        ))
-                    }
-                }
-
-                if let wl = whyLayout {
-                    texts.append(PromptPlacedText(
-                        text: wl,
-                        frame: CGRect(x: x, y: startY + whyOffsetY, width: innerW, height: wl.size.height)
-                    ))
-                }
-
-                let rowFrame = CGRect(x: side, y: rowTop, width: cardW, height: rowH)
+                y = max(rowTop + 46, ceil(y + rowPad))
+                let rowFrame = CGRect(x: side, y: rowTop, width: cardW, height: y - rowTop)
                 placed.append((i, rowFrame))
                 choiceRows.append(AskCardGeometry.ChoiceRow(
-                    index: i,
-                    frame: rowFrame,
-                    title: displayTitle,
-                    isPicked: isPicked,
-                    isRecommended: isRec,
-                    hasReply: hasReply,
-                    why: whyText,
-                    tagFrame: tagFrame,
-                    checkFrame: checkFrame,
-                    roundBottom: false
+                    index: i, frame: rowFrame, title: title, isPicked: picked, isRecommended: recommended,
+                    hasReply: hasReply, why: why, tagFrame: tagFrame, markFrame: mark
                 ))
-                y = rowTop + rowH
 
-                // [asks v2] Inline accordion ready-reply drawer directly underneath the picked choice!
-                if isPicked, let reply = card.reply, let to = a.replyTo {
-                    let bandTop = rowTop
-                    block = replyBlock(card, reply: reply, to: to, x: x, y: &y, innerW: innerW,
+                if picked, let reply = card.reply, let to = a.replyTo {
+                    block = replyBlock(card, reply: reply, to: to, x: titleX, y: &y, innerW: titleWidth,
                                        category: category, texts: &texts, spoken: &spoken)
-                    pickedBand = CGRect(x: side, y: bandTop, width: cardW, height: y - bandTop)
-                    prevHadDrawer = true
+                    pickedBand = CGRect(x: side, y: rowTop, width: cardW, height: y - rowTop)
                 }
             }
 
@@ -536,27 +460,19 @@ nonisolated enum AskCardLayout {
                 spoken.append("Picked: " + AskCards.choiceTitle(a.choices[picked]))
             }
 
-            // "Something else…" bottom row aligned to the exact same left spine, with trailing pencil glyph.
-            let fullBeforeOther = prevHadDrawer
-            dividers.append(AskCardGeometry.Divider(
-                frame: CGRect(x: fullBeforeOther ? side : x, y: y, width: fullBeforeOther ? cardW : (cardW - padH), height: 0),
-                fullWidth: fullBeforeOther
-            ))
-            let otherTop = y
-            let otherFont = font(.callout, category, weight: .regular)
-            let pencilSide: CGFloat = ceil(min(18, max(14, otherFont.pointSize * 0.88)))
-            let otherMaxW = max(60, innerW - pencilSide - dp(10))
-            let o = TextKitLayout(PromptLayout.text(otherTitle, otherFont, ChatPalette.label2), width: otherMaxW)
-            let otherH = max(46, ceil(o.size.height) + dp(24))
-            let oFrame = CGRect(x: x, y: otherTop + ((otherH - o.size.height) / 2).rounded(),
-                                width: min(otherMaxW, ceil(o.size.width)), height: o.size.height)
-            texts.append(PromptPlacedText(text: o, frame: oFrame))
-            otherPencilFrame = CGRect(x: x + innerW - pencilSide,
-                                      y: otherTop + ((otherH - pencilSide) / 2).rounded(),
-                                      width: pencilSide, height: pencilSide)
-            otherFrame = CGRect(x: side, y: otherTop, width: cardW, height: otherH)
-            otherVisual = otherFrame
-            y = otherTop + otherH
+            dividers.append(CGRect(x: side, y: y, width: cardW, height: 0))
+            let other = TextKitLayout(PromptLayout.text(otherTitle, titleFont, ChatPalette.askDetail), width: titleWidth)
+            let otherH = max(46, max(markLine, ceil(other.size.height)) + 2 * rowPad)
+            let otherY = y + ((otherH - other.size.height) / 2).rounded()
+            let pencilSide = dp(20)
+            let pencil = CGRect(x: x + (markSide - pencilSide) / 2,
+                                y: otherY + ((ceil(titleFont.lineHeight) - pencilSide) / 2).rounded(),
+                                width: pencilSide, height: pencilSide)
+            symbols.append(PromptSymbol(frame: pencil, name: "pencil", style: .quiet))
+            otherPencilFrame = pencil
+            texts.append(PromptPlacedText(text: other, frame: CGRect(x: titleX, y: otherY, width: titleWidth, height: other.size.height)))
+            otherFrame = CGRect(x: side, y: y, width: cardW, height: otherH)
+            y += otherH
         }
 
         let cardFrame = CGRect(x: side, y: top, width: cardW, height: ceil(y - top))
@@ -568,7 +484,6 @@ nonisolated enum AskCardLayout {
             font: btnFont,
             stacked: true,
             other: otherFrame,
-            otherVisual: otherVisual,
             otherPencilFrame: otherPencilFrame,
             link: linkFrame,
             linkGlyphFrame: linkGlyphFrame,
@@ -668,7 +583,7 @@ nonisolated enum AskCardLayout {
         }
         let chevSymbol = PromptSymbol(
             frame: CGRect(x: x + innerW - chevW, y: headY + ((firstH - chevW) / 2).rounded(), width: chevW, height: chevW),
-            name: "chevron.down", style: .blank
+            name: "chevron.down", style: .quiet
         )
         symbols.append(chevSymbol)
 
@@ -695,7 +610,7 @@ nonisolated enum AskCardLayout {
         spoken.append(statusSpoken)
 
         let previewW = max(60, innerW - mark - 10 - chevW - 4)
-        let (preview, _) = PromptLayout.clamped(PromptLayout.text(previewText, subFont, ChatPalette.label2),
+        let (preview, _) = PromptLayout.clamped(PromptLayout.text(previewText, subFont, ChatPalette.askDetail),
                                                 width: previewW, maxLines: previewLines)
         texts.append(PromptPlacedText(text: preview, frame: CGRect(x: titleX, y: y, width: previewW, height: preview.size.height)))
         y += preview.size.height
@@ -792,17 +707,16 @@ nonisolated enum AskCardLayout {
 
     static func replyBlock(_ card: AskCardRow, reply: String, to: AskCards.ReplyTo, x: CGFloat, y: inout CGFloat, innerW: CGFloat,
                            category: UIContentSizeCategory, texts: inout [PromptPlacedText], spoken: inout [String]) -> ReplyBlock {
-        y -= 2
         let headFont = font(.footnote, category, weight: .semibold, cap: 22)
         let heading = AskCards.replyHeading(to) + (card.edited ? " · Edited" : "")
-        let (h, _) = PromptLayout.clamped(PromptLayout.text(heading, headFont, ChatPalette.label2), width: innerW, maxLines: 2)
+        let (h, _) = PromptLayout.clamped(PromptLayout.text(heading, headFont, ChatPalette.askDetail), width: innerW, maxLines: 2)
         texts.append(PromptPlacedText(text: h, frame: CGRect(x: x, y: y, width: innerW, height: h.size.height)))
         y += h.size.height
 
         if !to.subject.isEmpty {
             y += 3
             let subjFont = font(.footnote, category, weight: .medium, cap: 22)
-            let (subj, _) = PromptLayout.clamped(PromptLayout.text("Subject: \(to.subject)", subjFont, ChatPalette.label2),
+            let (subj, _) = PromptLayout.clamped(PromptLayout.text("Subject: \(to.subject)", subjFont, ChatPalette.askDetail),
                                                  width: innerW, maxLines: 2)
             texts.append(PromptPlacedText(text: subj, frame: CGRect(x: x, y: y, width: innerW, height: subj.size.height)))
             y += subj.size.height
@@ -810,17 +724,13 @@ nonisolated enum AskCardLayout {
 
         y += 8
         let paperTop = y
-        let paperPadH: CGFloat = 12, paperPadV: CGFloat = 10
-        let wx = x + paperPadH
-        let wordsW = max(60, innerW - 2 * paperPadH)
-        y += paperPadV
         let replyFont = font(.subheadline, category)
         let (words, cut) = PromptLayout.clamped(
             PromptLayout.text(reply, replyFont, ChatPalette.label),
-            width: wordsW,
+            width: innerW,
             maxLines: card.replyExpanded ? 0 : PromptRows.askReplyLines
         )
-        texts.append(PromptPlacedText(text: words, frame: CGRect(x: wx, y: y, width: wordsW, height: words.size.height)))
+        texts.append(PromptPlacedText(text: words, frame: CGRect(x: x, y: y, width: innerW, height: words.size.height)))
         y += words.size.height
         spoken.append(AskCards.replySpoken(to, reply) + (card.edited ? " (edited)" : ""))
 
@@ -829,12 +739,11 @@ nonisolated enum AskCardLayout {
         if cut || (card.replyExpanded && PromptLayout.lineCount(words) > PromptRows.askReplyLines) {
             let moreFont = font(.footnote, category, weight: .medium, cap: 22)
             let more = TextKitLayout(linkText(showAllTitle, moreFont, ChatPalette.tintText), width: nil)
-            let frame = CGRect(x: wx, y: y + 6, width: more.size.width, height: more.size.height)
+            let frame = CGRect(x: x, y: y + 6, width: more.size.width, height: more.size.height)
             texts.append(PromptPlacedText(text: more, frame: frame))
             showAll = frame.insetBy(dx: -dp(8), dy: -max(0, (44 - frame.height) / 2))
-            y = frame.maxY
+            y = max(frame.maxY, showAll?.maxY ?? 0)
         }
-        y += paperPadV
         let paper = CGRect(x: x, y: paperTop, width: innerW, height: max(1, y - paperTop))
 
         y += 10
@@ -867,108 +776,55 @@ nonisolated enum AskCardLayout {
 
 // MARK: - Interactive Choice Row Control
 
-/// Full-width tappable action row inside an Ask card: instant crisp press wash, iPad + Mac hover, optional
-/// layout-drawn `Recommended` pill background, and optional v2 picked checkmark.
+/// TextKit draws the words above this control. Keep the dock’s mark inside the same tap target.
 private final class AskActionRowControl: UIControl {
-    private let highlightView = UIView()
+    private let mark = MarkView()
     private let tagPill = UIView()
-    private let trailingIcon = UIImageView()
-    private var roundsBottom = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        highlightView.isUserInteractionEnabled = false
-        highlightView.alpha = 0
-        highlightView.layer.cornerCurve = .continuous
-        addSubview(highlightView)
-
+        mark.ringColor = ChatPalette.askMark
+        mark.isUserInteractionEnabled = false
+        addSubview(mark)
         tagPill.isUserInteractionEnabled = false
-        tagPill.isHidden = true
-        tagPill.layer.cornerRadius = dp(8)
+        tagPill.backgroundColor = ChatPalette.decisionTagBg
         tagPill.layer.cornerCurve = .continuous
         addSubview(tagPill)
-
-        trailingIcon.isUserInteractionEnabled = false
-        trailingIcon.isHidden = true
-        trailingIcon.contentMode = .scaleAspectFit
-        addSubview(trailingIcon)
-
         isAccessibilityElement = true
         accessibilityTraits = .button
+        layer.cornerCurve = .continuous
         PointerEffects.surface(self)
         if UIDevice.current.userInterfaceIdiom.hqPadLike {
             addInteraction(UIPointerInteraction(delegate: RowHoverPointer.shared))
-        }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: AskActionRowControl, _) in
-            view.recolor()
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isHighlighted: Bool {
-        didSet {
-            guard isHighlighted != oldValue else { return }
-            let target: CGFloat = isHighlighted && isEnabled ? 1 : 0
-            if isHighlighted {
-                highlightView.layer.removeAllAnimations()
-                highlightView.alpha = target
-            } else {
-                UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {   // motion-ok: opacity only
-                    self.highlightView.alpha = target
-                }
-            }
-        }
+        didSet { backgroundColor = isHighlighted && !DeviceWord.isMac ? ChatPalette.fill3 : .clear }
     }
 
-    func configure(
-        frame: CGRect,
-        cardFrame: CGRect?,
-        roundBottom: Bool,
-        tagFrameInRow: CGRect?,
-        iconFrameInRow: CGRect?,
-        iconName: String?,
-        iconWeight: UIImage.SymbolWeight = .regular,
-        iconTint: UIColor = ChatPalette.label3
-    ) {
+    override func accessibilityActivate() -> Bool {
+        sendActions(for: .touchUpInside)
+        return true
+    }
+
+    func configure(frame: CGRect, choice: AskCardGeometry.ChoiceRow? = nil) {
         self.frame = frame
-        self.roundsBottom = roundBottom
-        highlightView.frame = bounds
-        if roundBottom {
-            highlightView.layer.cornerRadius = ChatMetrics.insetCardRadius
-            highlightView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        } else {
-            highlightView.layer.cornerRadius = 0
-            highlightView.layer.maskedCorners = []
+        isSelected = choice?.isPicked == true
+        mark.isHidden = choice == nil
+        mark.on = isSelected
+        if let choice {
+            mark.frame = choice.markFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
         }
-
-        if let tf = tagFrameInRow {
-            tagPill.isHidden = false
-            tagPill.frame = tf.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        } else {
-            tagPill.isHidden = true
+        tagPill.isHidden = choice?.tagFrame == nil
+        if let tag = choice?.tagFrame {
+            tagPill.frame = tag.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            tagPill.layer.cornerRadius = HQShape.radius(tag.height / 2, .tag)
         }
-
-        if let icf = iconFrameInRow, let iconName {
-            trailingIcon.isHidden = false
-            trailingIcon.frame = icf.offsetBy(dx: -frame.minX, dy: -frame.minY)
-            trailingIcon.tintColor = iconTint
-            let cfg = UIImage.SymbolConfiguration(pointSize: icf.height * 0.92, weight: iconWeight)
-            trailingIcon.image = UIImage(systemName: iconName, withConfiguration: cfg)
-        } else {
-            trailingIcon.isHidden = true
-        }
-
-        if let cardFrame {
-            PointerEffects.fit(self, card: cardFrame, radius: ChatMetrics.insetCardRadius)
-        }
-        recolor()
-    }
-
-    func recolor() {
-        highlightView.backgroundColor = ChatPalette.fill3.resolvedColor(with: traitCollection)
-        tagPill.backgroundColor = ChatPalette.decisionTagBg.resolvedColor(with: traitCollection)
+        layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        layer.cornerRadius = choice == nil ? ChatMetrics.insetCardRadius : 0
     }
 }
 
@@ -1006,7 +862,6 @@ final class AskCardView: UIView {
     private var toggleOutline: PointerEffects.Outline?
     private let brandTile = AppBrandTileView()
     private let bar = UIView()
-    private let paperView = UIView()
     private let pickedBandView = UIView()
     private var dividerViews: [UIView] = []
     private var chipViews: [(UIView, UIImageView)] = []
@@ -1020,12 +875,6 @@ final class AskCardView: UIView {
         pickedBandView.isUserInteractionEnabled = false
         pickedBandView.isHidden = true
         addSubview(pickedBandView)
-
-        paperView.isUserInteractionEnabled = false
-        paperView.isHidden = true
-        paperView.layer.cornerRadius = HQShape.radius(10, .card)
-        paperView.layer.cornerCurve = .continuous
-        addSubview(paperView)
 
         bar.isUserInteractionEnabled = false
         bar.layer.cornerRadius = 2
@@ -1093,7 +942,7 @@ final class AskCardView: UIView {
         quoteToggle.addAction(UIAction { [weak self] _ in self?.onQuoteToggle?() }, for: .touchUpInside)
         showAll.addAction(UIAction { [weak self] _ in self?.onShowAll?() }, for: .touchUpInside)
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: AskCardView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: AskCardView, _) in
             view.recolor()
         }
     }
@@ -1118,12 +967,9 @@ final class AskCardView: UIView {
             brandTile.configure(nil)
         }
 
-        // Picked band & v2 reply paper
+        // The selection and its preview share one continuous backing.
         pickedBandView.isHidden = g.pickedBand == nil
         pickedBandView.frame = g.pickedBand ?? .zero
-
-        paperView.isHidden = g.paper == nil
-        paperView.frame = g.paper ?? .zero
 
         // Quote vertical bar & More/Show less toggle
         bar.isHidden = g.quote == nil
@@ -1145,7 +991,7 @@ final class AskCardView: UIView {
         for (i, v) in dividerViews.enumerated() {
             guard i < g.dividers.count else { v.isHidden = true; continue }
             v.isHidden = false
-            let d = g.dividers[i].frame
+            let d = g.dividers[i]
             v.frame = CGRect(x: d.minX, y: d.minY, width: d.width, height: hair)
         }
 
@@ -1259,16 +1105,7 @@ final class AskCardView: UIView {
             let spec = g.choiceRows[i]
             // [asks] Always live: a tap while this card's strip is open closes the strip, then acts.
             control.isHidden = false
-            control.configure(
-                frame: spec.frame,
-                cardFrame: cardFrame,
-                roundBottom: spec.roundBottom,
-                tagFrameInRow: spec.tagFrame,
-                iconFrameInRow: spec.checkFrame,
-                iconName: spec.isPicked ? "checkmark" : nil,
-                iconWeight: .semibold,
-                iconTint: ChatPalette.tintText
-            )
+            control.configure(frame: spec.frame, choice: spec)
             var labelParts = [spec.title]
             if spec.isRecommended { labelParts.append("Recommended") }
             if !spec.why.isEmpty { labelParts.append(spec.why) }
@@ -1298,16 +1135,7 @@ final class AskCardView: UIView {
         // "Something else…" bottom row
         if let frame = g.other {
             otherRow.isHidden = false
-            otherRow.configure(
-                frame: frame,
-                cardFrame: cardFrame,
-                roundBottom: true,
-                tagFrameInRow: nil,
-                iconFrameInRow: g.otherPencilFrame,
-                iconName: "pencil",
-                iconWeight: .regular,
-                iconTint: ChatPalette.label3
-            )
+            otherRow.configure(frame: frame)
             ordered.append(otherRow)
         } else {
             otherRow.isHidden = true
@@ -1317,10 +1145,8 @@ final class AskCardView: UIView {
     }
 
     private func recolor() {
-        let dark = traitCollection.userInterfaceStyle == .dark
         bar.backgroundColor = ChatPalette.separator.resolvedColor(with: traitCollection)
-        paperView.backgroundColor = ChatPalette.fill4.resolvedColor(with: traitCollection)
-        pickedBandView.backgroundColor = ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(dark ? 0.10 : 0.045)
+        pickedBandView.backgroundColor = ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(HQAlpha.selected)
         linkGlyph.tintColor = ChatPalette.label3
         let divColor = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
         for v in dividerViews { v.backgroundColor = divColor }
@@ -1328,10 +1154,8 @@ final class AskCardView: UIView {
         for (chip, icon) in chipViews {
             chip.backgroundColor = chipBg
             chip.layer.borderWidth = 0
-            icon.tintColor = ChatPalette.label2
+            icon.tintColor = ChatPalette.askDetail
         }
-        for c in choiceControls where !c.isHidden { c.recolor() }
-        otherRow.recolor()
     }
 
     private func makeChoiceControl(_ index: Int) -> AskActionRowControl {
@@ -1366,7 +1190,7 @@ final class AskCardView: UIView {
             c.baseForegroundColor = ChatPalette.onTintFill
         case .edit, .skip:
             c = .plain()
-            c.baseForegroundColor = ChatPalette.label2
+            c.baseForegroundColor = ChatPalette.askDetail
         }
         c.cornerStyle = .capsule
         c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16))

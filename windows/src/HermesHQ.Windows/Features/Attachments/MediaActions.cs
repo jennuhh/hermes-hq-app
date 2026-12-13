@@ -125,7 +125,9 @@ internal static class MediaActions
     public static async Task OpenAsync(string path, string name)
     {
         if (HermesHQ.Shell.FileWindows.Open?.Invoke(path, name, null) == true) return;
-        var file = await StorageFile.GetFileFromPathAsync(NamedCopy(path, name));
+        var copy = NamedCopy(path, name);
+        Hermes.Core.Shell.ZoneIdentifier.TryMarkInternet(copy);
+        var file = await StorageFile.GetFileFromPathAsync(copy);
         var opened = await Windows.System.Launcher.LaunchFileAsync(file);
         if (!opened)
             await Windows.System.Launcher.LaunchFileAsync(file, new Windows.System.LauncherOptions { DisplayApplicationPicker = true });

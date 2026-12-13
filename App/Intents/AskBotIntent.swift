@@ -55,6 +55,7 @@ struct AskBotIntent: AppIntent {
         categoryName: "Chat")
     /// Runs without bringing the app forward: the point of an automation.
     static let supportedModes: IntentModes = .background
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Bot") var bot: VoiceNoteBot
     @Parameter(title: "Message", inputOptions: String.IntentInputOptions(multiline: true)) var message: String

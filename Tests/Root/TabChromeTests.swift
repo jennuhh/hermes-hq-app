@@ -8,6 +8,28 @@ import UIKit
         MainTabController(services: FakeAppServices()) { ChatViewController(session: $0) }
     }
 
+    @Test func nativeTabColorsFollowTheWindowAppearance() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let set = ThemeResolver.resolve(ThemeState(skinID: "factory-dark"))
+        ThemeTable.$testSet.withValue(set) {
+            let window = UIWindow(windowScene: scene)
+            let controller = tabs()
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { window.isHidden = true; window.rootViewController = nil }
+            for style in [UIUserInterfaceStyle.light, .dark, .light] {
+                window.overrideUserInterfaceStyle = style
+                window.updateTraitsIfNeeded()
+                controller.view.layoutIfNeeded()
+                let tokens = set.tokens(dark: style == .dark)
+                let bar = controller.tabBar
+                #expect(bar.traitCollection.userInterfaceStyle == style)
+                #expect(bar.tintColor == tokens.tabSelected.uiColor)
+                #expect(bar.unselectedItemTintColor == tokens.tabIdle.uiColor)
+            }
+        }
+    }
+
     /// The owner rejected the accessory over the tab bar (docs/owner-todo/morepages.md): nobody adds one by accident.
     @Test func noAccessorySitsOverTheTabBar() {
         let tabs = tabs()

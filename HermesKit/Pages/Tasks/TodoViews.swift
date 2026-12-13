@@ -330,11 +330,65 @@ nonisolated enum TodoViews {
     /// tasks under them are counted on their own pills.
     static func openCount(_ tasks: [TodoTask], view: TodoView, sections: [TodoUserSection] = [], now: Date,
                           calendar: Calendar = .current) -> Int {
-        groups(tasks, view: view, sections: sections, now: now, calendar: calendar)
-            .filter { group in
+        openCount(in: groups(tasks, view: view, sections: sections, now: now, calendar: calendar))
+    }
+
+    static func openCount(in groups: [TodoGroup]) -> Int {
+        groups.filter { group in
                 if case .next = group.kind { return false }
                 return group.kind != .done
             }.reduce(0) { $0 + $1.tasks.count }
+    }
+
+    /// Counts are independent of sort order, search text and Today's optional Next groups.
+    /// The classification can only change at a local midnight or a bot's next check.
+    struct NavigationCounts {
+        private let tasks: [TodoTask]
+        private let sections: [TodoUserSection]
+        private let calendar: Calendar
+        private let made: Date
+        private let expires: Date
+        private let counts: [TodoView: Int]
+
+        init(tasks: [TodoTask], sections: [TodoUserSection], now: Date, calendar: Calendar = .current) {
+            self.tasks = tasks
+            self.sections = sections
+            self.calendar = calendar
+            made = now
+            let today = calendar.startOfDay(for: now)
+            var until = calendar.date(byAdding: .day, value: 1, to: today) ?? now
+            let known = Set(sections.map(\.id))
+            var tally: [TodoView: Int] = [:]
+            for task in tasks where !task.isDone {
+                if let id = task.section { tally[.list(id), default: 0] += 1 }
+                if botsOwn(task) {
+                    tally[.bots, default: 0] += 1
+                    if let check = TodoDates.due(task.nextCheck, calendar: calendar)?.date, check > now { until = min(until, check) }
+                } else if list(task, known: known) == nil {
+                    tally[.inbox, default: 0] += 1
+                }
+                let waiting = waitsOnYou(task, now: now, calendar: calendar)
+                guard !botsOwn(task) || waiting else { continue }
+                let start = startDay(task, calendar: calendar)
+                let due = TodoDates.due(task.due, calendar: calendar).map { calendar.startOfDay(for: $0.date) }
+                if let start, start > today {
+                    tally[.upcoming, default: 0] += 1
+                    // A blocking question may also appear in Waiting on You immediately.
+                    if waiting { tally[.today, default: 0] += 1 }
+                } else {
+                    if start == nil, let due, due > today { tally[.upcoming, default: 0] += 1 }
+                    if waiting || start != nil || (due.map { $0 <= today } ?? false) { tally[.today, default: 0] += 1 }
+                }
+            }
+            counts = tally
+            expires = until
+        }
+
+        subscript(view: TodoView) -> Int { counts[view] ?? 0 }
+
+        func matches(_ tasks: [TodoTask], sections: [TodoUserSection], now: Date, calendar: Calendar = .current) -> Bool {
+            now >= made && now < expires && calendar == self.calendar && sections == self.sections && tasks == self.tasks
+        }
     }
 
     /// [task-lists] Today's Done group folds to one line: "Done today · 4".

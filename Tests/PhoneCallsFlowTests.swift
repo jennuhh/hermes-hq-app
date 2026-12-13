@@ -254,7 +254,7 @@ extension PhoneCallsTests {
         XCTAssertEqual(call.outcome, .voicemail)
         XCTAssertEqual(call.statusText, "Went to Voicemail · 23s")
         XCTAssertEqual(call.straightToVoicemailNote,
-                       "Voicemail picked up in 1 second, so the phone probably never rang. That is the other phone or its carrier (Do Not Disturb or a Focus, Silence Unknown Callers, a spam filter), not your samplehost setup.")
+                       "Voicemail picked up in 1 second. The phone may not have rung. Focus, call filtering or carrier settings can send calls straight to voicemail.")
         XCTAssertEqual(call.lines.first?.text, "Hi, this is an AI assistant calling with a quick request.", "no emotion tag")
     }
 
@@ -347,7 +347,7 @@ extension PhoneCallsTests {
         }
         let failed = await calls.tell(Self.callID, "Never mind")
         XCTAssertFalse(failed)
-        XCTAssertEqual(calls.calls.first?.issue, "samplehost: Assistant not running")
+        XCTAssertEqual(calls.calls.first?.issue, "Message didn’t send. samplehost: Assistant not running")
         XCTAssertFalse(calls.calls.first?.shownLines.contains { $0.text == "Never mind" } ?? true)
         _ = await calls.endAll()
     }
@@ -541,10 +541,10 @@ extension PhoneCallsTests {
         calls.alert = { alerts.append($0) }
         calls.appActive = { true }
         try await calls.place(sessionID: "s1", to: "+12125550142", purpose: "Ask")
-        calls.sheetAppeared("s1")
+        calls.sheetAppeared(Self.callID)
         await calls.refresh(Self.callID)
         XCTAssertTrue(alerts.isEmpty, "the owner sees it on the sheet")
-        calls.sheetDisappeared("s1")
+        calls.sheetDisappeared(Self.callID)
         script.messages.append(Self.ask("call_ask_2", "Window or aisle?", at: "2026-01-01T00:00:09.000Z"))
         await calls.refresh(Self.callID)
         XCTAssertEqual(alerts, [.question(account: calls.accountID, session: "s1", profile: nil, call: Self.callID, text: "Window or aisle?")])

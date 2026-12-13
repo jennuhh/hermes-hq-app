@@ -24,6 +24,8 @@ nonisolated struct ToolDetail: Hashable, Sendable {
     /// [screen] A computer_use / browser tool's screenshot (docs/spec/3x-screen.md §5.3): a gateway path, or an inline
     /// `data:` picture that lives in memory only (never in the cache copy).
     var screenshot: ToolScreenshot? = nil
+    /// [preview-links] A finished tool's previewable output. Kept out of the transcript cache like inline screenshots.
+    var previewSuggestions: [PreviewSuggestion] = []
 }
 
 nonisolated extension ToolDetail {

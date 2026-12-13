@@ -24,7 +24,7 @@ settings:
     DEVELOPMENT_TEAM: 2Y6UGK7GET
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    MARKETING_VERSION: "1.0.7"
+    MARKETING_VERSION: "1.0.8"
     CURRENT_PROJECT_VERSION: "5"
     # Identity tables: HQ_X = $(HQ_X_$(HQ_IDENTITY)). project-original.yml sets HQ_IDENTITY_CHOICE.
     HQ_IDENTITY: $(HQ_IDENTITY_CHOICE:default=native)
@@ -94,7 +94,7 @@ packages:
     path: Packages/WallpaperArt
   Markdown:
     url: https://github.com/swiftlang/swift-markdown
-    from: 0.6.0
+    exactVersion: 0.9.0
   # [gpt-live] Google's WebRTC as a binary framework (iOS, simulator, Mac Catalyst): the GPT-Live voice session
   # (docs/spec/3x-gpt-live.md). Pinned: one Chromium milestone per tag.
   WebRTC:
@@ -121,7 +121,7 @@ packages:
     exactVersion: 0.15.4
   SwiftNIO:
     url: https://github.com/apple/swift-nio
-    from: 2.81.0
+    exactVersion: 2.106.0
 targets:
   HermesHQNative:
     type: application
@@ -132,6 +132,9 @@ targets:
           # Build-time input to scripts/licenses.py only; licenses.json is the runtime bundle resource.
           - Resources/Licenses/extra.json
       - HermesKit
+      # Also embedded by Hermes.Core. Windows CI checks out only windows/ and test fixtures.
+      - path: windows/src/Hermes.Core/Chat/ConversationGuidance.txt
+        buildPhase: resources
       - Shared
       - ShareKit            # [share] the roster the Share extension reads (docs/spec/3x-share.md)
       - ShareExtension/SharePictures.swift   # [share] only so the unit tests can exercise it
@@ -296,6 +299,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/HermesHQNative.app/HermesHQNative
+        "TEST_HOST[sdk=macosx*]": $(BUILT_PRODUCTS_DIR)/HQ.app/Contents/MacOS/HQ
   # End-to-end UI tests against the performance fixture (scripts/e2e.sh starts it and passes the credentials file
   # as TEST_RUNNER_HQN_UI_CREDENTIALS). Without it every test skips.
   HermesHQNativeUITests:

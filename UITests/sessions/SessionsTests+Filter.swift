@@ -193,7 +193,7 @@ extension SessionsTests {
         shot(app, "project-renamed")
     }
 
-    /// Delete Project…: a saved project's header hold › Delete Project… asks first, then `projects.delete`; the
+    /// Remove Saved Project…: a saved project's header hold › Remove Saved Project… asks first, then `projects.delete`; the
     /// header goes. Home has no Delete.
     @MainActor func test23d_DeleteProjectFromItsHeader() throws {
         let app = launch()
@@ -215,24 +215,24 @@ extension SessionsTests {
             home.press(forDuration: 1.0)
             // [manual-order] Home's menu holds only the order rows; it goes with a tap on the dimmed list.
             XCTAssertTrue(app.buttons["Add to Favorites"].waitForExistence(timeout: 4), "Home's menu")
-            XCTAssertFalse(app.buttons["Delete Project…"].exists, "Home can't be deleted")
+            XCTAssertFalse(app.buttons["Remove Saved Project…"].exists, "Home can't be deleted")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.15)).tap()
             XCTAssertTrue(waitUntil(4) { !app.buttons["Add to Favorites"].exists }, "Home's menu closed")
         }
         let site = header(app, "Website")
         reveal(app, site)
         site.press(forDuration: 1.0)
-        let delete = app.buttons["Delete Project…"]
+        let delete = app.buttons["Remove Saved Project…"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5), "the header's hold menu")
         shot(app, "project-header-menu-delete")
         delete.tap()
-        let alert = app.alerts["Delete “Website”?"]
+        let alert = app.alerts["Remove “Website”?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 3), "asked first")
         XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'kept'")).firstMatch.exists,
                       "says the chats and folder are kept")
         shot(app, "project-delete-confirm")
         XCTAssertTrue(rpc("projects.delete").isEmpty, "nothing deleted before the confirmation")
-        press(alert.buttons["Delete Project"])
+        press(alert.buttons["Remove Saved Project"])
         XCTAssertTrue(waitUntil(8) {
             self.rpc("projects.delete").contains { $0["profile"] as? String == "default" && $0["id"] as? String == "p_site" }
         }, "projects.delete (\(rpc("projects.delete")))")
@@ -461,6 +461,36 @@ extension SessionsTests {
         XCTAssertEqual(button.label, "Filter and Sort, 1 filter on")
         XCTAssertEqual(button.value as? String, "Unread")
         shot(app, "A6-strip-unread")
+    }
+
+    /// Single-row iPhone Sessions header: Working never opens a second triage pill row in Projects or Chats,
+    /// and Filter › Status surfaces live status counts instead.
+    @MainActor func test25b_NoSecondTriageRowAndFilterStatusCounts() throws {
+        fixture("/__fixture/mode", ["working": ["s-garden"]])
+        let app = launch(projectPages: true)
+        XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))
+        XCTAssertTrue(waitUntil(10) { self.labelOf(self.row(app, "s-garden")).contains("Working") }, "s-garden is working")
+        XCTAssertFalse(app.buttons["sessions.chip.status.working"].exists, "no Work pill on Chats")
+        XCTAssertFalse(app.buttons["sessions.chip.status.needsYou"].exists, "no Needs pill on Chats")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot(app, "single-row-chats")
+
+        let toProjects = app.buttons["sessions.pills.projects"]
+        XCTAssertTrue(toProjects.waitForExistence(timeout: 10), "Projects side of switch")
+        toProjects.tap()
+        XCTAssertTrue(waitUntil(6) { toProjects.isSelected }, "switched to Projects")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(app.buttons["sessions.chip.status.working"].exists, "no Work pill on Projects")
+        XCTAssertFalse(app.buttons["sessions.chip.status.needsYou"].exists, "no Needs pill on Projects")
+        shot(app, "single-row-projects")
+
+        openFilter(app)
+        tapFilter(app, "status")
+        let working = filterItem(app, "status.working")
+        XCTAssertTrue(working.waitForExistence(timeout: 4), "Working row in Filter › Status")
+        XCTAssertTrue(working.label.contains("(1)"), "live count beside Working (\(working.label))")
+        shot(app, "filter-status-counts")
+        closeFilter(app)
     }
 
     /// A7: Project narrows the list; All Bots off lights the Hermes chip; Show › Archived adds the archived chats.
@@ -948,6 +978,7 @@ extension SessionsTests {
         let sent = waitUntil(8) { self.rpc("projects.create").contains { $0["name"] as? String == "Beds" && $0["profile"] as? String == "default" } }
         if !sent { shot(app, "D4-create-not-sent") }
         XCTAssertTrue(sent, "projects.create for Beds (\(rpc("projects.create")); alerts \(app.alerts.allElementsBoundByIndex.map(\.label)))")
+        press(app.alerts["Move to Beds?"].buttons["Move Chat"])
         XCTAssertTrue(waitUntil(20) { self.rpc("session.workspace.move").contains { $0["session_key"] as? String == "s-garden" && $0["cwd"] as? String == "~/beds" } },
                       "then the chat moves into it")
         shot(app, "D4-moved")

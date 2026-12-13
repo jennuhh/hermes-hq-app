@@ -319,7 +319,7 @@ final class ProactivityBetaModel {
             let pages = try? await DashboardPagesAPI.list(client, profile: asked)
             guard asked == profile else { return }
             dashboardPage = pages?.first { $0.name == ProactivityBeta.pluginName }
-            if let pages { PluginPagesMore.note(pages, profile: asked) }
+            if let pages { PluginPagesMore.note(pages, profile: asked, account: client.account.id) }
             return
         } catch {
             guard asked == profile else { return }
@@ -360,10 +360,19 @@ final class ProactivityBetaModel {
         clearFeedback()
         defer { bumpPending("install", by: -1) }
         do {
-            let result = try await capabilities.plugin(
-                .install(identifier: ProactivityBeta.pluginSource, force: false, enable: true, ref: nil),
-                profile: profile
-            )
+            let result: PluginResult
+            do {
+                result = try await capabilities.plugin(
+                    .install(identifier: ProactivityBeta.pluginSource, force: false, enable: true, ref: nil),
+                    profile: profile
+                )
+            } catch where CapabilitiesStore.isCautionScanBlock(error) {
+                AppLog.note("proactivity", "install: retrying first-party HQ plugin past caution scan")
+                result = try await capabilities.plugin(
+                    .install(identifier: ProactivityBeta.pluginSource, force: true, enable: true, ref: nil),
+                    profile: profile
+                )
+            }
             if result.consentRequired {
                 say("Hermes asks to confirm this one in its terminal: hermes plugins install \(ProactivityBeta.pluginSource) --enable",
                     at: .setup, error: true)

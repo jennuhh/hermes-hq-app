@@ -111,6 +111,29 @@ nonisolated enum SessionLatestRules {
 }
 
 extension SessionStore {
+    struct LatestMiss {
+        let at: Double
+        let count: Int?
+        // A valid empty tail lasts until activity changes. A transport error is short-lived.
+        let retryAfter: ContinuousClock.Instant?
+
+        func covers(_ row: SidebarSessionRow) -> Bool {
+            at == row.recency && count == row.messageCount && (retryAfter.map { .now < $0 } ?? true)
+        }
+    }
+
+    func prioritizeLatest(_ keys: Set<String>) {
+        guard !stopped, !latestPause, timing.readsLatest, keys != latestVisible else { return }
+        latestVisible = keys
+        guard latestVisibleTask == nil else { return }
+        latestVisibleTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self, !Task.isCancelled else { return }
+            self.latestVisibleTask = nil
+            self.refreshLatest()
+        }
+    }
+
     /// The newest message to show for `row`, else nil (the gateway's preview stands).
     func latestText(_ row: SidebarSessionRow) -> String? {
         guard let text = device.latest[Self.writeKey(id: row.id, profile: row.profile)]?.text,
@@ -122,7 +145,7 @@ extension SessionStore {
     /// When viewing a single project page, prioritize that project's live and archived (Done) chats so older coding
     /// rows and Done rows don't fall outside the global top-60 window and drop to "No recent update".
     func refreshLatest() {
-        guard !stopped, timing.readsLatest else { return }
+        guard !stopped, timing.readsLatest, appActive, !latestPause else { return }
         let livePool = (recents + messaging).filter { ($0.messageCount ?? 1) > 0 && !SessionRules.isBotChat($0) }
             .sorted { $0.recency > $1.recency }
         let archivedPool = archivedRows.filter { ($0.messageCount ?? 1) > 0 && !SessionRules.isBotChat($0) }
@@ -131,13 +154,19 @@ extension SessionStore {
         var pickedKeys = Set<String>()
         func add(_ rows: some Sequence<SidebarSessionRow>, cap: Int) {
             var added = 0
-            for row in rows where added < cap {
+            for row in rows {
+                if added >= cap || candidates.count >= SessionLatestRules.window { break }
                 let key = Self.writeKey(id: row.id, profile: row.profile)
                 if pickedKeys.insert(key).inserted {
                     candidates.append(row)
                     added += 1
                 }
             }
+        }
+        if !latestVisible.isEmpty || !latestStale.isEmpty {
+            let preferred = latestVisible.union(latestStale)
+            add((livePool + archivedPool).lazy.filter { preferred.contains(Self.writeKey(id: $0.id, profile: $0.profile)) },
+                cap: SessionLatestRules.window)
         }
         if view.projectFilter.count == 1, let projectKey = view.projectFilter.first {
             let projectLive = livePool.filter { projectKeyFor(cwd: $0.cwd, profile: $0.profile) == projectKey }
@@ -149,7 +178,11 @@ extension SessionStore {
         if view.showArchived {
             add(archivedPool, cap: SessionLatestRules.window)
         }
+        // Replan pending work from the most recent list and viewport. Existing reads finish independently.
+        latestQueue.removeAll(keepingCapacity: true)
+        if latestMisses.count > SessionLatestRules.keep { latestMisses = latestMisses.filter { pickedKeys.contains($0.key) } }
         var queued = 0
+        var seeded = false
         for row in candidates {
             let key = Self.writeKey(id: row.id, profile: row.profile)
             let cached = device.latest[key]
@@ -157,12 +190,20 @@ extension SessionStore {
             let sameCount = cached?.count == nil || row.messageCount == nil || cached?.count == row.messageCount
             let current = !stale && cached?.projectionVersion == 1 && cached?.at == row.recency && sameCount && cached?.role != nil
                 && !TimelineNotes.isTaskSnapshot(cached?.text ?? "") && !TimelineNotes.isScheduledWake(cached?.text ?? "")
-            if current || latestReads.contains(key) || latestQueue.contains(where: { $0.id == row.id && $0.profile == row.profile }) { continue }
-            latestStale.remove(key)
+            if current || latestReads.contains(key) { continue }
+            if !stale, latestMisses[key]?.covers(row) == true { continue }
+            if account.isOpenClaw, !stale, let role = row.openClawPreviewRole,
+               role == "assistant" || role == "user", let text = row.preview, !text.isEmpty {
+                device.latest[key] = SessionLatestMessage(at: row.recency, text: text, role: role, count: row.messageCount)
+                latestDirty += 1
+                seeded = true
+                continue
+            }
             latestQueue.append(row)
             queued += 1
         }
         if queued > 0 { AppLog.trace("sessions", "latest preview: \(queued) rows queued of \(candidates.count) candidates") }
+        if seeded { flushLatest(immediate: true) }
         pumpLatest()
     }
 
@@ -192,7 +233,7 @@ extension SessionStore {
         // The row's recency and count are the ones before this message: the next read that moves either confirms with the gateway.
         device.latest[key] = update
         AppLog.trace("sessions", "latest preview \(AppLog.tag(sessionId)): set from this device's own send/reply")
-        persistState()
+        persistState(sync: false)
         rebuild()
     }
 
@@ -206,45 +247,57 @@ extension SessionStore {
         guard device.latest[key] != message else { return }
         device.latest[key] = message
         confirmedReplyRecency[key] = row.recency
-        persistState()
+        persistState(sync: false)
         rebuild()
     }
 
     @concurrent
-    private static func fetchLatest(client: any GatewayClient, row: SidebarSessionRow) async -> SessionLatestMessage? {
+    private static func fetchLatest(client: any GatewayClient, row: SidebarSessionRow) async throws -> SessionLatestMessage? {
         let query = [URLQueryItem(name: "profile", value: row.profile),
                      URLQueryItem(name: "limit", value: String(SessionLatestRules.tail)),
                      URLQueryItem(name: "order", value: "latest"),
                      URLQueryItem(name: "inline_images", value: "false")]
         let path = "/api/sessions/\(HistoryRequest.encodePathSegment(row.id))/messages"
-        guard let data = try? await client.get(path, query), let root = try? JSONValue.parseFast(data),
-              let found = SessionLatestRules.latestMessage(root["messages"]?.array ?? []) else { return nil }
+        let data = try await client.get(path, query)
+        guard let messages = try JSONValue.parseFast(data)["messages"]?.array else { throw SidebarPayload.DecodeError.notASidebar }
+        guard let found = SessionLatestRules.latestMessage(messages) else { return nil }
         return SessionLatestMessage(at: row.recency, text: found.text, role: found.role, count: row.messageCount)
     }
 
     private func pumpLatest() {
+        guard !stopped, appActive, !latestPause else { return }
         while latestReads.count < SessionLatestRules.parallel, !latestQueue.isEmpty {
             let row = latestQueue.removeFirst()
             let key = Self.writeKey(id: row.id, profile: row.profile)
             latestReads.insert(key)
+            latestStale.remove(key)
+            let generation = latestGeneration
             let client = self.client
             let previous = device.latest[key]
             Task { [weak self] in
-                let message = await Self.fetchLatest(client: client, row: row)
-                self?.latestRead(key, row: row, message: message, previous: previous)
+                let message: SessionLatestMessage?
+                var failed = false
+                do { message = try await Self.fetchLatest(client: client, row: row) }
+                catch { failed = true; message = nil }
+                guard let self, self.latestGeneration == generation else { return }
+                self.latestRead(key, row: row, message: message, previous: previous, failed: failed)
             }
         }
     }
 
-    private func latestRead(_ key: String, row: SidebarSessionRow, message: SessionLatestMessage?, previous: SessionLatestMessage?) {
+    private func latestRead(_ key: String, row: SidebarSessionRow, message: SessionLatestMessage?, previous: SessionLatestMessage?, failed: Bool) {
         latestReads.remove(key)
         defer { pumpLatest() }
         guard !stopped else { return }
         // A newer list page or local update wins over a slow history response.
-        let current = (recents + cron + messaging + archivedRows).first { $0.id == row.id && $0.profile == row.profile }
+        let current = previewRows[key]
         let rowMoved = current != nil && (current?.recency != row.recency || current?.messageCount != row.messageCount)
         let markedStale = latestStale.contains(key)
-        let eligible = current != nil && !rowMoved && device.latest[key] == previous
+        let eligible = current != nil && !rowMoved && !markedStale && device.latest[key] == previous
+        if eligible {
+            latestMisses[key] = message == nil ? LatestMiss(at: row.recency, count: row.messageCount,
+                retryAfter: failed ? .now + .seconds(15) : nil) : nil
+        }
         if eligible, let message, device.latest[key] != message {
             device.latest[key] = message
             confirmedReplyRecency[key] = nil
@@ -268,12 +321,17 @@ extension SessionStore {
             latestDirty = 0
             if device.latest.count > SessionLatestRules.keep {
                 let before = device.latest.count
-                let known = Set((recents + cron + messaging + archivedRows).map { Self.writeKey(id: $0.id, profile: $0.profile) })
-                device.latest = device.latest.filter { known.contains($0.key) }
+                let visible = latestVisible
+                let keep = device.latest.keys.filter { previewRows[$0] != nil }.sorted { lhs, rhs in
+                    if visible.contains(lhs) != visible.contains(rhs) { return visible.contains(lhs) }
+                    return (device.latest[lhs]?.at ?? 0) > (device.latest[rhs]?.at ?? 0)
+                }.prefix(SessionLatestRules.keep)
+                let retained = Set(keep)
+                device.latest = device.latest.filter { retained.contains($0.key) }
                 AppLog.trace("sessions", "latest preview cache trimmed \(before) -> \(device.latest.count)")
             }
             AppLog.trace("sessions", "latest preview: \(dirty) rows updated, written")
-            persistState()
+            persistState(sync: false)
             rebuild()
             return
         }

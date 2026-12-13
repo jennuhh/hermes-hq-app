@@ -82,6 +82,28 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     /// [message-colour] What the Mac's chosen row is tinted with (`MacSelection.accent`).
     var chosenRow: RGBA { rowAccent ?? tint }
 
+    /// On near-white chat pages, lift asks and their receipts with neutral ink without changing draft cards,
+    /// notification cards or the dividers inside an ask.
+    struct AskSurface: Sendable, Hashable {
+        let fill, edge, detail: RGBA
+    }
+    private(set) var lightAsk: AskSurface?
+    var ask: AskSurface { lightAsk ?? AskSurface(fill: decisionCard, edge: decisionEdge, detail: label2) }
+
+    /// Most skins can keep the question dock's ring. System tertiary labels can disappear on the card.
+    var askMark: RGBA {
+        ThemeMath.readable(label3, text: label, on: [ask.fill.over(page.over(.white))], ratio: 3)
+    }
+
+    mutating func resolveAskSurface(increasedContrast: Bool = false) {
+        let ground = page.over(.white)
+        guard ground.labL > 96, decisionCard.over(ground).labDistance(to: ground) < 5 else { return }
+        let fill = label.alpha(0.08).over(ground)
+        let edge = ThemeMath.readable(strokePrimary, text: label, on: [fill, ground], ratio: increasedContrast ? 4.5 : 3)
+        lightAsk = AskSurface(fill: fill, edge: edge, detail: ThemeMath.readable(label2, text: label, on: [fill]))
+        decisionTagFg = ThemeMath.readable(decisionTagFg, text: label, on: [decisionTagBg.over(fill), fill])
+    }
+
     /// [portal] The accent as a FILL where the look keeps one colour for fills and another for words (Portal dark: the
     /// desktop's switch track, primary button, selected segment and send button are its brand fill, raw.css:6, and
     /// `tint` is the brand ink lightened for text on navy, raw.css:8); nil: `tint`, as ever.
@@ -92,13 +114,9 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     /// selection's ring and tick), and the ink on it. Words and glyphs on the page keep `tint` / `tintText`.
     var tintFill: RGBA { brandFill ?? tint }
     var onTintFill: RGBA { onBrandFill ?? onTint }
-    /// A picked card's ring (a theme, a look, a background): the readable accent, [portal] and the brand fill in
-    /// Portal, where the desktop rings its selected card in it in both modes (measured #0000F2, desktop-05a). On the
-    /// dark card that is 2.1:1, under the 3:1 a boundary needs, so High Contrast (`ringReads`) puts the readable
-    /// accent back here, and iOS Increase Contrast does where the ring is drawn (`HQPalette.selectionRing`, which
-    /// has the trait this token has not); a bare tick is always drawn in `tintText`.
-    var selectionRing: RGBA { ringReads ? tintText : brandFill ?? tintText }
-    var ringReads = false
+    /// A picked card's ring (a theme, a look, a background). Portal always uses its readable accent here.
+    /// Its blue brand fill is only 2.1:1 on a dark card.
+    var selectionRing: RGBA { tintText }
 
     /// [portal] The message bar's outline at rest where the look gives it a line of its own (Portal: the desktop's
     /// card border, `portalDesktop`); nil: `strokeSecondary`, as ever.
@@ -148,6 +166,14 @@ nonisolated struct ThemeSet: Sendable, Hashable {
     var systemContrastDark: ThemeTokens?
 
     func tokens(dark wantsDark: Bool) -> ThemeTokens { wantsDark ? dark : light }
+
+    /// Haze pairs a darker window frame with a lavender selection in both looks.
+    /// Other skins keep the Mac's standard frame shading and selection rules.
+    func macSidebarPalette(dark: Bool) -> (frame: RGBA, selection: RGBA)? {
+        guard state.skinID == "factory-dark" else { return nil }
+        let palette = state.skin.seeds(dark: dark)
+        return (palette.sidebarBackground ?? palette.background, palette.accent)
+    }
 
     /// The tokens to draw with: iOS Increase Contrast turns the Desktop Look's High Contrast on.
     func tokens(dark wantsDark: Bool, increaseContrast: Bool) -> ThemeTokens {
@@ -203,6 +229,7 @@ nonisolated enum ThemeResolver {
             // dark when Light is asked for.
             let dark = skin.id == SkinCatalog.defaultID && !state.desktopLook ? wantsDark : seeds.rendersDark
             var t = state.desktopLook ? desktop(seeds, dark: dark, contrast: contrast, skinID: skin.id, side: state.side) : ios(skin, seeds, dark: dark)
+            if !state.desktopLook && !dark { t.resolveAskSurface() }
             paintMessage(&t, state.appliedMessageColour, dark: dark)
             if let own = skin.syntax?.pick(dark) { t.syntax = syntax(own, on: t.codeFillOnBubble.over(t.botBubble.over(t.page.over(.white))), dark: dark) }
             return t
@@ -407,20 +434,21 @@ nonisolated enum ThemeResolver {
             let decisionGround = t.decisionCard.over(pageGround)
             let pressedGround = t.cellPressed.over(pageGround)
             let anchor: RGBA = dark ? .white : .black
-            // Primary text, links, code text and semantic status colours must read at >= 4.5:1 on cards and replies too.
-            t.label = ThemeMath.readable(t.label, text: anchor,
-                                         on: [pageGround, groupedGround, cardGround, bubbleGround, promptGround, decisionGround, pressedGround], ratio: 4.5)
-            t.label2 = ThemeMath.readable(t.label2, text: t.label, on: [pageGround, groupedGround, cardGround, bubbleGround, decisionGround], ratio: 4.5)
-            t.tintText = ThemeMath.readable(t.tint, text: t.label,
-                                            on: [pageGround, groupedGround, cardGround, bubbleGround, promptGround, decisionGround], ratio: 4.5)
+            let surfaces = [pageGround, groupedGround, cardGround, bubbleGround, promptGround, decisionGround,
+                            t.elevated.over(pageGround), pressedGround]
+            t.label = ThemeMath.readable(t.label, text: anchor, on: surfaces)
+            t.label2 = ThemeMath.readable(t.label2, text: t.label, on: surfaces)
+            // The quiet glyphs in menus and Settings need 3:1. The attachment menu uses muted for actual subtitles.
+            t.label3 = ThemeMath.readable(t.label3, text: t.label, on: surfaces, ratio: 3)
+            t.muted = ThemeMath.readable(t.muted, text: t.label, on: surfaces)
+            t.tintText = ThemeMath.readable(t.tint, text: t.label, on: surfaces)
             t.decisionTagBg = t.tint.alpha(dark ? 0.18 : 0.12)
             t.decisionTagFg = ThemeMath.readable(t.tintText, text: anchor, on: [t.decisionTagBg.over(decisionGround), decisionGround], ratio: 4.5)
             let codeGrounds = [t.codeFill.over(pageGround), t.codeFillOnBubble.over(bubbleGround)]
             t.codeText = ThemeMath.readable(t.codeText, text: anchor, on: codeGrounds, ratio: 4.5)
-            let statusGrounds = [pageGround, cardGround, bubbleGround, promptGround, decisionGround]
-            t.red = ThemeMath.readable(t.red, text: anchor, on: statusGrounds, ratio: 4.5)
-            t.orange = ThemeMath.readable(t.orange, text: anchor, on: statusGrounds, ratio: 4.5)
-            t.green = ThemeMath.readable(t.green, text: anchor, on: statusGrounds, ratio: 4.5)
+            t.red = ThemeMath.readable(t.red, text: anchor, on: surfaces)
+            t.orange = ThemeMath.readable(t.orange, text: anchor, on: surfaces)
+            t.green = ThemeMath.readable(t.green, text: anchor, on: surfaces)
         }
         t.onTint = bestOnTint(for: t.tint, page: t.page, keepWhite: skin.id == SkinCatalog.iosID)
         if let own = skin.ownLook?.pick(dark) {
@@ -723,17 +751,17 @@ nonisolated enum ThemeResolver {
         let promptCard = liftedCard(page: page, ink: ink, label: primaryLabel, dark: dark, contrast: contrast)
         let promptGround = promptCard.over(pageGround)
         // Legible colours (desktop-look.ts:64-128): check against page, grouped, cards/replies, prompt cards, and tab bars.
+        let surfaces = [pageGround, groupedGround, groupedCardGround, editorGround, promptGround, elevatedGround, sidebarGround, pressedGround]
         let accentText = ThemeMath.readable(ThemeMath.legible(source: accent, text: primaryLabel, page: page),
-                                            text: primaryLabel,
-                                            on: [pageGround, groupedGround, groupedCardGround, editorGround, promptGround, elevatedGround, sidebarGround], ratio: 4.5)
+                                            text: primaryLabel, on: surfaces)
         var label2 = ThemeMath.legible(source: label2Seed, text: primaryLabel, page: page)
         if contrast {
             label2 = label2.mixOklab(65, primaryLabel)
             label3 = textTertiary.mixOklab(70, primaryLabel)
-            tabIdle = label2
         }
-        label2 = ThemeMath.readable(label2, text: primaryLabel,
-                                    on: [pageGround, groupedGround, groupedCardGround, editorGround, promptGround, sidebarGround], ratio: 4.5)
+        label2 = ThemeMath.readable(label2, text: primaryLabel, on: surfaces)
+        label3 = ThemeMath.readable(label3, text: primaryLabel, on: surfaces, ratio: contrast ? 4.5 : 3)
+        if contrast { tabIdle = label2 }
         t.page = page
         t.label = primaryLabel; t.label2 = label2; t.label3 = label3
         t.tint = accentText; t.tintText = accentText
@@ -745,7 +773,7 @@ nonisolated enum ThemeResolver {
         t.cellPressed = pressedGround
         t.groupedCard = groupedCard; t.lifted = editor
         t.searchFill = bgTertiary
-        t.muted = textQuaternary.over(page)
+        t.muted = ThemeMath.readable(textQuaternary.over(page), text: primaryLabel.over(page), on: surfaces)
         t.botBubble = editor
         t.promptCard = promptCard
         t.promptEdge = contrast ? strokePrimary : strokeSecondary
@@ -762,7 +790,9 @@ nonisolated enum ThemeResolver {
             meInk = primaryLabel.mixOklab(keep, strongest)
             if meInk.over(meGround).contrast(with: meGround) >= 4.5 { break }
         }
-        t.meBubble = meBubble; t.meText = meInk; t.meTime = textTertiary
+        t.meBubble = meBubble; t.meText = meInk
+        // The same ink appears on timestamps and attachment details. The box can be much darker than the page.
+        t.meTime = ThemeMath.readable(textTertiary, text: meInk, on: [meGround])
         t.codeFill = editor; t.codeFillOnBubble = editor
         t.codeText = ThemeMath.readable(ink.alpha(0.86).over(editor), text: anchor, on: [editorGround], ratio: 4.5)
         t.grouped = grouped
@@ -775,13 +805,12 @@ nonisolated enum ThemeResolver {
         let tabSeed = skinID == "nous-alt" && dark ? seeds.ring : (dark ? accent.raisingL(to: 57) : accent)
         t.tabSelected = resolveTabSelected(accent: tabSeed, label: contrast ? anchor : primaryLabel,
                                            idle: t.tabIdle, grounds: [barGround, sidebarGround, pageGround], dark: dark)
-        t.composerGlyph = ThemeMath.readable(label3, text: primaryLabel, on: [editorGround], ratio: 3.0)
+        t.composerGlyph = label3    // editorGround is included in surfaces
         t.caret = primaryLabel
         // Status colours keep iOS's own (a Failed job, an error), in the shade that reads on page, cards and bubbles.
-        let statusGrounds = [pageGround, groupedGround, groupedCardGround, editorGround, promptGround]
-        t.red = ThemeMath.readable(t.red, text: anchor, on: statusGrounds, ratio: 4.5)
-        t.orange = ThemeMath.readable(t.orange, text: anchor, on: statusGrounds, ratio: 4.5)
-        t.green = ThemeMath.readable(t.green, text: anchor, on: statusGrounds, ratio: 4.5)
+        t.red = ThemeMath.readable(t.red, text: anchor, on: surfaces)
+        t.orange = ThemeMath.readable(t.orange, text: anchor, on: surfaces)
+        t.green = ThemeMath.readable(t.green, text: anchor, on: surfaces)
         return t
     }
 
@@ -793,11 +822,10 @@ nonisolated enum ThemeResolver {
     /// `components/assistant-ui/thread`. `themes/portal.ts` is the classic shell's palette; the redesigned shell
     /// re-points every surface, so only its ink and its dark primary pair are read here.
     ///
-    /// The desktop has no High Contrast. The app's is built from ink steps the desktop already has, each a step or
-    /// more stronger than at rest: the inks, the lines and the edges. The stage, the panels, the cards and the brand
-    /// colours do not move, but for the light pending orange, which takes the desktop's darker waiting ink so that
-    /// it reads at 4.5:1 on a Settings card. Three fills do: your message's box, a code card and a table's head take the selected-row
-    /// step (color.css:201), and the pressed control fill takes ink 14 (raw.css:117).
+    /// The app's High Contrast uses stronger ink steps from the desktop for words, lines and edges. The stage,
+    /// panels, cards and brand colours stay the same, including the darker waiting ink used in light mode.
+    /// Your message's box, a code card and a table's head take the selected-row step (color.css:201).
+    /// The pressed control fill takes ink 14 (raw.css:117).
     static func portalDesktop(dark: Bool, contrast: Bool) -> ThemeTokens {
         let white = RGBA.white, black = RGBA.black, clear = RGBA(unit: 0, 0, 0, 0)
         let blue = RGBA(hex: 0x0000F2)                             // raw.css:6, the tint of every panel (color.css:10)
@@ -919,9 +947,6 @@ nonisolated enum ThemeResolver {
         // :40): the running app's switch track, selected segment and "SELECTED" tag measure #0000F2 in dark.
         t.brandFill = blue
         t.onBrandFill = RGBA(hex: 0xF2F2F2)
-        // Selected Look/Theme card rings always use the readable accent (`tintText`: #8585FF in dark at 6.5:1 on navy,
-        // #0000F2 in light at 8.2:1) rather than #0000F2 on navy (2.1:1).
-        t.ringReads = true
         // The card's border at rest: --portal-stroke-control in light, the hairline in dark (portal-composer.css:821,
         // :826-829; color.css:434, :266). High Contrast: raw.css:122, always under the typing line's 60 %.
         t.composerRest = step(26, 10, strong: 50)

@@ -186,7 +186,43 @@ public sealed record ConnectorPolicyView(ConnectorPolicyRules? Member, IReadOnly
 
 public enum ConnectionTargetState { Pending, Initiated, Connected, Skipped, Failed, Expired, NotConnected }
 
-public sealed record ConnectionTarget(string Name, ConnectionTargetState State, string Detail, string? ConnectUrl, string ConnectionId);
+/// [v1.0.2] Action verb on a `ConnectionOperationTarget` (`ConnectionTargetAction`).
+public enum ConnectionTargetAction { Authorize, Connect, Disable, Enable, Install, Reconnect, Remove }
+
+/// [v1.0.2] Scrubbed MCP launch preview (`ConnectionTargetLaunch`, including `previous_target` diff on updates).
+public sealed record ConnectionTargetLaunch(
+    string Kind,
+    string Target,
+    IReadOnlyList<string> Env,
+    string? Cwd = null,
+    string? PreviousTarget = null)
+{
+    public bool HasTargetDiff => !string.IsNullOrEmpty(PreviousTarget) && !string.Equals(PreviousTarget, Target, StringComparison.Ordinal);
+
+    public static ConnectionTargetLaunch? Parse(JsonNode? node)
+    {
+        if (node is not JsonObject || node.Text("kind") is not { } kind || node.Text("target") is not { } target) return null;
+        var env = (node.Arr("env") ?? []).Select(J.AsString).Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)).Select(s => s!).ToList();
+        return new ConnectionTargetLaunch(kind, target, env, node.Text("cwd"), node.Text("previous_target"));
+    }
+}
+
+public sealed record ConnectionTarget(string Name, ConnectionTargetState State, string Detail, string? ConnectUrl, string ConnectionId)
+{
+    /// [v1.0.2] MCP / connector operation card fields (`ConnectionOperationTarget`).
+    public ConnectionTargetAction? Action { get; init; }
+    public ConnectionTargetLaunch? Launch { get; init; }
+    public IReadOnlyList<string> Tools { get; init; } = [];
+    public int? ToolCount { get; init; }
+    public string? ToolsListing { get; init; }
+    public string? ServerInstructions { get; init; }
+    public bool IsUpdate { get; init; }
+    public bool IsDisabled { get; init; }
+    public bool IsRemoved { get; init; }
+    public string? Hint { get; init; }
+
+    public int EffectiveToolCount => ToolCount ?? Tools.Count;
+}
 
 public sealed record ConnectionOperation(string OpId, IReadOnlyList<string> Connectors, long Seq, double DeadlineAt, bool Settled,
     string? SettledBy, IReadOnlyList<ConnectionTarget> Targets)
@@ -205,6 +241,12 @@ public sealed record ConnectionOperation(string OpId, IReadOnlyList<string> Conn
             var reissued = t.State == ConnectionTargetState.Initiated && held.State != ConnectionTargetState.Initiated;
             if (row.ConnectUrl == null && !reissued && t.State == ConnectionTargetState.Initiated) row = row with { ConnectUrl = held.ConnectUrl };
             if (row.ConnectionId.Length == 0) row = row with { ConnectionId = held.ConnectionId };
+            if (row.Action == null && held.Action != null) row = row with { Action = held.Action };
+            if (row.Launch == null && held.Launch != null) row = row with { Launch = held.Launch };
+            if (row.Tools.Count == 0 && held.Tools.Count > 0) row = row with { Tools = held.Tools };
+            if (row.ToolCount == null && held.ToolCount != null) row = row with { ToolCount = held.ToolCount };
+            if (row.ToolsListing == null && held.ToolsListing != null) row = row with { ToolsListing = held.ToolsListing };
+            if (row.ServerInstructions == null && held.ServerInstructions != null) row = row with { ServerInstructions = held.ServerInstructions };
             return row;
         }).ToList();
         return this with { Seq = snapshot.Seq, DeadlineAt = snapshot.DeadlineAt, Settled = snapshot.Settled, SettledBy = snapshot.SettledBy, Targets = targets };
@@ -270,11 +312,35 @@ public static class ManagedWire
         if (v.Text("op_id") is not { } op) return null;
         var targets = (v.Arr("targets") ?? []).Select(r => r.Text("name") is { } n
             ? new ConnectionTarget(n, State(r.Text("state")), r.Text("detail") ?? "", r.Text("connect_url"), r.Text("connection_id") ?? "")
+            {
+                Action = ActionOf(r.Text("action")),
+                Launch = ConnectionTargetLaunch.Parse(r.Get("launch")),
+                Tools = Strings(r.Get("tools")),
+                ToolCount = r.Int("tool_count") is { } tc ? (int)tc : null,
+                ToolsListing = r.Text("tools_listing"),
+                ServerInstructions = r.Text("server_instructions"),
+                IsUpdate = r.Bool("update") == true,
+                IsDisabled = r.Bool("disabled") == true,
+                IsRemoved = r.Bool("removed") == true,
+                Hint = r.Text("hint"),
+            }
             : null).OfType<ConnectionTarget>().ToList();
         var settled = v.Bool("settled") ?? (v.Get("settled_at") is { } s && s.GetValueKind() != System.Text.Json.JsonValueKind.Null);
         return new(op, connectors is { Count: > 0 } ? connectors : [.. targets.Select(t => t.Name)], v.Int("seq") ?? 0, v.Num("deadline_at") ?? 0,
             settled, v.Text("settled_by"), targets);
     }
+
+    private static ConnectionTargetAction? ActionOf(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
+    {
+        "authorize" => ConnectionTargetAction.Authorize,
+        "connect" => ConnectionTargetAction.Connect,
+        "disable" => ConnectionTargetAction.Disable,
+        "enable" => ConnectionTargetAction.Enable,
+        "install" => ConnectionTargetAction.Install,
+        "reconnect" => ConnectionTargetAction.Reconnect,
+        "remove" => ConnectionTargetAction.Remove,
+        _ => null,
+    };
 
     private static ConnectionTargetState State(string? s) => s switch
     {

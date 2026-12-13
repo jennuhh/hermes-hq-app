@@ -44,6 +44,7 @@ public sealed partial class BotStore
     private readonly IDeviceStore _disk;
     private readonly string _diskKey;
     private readonly object _gate = new();
+    private bool _firstFullRead = true;
     private readonly SemaphoreSlim _rosterGate = new(1, 1);
     private readonly Dictionary<string, SemaphoreSlim> _serial = [];
     private readonly Dictionary<string, DateTimeOffset> _metaWriteAt = [];
@@ -124,7 +125,8 @@ public sealed partial class BotStore
         try
         {
             var issued = DateTimeOffset.UtcNow;
-            if (!HasRoster)
+            var client = (_gw as ClientGateway)?.Client;
+            if (!HasRoster && client?.HasLaunchRoster != true)
             {
                 try
                 {
@@ -139,7 +141,16 @@ public sealed partial class BotStore
                 catch (GatewayException) { }
             }
             var started = DateTimeOffset.UtcNow;
-            var result = await _gw.CallAsync("profiles.list", new JsonObject(), FullTimeout, ct);
+            JsonNode result;
+            if (client != null)
+            {
+                var read = await client.ReadRosterAsync(_firstFullRead, FullTimeout, ct, issued);
+                _firstFullRead = false;
+                issued = read.Issued;
+                result = read.Raw;
+                started = issued;
+            }
+            else result = await _gw.CallAsync("profiles.list", new JsonObject(), FullTimeout, ct);
             LastReadTook = DateTimeOffset.UtcNow - started;
             ApplyFull(result, issued);
         }

@@ -9,7 +9,9 @@ extension SettingsEndToEndTests {
         notes.tap()
         let composer = app.textViews["composer.text"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["No messages yet. Say hello."].waitForExistence(timeout: 8))
+        let greeting = app.staticTexts["chat.intro.title"]
+        XCTAssertTrue(greeting.waitForExistence(timeout: 8))
+        XCTAssertTrue(greeting.label == "Where should we start?" || app.staticTexts["No messages yet. Say hello."].exists)
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let tipClose = app.buttons["memo.tip.close"]

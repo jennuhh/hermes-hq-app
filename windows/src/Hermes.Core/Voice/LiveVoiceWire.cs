@@ -222,6 +222,52 @@ public static class LiveVoiceWire
     }
 }
 
+// MARK: - Realtime WebSocket Endpoint Pinning
+
+/// Pins GPT Live (`api.openai.com`) and Grok Live (`api.x.ai`) WebSocket endpoints to `wss://`
+/// with no embedded `UserInfo` (allowing `ws://127.0.0.1` only under `#if DEBUG` when explicitly requested).
+public static class LiveVoiceEndpoints
+{
+    public const string OpenAiHost = "api.openai.com";
+    public const string GrokHost = "api.x.ai";
+
+    public static bool IsAllowedOpenAi(Uri? uri, bool allowDebugLoopback = false) =>
+        IsAllowed(uri, OpenAiHost, allowDebugLoopback);
+
+    public static bool IsAllowedGrok(Uri? uri, bool allowDebugLoopback = false) =>
+        IsAllowed(uri, GrokHost, allowDebugLoopback);
+
+    public static bool IsAllowed(Uri? uri, string expectedHost, bool allowDebugLoopback = false)
+    {
+        if (uri == null || !uri.IsAbsoluteUri) return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
+
+        // Reject any '@' in the authority segment (including bare `wss://@host/...` where UserInfo is empty).
+        var orig = uri.OriginalString;
+        var schemeEnd = orig.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd >= 0)
+        {
+            var authStart = schemeEnd + 3;
+            var authEnd = orig.IndexOfAny(['/', '?', '#'], authStart);
+            var rawAuth = authEnd >= 0 ? orig[authStart..authEnd] : orig[authStart..];
+            if (rawAuth.Contains('@')) return false;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeWss, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Host, expectedHost, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+#if DEBUG
+        if (allowDebugLoopback
+            && string.Equals(uri.Scheme, Uri.UriSchemeWs, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal))
+            return true;
+#endif
+
+        return false;
+    }
+}
+
 // MARK: - Grok Live (GrokLiveWire.swift)
 
 public sealed record GrokLiveStatus(
@@ -251,7 +297,7 @@ public sealed record GrokLiveSession(
 {
     public static readonly Uri DefaultEndpoint = new("wss://api.x.ai/v1/realtime");
 
-    public static GrokLiveSession? Parse(JsonNode? node)
+    public static GrokLiveSession? Parse(JsonNode? node, bool allowDebugLoopback = false)
     {
         if (node == null) return null;
         var secret = node.Text("client_secret")
@@ -259,8 +305,14 @@ public sealed record GrokLiveSession(
             ?? node.Text("token");
         if (string.IsNullOrWhiteSpace(secret)) return null;
         var url = DefaultEndpoint;
-        if ((node.Text("ws_url") ?? node.Text("url")) is { } raw && Uri.TryCreate(raw, UriKind.Absolute, out var parsed))
+        var raw = node.Text("ws_url") ?? node.Text("url");
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var parsed)
+                || !LiveVoiceEndpoints.IsAllowedGrok(parsed, allowDebugLoopback))
+                return null;
             url = parsed;
+        }
         var voice = node.Text("voice") ?? LiveVoices.DefaultGrokVoice;
         var expiresAt = node.UnixTime("expires_at") ?? node.Get("client_secret")?.UnixTime("expires_at");
         return new GrokLiveSession(secret, url, voice, node.Text("model"), expiresAt);

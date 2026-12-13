@@ -11,6 +11,8 @@ nonisolated enum EscapeAction: Equatable, Sendable {
     /// Stop (Mac polish #13).
     case closeModelPanel
     case closeFind
+    /// Inline Name Chat editor in the empty chat's intro is open: Escape collapses it back to the Name Chat button.
+    case cancelNaming
     /// [composer-drawers] The slash or @ drawer is open: it closes, the text stays (docs/spec/3x-composer.md §3.2).
     case closeDrawer
     case cancelRecording
@@ -28,6 +30,8 @@ nonisolated enum EscapeAction: Equatable, Sendable {
         var alert = false, presented = false, find = false, recording = false, searching = false
         var question = false, running = false, fieldFocused = false
         var drawer = false
+        /// Inline Name Chat editor is open in the empty chat's intro.
+        var namingChat = false
         /// [keys] The model panel is open (Mac polish #13).
         var modelPanel = false
         /// [mac] The question waiting is a question card that takes Escape as Skip (an approval card takes nothing).
@@ -41,6 +45,7 @@ nonisolated enum EscapeAction: Equatable, Sendable {
         if state.presented { return .dismissPresented }
         if state.modelPanel { return .closeModelPanel }
         if state.find { return .closeFind }
+        if state.namingChat { return .cancelNaming }
         if state.drawer { return .closeDrawer }
         if state.recording { return .cancelRecording }
         if state.searching { return .cancelSearch }

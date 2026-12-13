@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import HermesHQNative
 
-/// [diagnostics] Tester 2026-11-14 (a tester, Mac 970): a main-thread layout loop grew the app to 111 GB over 90 minutes.
+/// [diagnostics] A tester (2026-11-14, Mac 970): a main-thread layout loop grew the app to 111 GB over 90 minutes.
 /// The Mac's guard stops the app once the main thread has been silent 30 s while its memory grew 1.5 GB.
 @Suite struct RunawayGuardTests {
     /// What the hand-driven guard reads and records.
@@ -34,7 +34,7 @@ import Testing
         #expect(!RunawayJudge.stops(waited: 29.9, fromMB: 500, nowMB: 50_000))      // not silent long enough
         #expect(!RunawayJudge.stops(waited: 600, fromMB: 500, nowMB: 2_000))         // stuck, but memory holds steady
         #expect(RunawayJudge.stops(waited: 30, fromMB: 500, nowMB: 2_036))
-        #expect(RunawayJudge.stops(waited: 90, fromMB: 800, nowMB: 111_000))         // a tester's
+        #expect(RunawayJudge.stops(waited: 90, fromMB: 800, nowMB: 111_000))         // a tester's runaway
     }
 
     @Test func aStuckMainThreadWhoseMemoryRunsAwayStopsTheApp() {

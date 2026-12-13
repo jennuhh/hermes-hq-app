@@ -135,9 +135,9 @@ import UIKit
         let drawing = state == "foreground"
         AppLog.note("widgets", "\(reason) (\(state), \(window ? "window" : "no window")): started"
                     + (drawing ? "" : ", the index alone (pictures wait for the app on screen)"))
+        async let taskRefresh = TasksWidgetWriter.shared.refresh()
         let tiles = await TileWidgetWriter.shared.refreshAll(drawing: drawing)
-        // [tasks-widget] The Tasks list read and written in full: one small request, no web view, so in the background too.
-        let tasks = await TasksWidgetWriter.shared.refresh()
+        let tasks = await taskRefresh
         AppLog.note("widgets", "\(reason): \(tiles ? "tiles changed" : "tiles unchanged"), \(tasks ? "tasks changed" : "tasks unchanged")")
         return tiles || tasks ? .changed : .unchanged
     }

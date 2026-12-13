@@ -15,7 +15,7 @@ import UIKit
 enum OpenClawVoiceSettingsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawVoiceModel(client: client, account: account)
-        let page = MorePageController(title: "Voice", identifier: "openclaw.voice.page", OpenClawVoiceSettingsView(model: model))
+        let page = MorePageController(title: OpenClawPageTitle.voice, identifier: "openclaw.voice.page", OpenClawVoiceSettingsView(model: model))
         page.retained = [model]
         model.host = page
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
@@ -169,6 +169,7 @@ final class OpenClawVoiceModel {
     var noticeMessage: String?
 
     // Per-section load errors (never silently swallowed via `try?`)
+    var configError: String?
     var ttsError: String?
     var talkError: String?
     var wakeError: String?
@@ -213,6 +214,7 @@ final class OpenClawVoiceModel {
     var talkRealtimeProviderIds: [String] = []
 
     // Voice Wake (`voicewake.{get,set}`, `voicewake.routing.get`)
+    var wakeLoaded = false
     var wakeTriggersText = ""
     var wakeRoutingSummary: String?
 
@@ -232,6 +234,8 @@ final class OpenClawVoiceModel {
         guard let h = handshake, h.isPopulated else { return true }
         return h.hasScope("operator.admin", method: "config.patch")
     }
+
+    var canEditConfig: Bool { isAdmin && configBaseHash != nil && configError == nil }
 
     var canWriteVoice: Bool {
         guard let h = handshake, h.isPopulated else { return true }
@@ -303,8 +307,10 @@ final class OpenClawVoiceModel {
         defer { loading = false }
 
         // Authoritative config (`tts.*` and `talk.*`)
-        if let snap = try? await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12)) {
+        do {
+            let snap = try await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12))
             configBaseHash = snap.hash
+            configError = snap.hash == nil ? "Reload to get the latest voice configuration before editing." : nil
             let ttsCfg = snap.effectiveConfig["tts"]
             if let auto = RosterText.trimmed(ttsCfg?["auto"]) {
                 ttsAutoMode = auto
@@ -334,6 +340,8 @@ final class OpenClawVoiceModel {
                 return TalkProviderEntry(id: id, hasKey: key != nil && key?.isNull == false)
             }
             talkRealtimeProviderIds = (rtCfg?["providers"]?.object ?? [:]).keys.sorted()
+        } catch {
+            if !Task.isCancelled { configError = OpenClawErrors.message(for: error) }
         }
 
         // TTS runtime facts (`tts.status`)
@@ -417,6 +425,7 @@ final class OpenClawVoiceModel {
                 wakeTriggersText = triggers.joined(separator: "\n")
             }
             wakeSyncedTriggers = triggers
+            wakeLoaded = true
         } catch {
             wakeError = OpenClawErrors.message(for: error)
         }
@@ -597,10 +606,13 @@ final class OpenClawVoiceModel {
 
     /// A moment after typing stops: saves the list when it differs from the gateway's and passes HQ's checks.
     func autosaveWakeTriggers() async {
-        guard canWriteVoice else { return }
+        guard canWriteVoice, wakeLoaded else { return }
         let checked = wakeValidation
         guard checked.error == nil, checked.triggers != wakeSyncedTriggers else { return }
-        await saveWakeTriggers()
+        await queued { [self] in
+            guard wakeValidation.triggers != wakeSyncedTriggers else { return }
+            await saveWakeTriggers()
+        }
     }
 
     func saveWakeTriggers() async {
@@ -622,7 +634,7 @@ final class OpenClawVoiceModel {
             if wakeValidation.triggers == checked.triggers, updated != checked.triggers {
                 wakeTriggersText = updated.joined(separator: "\n")
             }
-            wakeSave = .saved
+            wakeSave = wakeValidation.triggers == updated ? .saved : .idle
             if checked.willRestoreDefaults {
                 noticeMessage = "The list was empty, so the gateway restored its default trigger words."
             }
@@ -646,17 +658,16 @@ struct OpenClawVoiceSettingsView: View {
     private static let triggerRule: String = {
         let most = OpenClawVoiceWakeValidator.maxPhrases
         let longest = OpenClawVoiceWakeValidator.maxPhraseUTF16
-        return "One trigger per line, shared by every device connected to this Gateway. Up to \(most) triggers and \(longest) characters each. Clear the list to restore the defaults."
+        return "One per line, up to \(most) phrases of \(longest) characters each. All connected devices share this list. Clear it to restore defaults."
     }()
-    private static let realtimeNote = "Continuous speech conversations with your agent. The pickers below write talk.realtime settings; the full form further down covers everything else."
+    private static let realtimeNote = "Choose the provider, model, and voice for live conversations with your agent."
 
     var body: some View {
         OCPage {
-            OpenClawLinkedPageHead(
-                title: "Talk",
+            OCPageHead(
                 subtitle: "Configure realtime voice providers, models, and speaker voices.",
-                link: URL(string: "https://docs.openclaw.ai/nodes/talk"),
-                identifier: "openclaw.voice.learnmore"
+                learnMore: URL(string: "https://docs.openclaw.ai/nodes/talk"),
+                helpIdentifier: "openclaw.voice.learnmore"
             ) {
                 if DeviceWord.isMac {
                     Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
@@ -694,6 +705,13 @@ struct OpenClawVoiceSettingsView: View {
     @ViewBuilder private var strips: some View {
         if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
         if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+        if !model.isAdmin {
+            OCNotice("Changing voice providers and speech settings requires admin access.", systemImage: "lock")
+        } else if let error = model.configError {
+            OCNotice(error, tone: .bad) {
+                Button("Try Again") { Task { await model.load() } }.ocButton().disabled(model.loading)
+            }
+        }
     }
 
     // MARK: Trigger words
@@ -701,10 +719,7 @@ struct OpenClawVoiceSettingsView: View {
     private var triggerSection: some View {
         OCSection("Trigger words") {
             OCCard {
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text("Trigger words").font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
-                    OCHint(Self.triggerRule)
-                }
+                OCHint(Self.triggerRule)
                 if wide {
                     HStack(alignment: .center, spacing: dp(12)) {
                         triggerBox
@@ -737,7 +752,7 @@ struct OpenClawVoiceSettingsView: View {
             .padding(.vertical, dp(4))
             .frame(height: triggerBoxHeight)
             .ocFieldBack()
-            .disabled(!model.canWriteVoice)
+            .disabled(!model.canWriteVoice || !model.wakeLoaded)
             .accessibilityLabel("Trigger words")
             .accessibilityIdentifier("openclaw.voice.triggers")
     }
@@ -749,7 +764,12 @@ struct OpenClawVoiceSettingsView: View {
         } else if case .failed(let message) = model.wakeSave {
             VoiceRedLine(text: "Could not save. \(message)")
         }
-        if let wakeErr = model.wakeError { VoiceRedLine(text: wakeErr) }
+        if let wakeErr = model.wakeError {
+            VoiceRedLine(text: wakeErr)
+            Button("Try Again") { Task { await model.load() } }.ocButton().disabled(model.loading)
+        } else if model.loading && !model.wakeLoaded {
+            ProgressView("Loading trigger words…").controlSize(.small)
+        }
     }
 
     // MARK: Realtime voice
@@ -762,16 +782,16 @@ struct OpenClawVoiceSettingsView: View {
                 statusRow
                 VoiceRow(title: "Provider", subtitle: "Auto picks the first provider with working credentials.", stacked: true) {
                     VoiceChoice(label: "Provider", options: realtimeProviderOptions, selection: realtimeProviderPick)
-                        .disabled(!model.isAdmin)
+                        .disabled(!model.canEditConfig)
                 }
                 VoiceRow(title: "Model", subtitle: wide ? "Realtime voice model for browser Talk sessions." : nil, stacked: false) {
-                    realtimeModelControl.disabled(!model.isAdmin)
+                    realtimeModelControl.disabled(!model.canEditConfig)
                 }
                 VoiceRow(title: "Speaker voice",
                          subtitle: wide ? "Voice used for spoken replies. GPT-Live locks the voice once a call starts."
                              : "GPT-Live locks the voice once a call starts.",
                          stacked: false) {
-                    realtimeVoiceControl.disabled(!model.isAdmin)
+                    realtimeVoiceControl.disabled(!model.canEditConfig)
                 }
                 if model.hasUnsupportedSpeakerVoice {
                     VoiceCardLine(text: "The voice \"\(model.talkSpeakerVoiceDraft)\" is not supported by the chosen model or provider.",
@@ -789,9 +809,10 @@ struct OpenClawVoiceSettingsView: View {
     }
 
     private var statusRow: some View {
-        let word = model.talkError != nil ? "Unavailable" : (model.realtimeReady ? "Ready" : "Not configured")
-        let tone: OCTone = model.talkError != nil ? .neutral : (model.realtimeReady ? .ok : .warn)
-        let line = model.talkCatalogActiveProvider.map { "Active provider: \($0)" } ?? "No realtime voice provider is configured yet."
+        let checking = model.loading && model.talkCatalogActiveProvider == nil && model.talkError == nil
+        let word = checking ? "Checking…" : (model.talkError != nil ? "Unavailable" : (model.realtimeReady ? "Ready" : "Not configured"))
+        let tone: OCTone = checking || model.talkError != nil ? .neutral : (model.realtimeReady ? .ok : .warn)
+        let line = model.talkCatalogActiveProvider.map { "Active provider: \($0)" }
         return OCRow("Status", subtitle: line, trailing: {
             HStack(spacing: dp(6)) {
                 OCDot(tone)
@@ -911,7 +932,7 @@ struct OpenClawVoiceSettingsView: View {
                         Task { await model.saveTalkForm() }
                     }
                     .frame(width: dp(wide ? 240 : 112))
-                    .disabled(!model.isAdmin)
+                    .disabled(!model.canEditConfig)
                 }
                 talkGroupHead(.providerSettings, isOpen: $providerSettingsOpen)
                 if wide && providerSettingsOpen { VoiceTalkGroupRows(model: model, group: .providerSettings, indented: true, wide: true) }
@@ -926,7 +947,7 @@ struct OpenClawVoiceSettingsView: View {
                         Task { await model.saveTalkForm() }
                     }
                     .frame(width: dp(wide ? 240 : 112))
-                    .disabled(!model.isAdmin)
+                    .disabled(!model.canEditConfig)
                 }
                 if case .failed(let message) = model.talkFormSave {
                     VoiceCardLine(text: "Could not save. \(message)", tone: .bad)
@@ -969,16 +990,16 @@ struct OpenClawVoiceSettingsView: View {
                          subtitle: "When replies are spoken without being asked. Saving keeps the inbound and tagged modes.",
                          stacked: !wide) {
                     VoiceChoice(label: "Auto mode", options: Self.ttsAutoOptions, selection: ttsAutoPick)
-                        .disabled(!model.isAdmin)
+                        .disabled(!model.canEditConfig)
                 }
                 VoiceRow(title: "Provider", subtitle: nil, stacked: false) {
                     VoiceMenu(label: "Provider", options: ttsProviderOptions, selection: ttsProviderPick)
-                        .disabled(!model.isAdmin)
+                        .disabled(!model.canEditConfig)
                 }
                 if !model.ttsPersonas.isEmpty {
                     VoiceRow(title: "Persona", subtitle: nil, stacked: false) {
                         VoiceMenu(label: "Persona", options: ttsPersonaOptions, selection: ttsPersonaPick)
-                            .disabled(!model.isAdmin)
+                            .disabled(!model.canEditConfig)
                     }
                 }
                 if model.ttsEffectiveProvider != nil || !model.ttsFallbackProviders.isEmpty {
@@ -1097,7 +1118,7 @@ private struct VoiceTalkGroupPage: View {
     var group: VoiceTalkGroup
 
     var body: some View {
-        OCPage(group.title, subtitle: group.wideNote) {
+        OCPage(subtitle: group.wideNote) {
             VoiceSaveMark(state: model.talkFormSave)
         } content: {
             OCRows {
@@ -1142,7 +1163,7 @@ private struct VoiceTalkGroupRows: View {
                 addingEntry = true
             }
             .ocButton()
-            .disabled(!model.isAdmin)
+            .disabled(!model.canEditConfig)
         })
         .padding(.leading, inset)
         .alert("Add Entry", isPresented: $addingEntry) {
@@ -1150,8 +1171,13 @@ private struct VoiceTalkGroupRows: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             SecureField("API key", text: $entryKey)
-            Button("Add") { Task { await model.setTalkProviderKey(entryId, apiKey: entryKey) } }
-            Button("Cancel", role: .cancel) {}
+            Button("Add") {
+                let id = entryId, key = entryKey
+                entryKey = ""
+                Task { await model.setTalkProviderKey(id, apiKey: key) }
+            }
+            .disabled(entryId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || entryKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) { entryKey = "" }
         } message: {
             Text("A provider id and its API key for Talk mode.")
         }
@@ -1174,7 +1200,7 @@ private struct VoiceTalkGroupRows: View {
                         .ocButton(.ghost, iconOnly: true)
                         .accessibilityLabel("Remove \(entry.id)")
                 }
-                .disabled(!model.isAdmin)
+                .disabled(!model.canEditConfig)
             }
             .padding(.leading, inset)
         }
@@ -1187,25 +1213,25 @@ private struct VoiceTalkGroupRows: View {
             VoiceChoice(label: "Talk Realtime Brain", options: Self.brainOptions, selection: brainPick)
         }
         .padding(.leading, inset)
-        .disabled(!model.isAdmin)
+        .disabled(!model.canEditConfig)
         VoiceRow(title: "Talk Realtime Mode", subtitle: "Talk execution mode: realtime, stt-tts, or transcription.", stacked: !wide) {
             VoiceChoice(label: "Talk Realtime Mode", options: Self.modeOptions, selection: modePick)
         }
         .padding(.leading, inset)
-        .disabled(!model.isAdmin)
+        .disabled(!model.canEditConfig)
         VoiceRow(title: "Talk Realtime Model",
                  subtitle: "Realtime provider model id override for browser or Gateway-owned Talk sessions.", stacked: !wide) {
             VoiceCommitField(prompt: "", text: $model.talkModelDraft, mono: true) { Task { await model.saveTalkConfig(fromForm: true) } }
                 .frame(minWidth: fieldMin, maxWidth: fieldMax)
         }
         .padding(.leading, inset)
-        .disabled(!model.isAdmin)
+        .disabled(!model.canEditConfig)
         VoiceRow(title: "Talk Realtime Provider", subtitle: "Active realtime voice provider id, such as openai or google.", stacked: !wide) {
             VoiceCommitField(prompt: "", text: $model.talkProviderDraft, mono: true) { Task { await model.saveTalkConfig(fromForm: true) } }
                 .frame(minWidth: fieldMin, maxWidth: fieldMax)
         }
         .padding(.leading, inset)
-        .disabled(!model.isAdmin)
+        .disabled(!model.canEditConfig)
         Button { model.openConfig() } label: {
             OCRow("Talk Realtime Provider Settings",
                   subtitle: "Provider-specific realtime voice settings keyed by provider id.",
@@ -1220,7 +1246,7 @@ private struct VoiceTalkGroupRows: View {
                 .frame(minWidth: fieldMin, maxWidth: fieldMax)
         }
         .padding(.leading, inset)
-        .disabled(!model.isAdmin)
+        .disabled(!model.canEditConfig)
     }
 
     private static let brainOptions: [VoiceOption] = [
@@ -1335,9 +1361,10 @@ private struct VoiceRow<Control: View>: View {
     var subtitle: String?
     var stacked: Bool
     @ViewBuilder var control: Control
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if stacked {
+        if stacked || typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: dp(8)) {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
@@ -1400,9 +1427,13 @@ private struct VoiceCommitField: View {
     var commit: () -> Void
     @FocusState private var focused: Bool
     @State private var atFocus = ""
+    @State private var draft: String?
 
     var body: some View {
-        TextField(prompt, text: $text)
+        TextField(prompt, text: Binding(
+            get: { draft ?? text },
+            set: { draft = $0 }
+        ))
             .ocField(mono: mono)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
@@ -1411,7 +1442,11 @@ private struct VoiceCommitField: View {
             .onChange(of: focused) { _, now in
                 if now {
                     atFocus = text
-                } else if text != atFocus {
+                    draft = text
+                } else {
+                    defer { draft = nil }
+                    guard let draft, draft != atFocus, draft != text else { return }
+                    text = draft
                     commit()
                 }
             }

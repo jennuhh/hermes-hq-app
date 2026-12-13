@@ -45,7 +45,7 @@ nonisolated enum AttachmentLimit {
     static func refusal(name: String, megabytes: Int = AttachmentLimit.megabytes, app: String = AppIdentity.current.displayName) -> String {
         megabytes >= defaultMB
             ? "“\(name)” is larger than \(defaultMB) MB, the most \(app) can send."
-            : "“\(name)” is larger than \(megabytes) MB, the largest attachment this \(DeviceWord.name) is set to send. You can change it in Settings › \(DeviceWord.isMac ? "Chat Behavior › " : "")Largest Attachment."   // [mac] Stress test 2026-10-28 #81, round 2
+            : "“\(name)” is larger than \(megabytes) MB, the largest attachment this \(DeviceWord.name) is set to send. To change it, search Settings for “Largest Attachment”."   // [mac] Stress test 2026-10-28 #81, round 2
     }
 
     /// The Settings page's footer (the web phone's wording, `build/fe-platform-gates.ts`), with this build's name.

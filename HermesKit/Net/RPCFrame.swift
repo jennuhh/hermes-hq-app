@@ -50,6 +50,7 @@ nonisolated enum RPCFrame: Sendable {
         var seq: Int?
         if let number = params["seq"] as? NSNumber, !number.isBool { seq = number.intValue }
         var event = GatewayEvent(type: type, sessionId: session, seq: seq, payload: JSONValue(foundation: params["payload"] ?? NSNull()))
+        event.admissionId = params["admission_id"] as? String
         if let number = params["execution_generation"] as? NSNumber, !number.isBool { event.generation = number.intValue }   // [authority]
         return event
     }
@@ -58,6 +59,7 @@ nonisolated enum RPCFrame: Sendable {
         guard let object = params.object, let type = object["type"]?.string, !type.isEmpty else { return nil }
         var event = GatewayEvent(type: type, sessionId: object["session_id"]?.string ?? "", seq: object["seq"]?.int,
                                  payload: object["payload"] ?? .null)
+        event.admissionId = object["admission_id"]?.string
         event.generation = object["execution_generation"]?.int   // [authority]
         return event
     }

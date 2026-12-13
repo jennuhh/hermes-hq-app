@@ -34,13 +34,13 @@ nonisolated enum RemoteImageFetch {
     /// The image's bytes, or `Refused`.
     @concurrent
     static func fetch(_ raw: String, hosts: PublicHostPolicy.PublicHosts = .shared, session: URLSession = session,
-                      ceiling: Int = ceiling) async throws -> Data {
+                      ceiling: Int = ceiling, checksPeer: Bool = true) async throws -> Data {
         guard let url = URL(string: raw), url.scheme?.lowercased() == "https" else { throw Refused(reason: "not https") }
         guard await PublicHostPolicy.allowed(url, hosts: hosts) else { throw Refused(reason: "not a public host") }
         var request = URLRequest(url: url)
         request.setValue("image/webp,image/png,image/jpeg,image/*;q=0.8", forHTTPHeaderField: "Accept")
         request.httpShouldHandleCookies = false
-        let load = RemoteImageLoad(ceiling: ceiling) { hop, next in await admitRedirect(hops: hop, to: next, hosts: hosts) }
+        let load = RemoteImageLoad(ceiling: ceiling, checksPeer: checksPeer) { hop, next in await admitRedirect(hops: hop, to: next, hosts: hosts) }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in load.start(request, on: session, continuation) }
         } onCancel: {
@@ -55,12 +55,15 @@ nonisolated enum RemoteImageFetch {
     }
 }
 
-/// One fetch's task delegate: the redirect guard and the byte ceiling.
+/// One fetch's task delegate: the redirect guard, the byte ceiling, and connected peer-IP verification.
 nonisolated final class RemoteImageLoad: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// Whether redirect hop `n` (from 1) to `url` may be followed.
     typealias Admit = @Sendable (_ hop: Int, _ url: URL?) async -> Bool
+    typealias PeerAddressExtractor = @Sendable (URLSessionTaskMetrics) -> [String?]
     private let lock = NSLock()
     private let ceiling: Int
+    private let checksPeer: Bool
+    private let extractPeerAddresses: PeerAddressExtractor
     private let admit: Admit
     private var body = Data()
     private var hops = 0
@@ -68,9 +71,19 @@ nonisolated final class RemoteImageLoad: NSObject, URLSessionDataDelegate, @unch
     private var task: URLSessionDataTask?
     private var continuation: CheckedContinuation<Data, Error>?
     private var cancelled = false
+    private var metricsSeen = false
+    private var sawPeerAddress = false
+    private var peerRejected = false
+    private var completed = false
+    private var completionError: Error?
+    private var completedTask: URLSessionTask?
 
-    init(ceiling: Int, admit: @escaping Admit) {
+    init(ceiling: Int, checksPeer: Bool = true,
+         extractPeerAddresses: @escaping PeerAddressExtractor = { $0.transactionMetrics.map(\.remoteAddress) },
+         admit: @escaping Admit) {
         self.ceiling = ceiling
+        self.checksPeer = checksPeer
+        self.extractPeerAddresses = extractPeerAddresses
         self.admit = admit
     }
 
@@ -139,7 +152,11 @@ nonisolated final class RemoteImageLoad: NSObject, URLSessionDataDelegate, @unch
         let admit = self.admit
         Task {
             if await admit(hop, request.url) {
-                completionHandler(request)
+                var next = request
+                next.httpShouldHandleCookies = false
+                next.setValue(nil, forHTTPHeaderField: "Cookie")
+                next.setValue(nil, forHTTPHeaderField: "Authorization")
+                completionHandler(next)
             } else {
                 self.fail(RemoteImageFetch.Refused(reason: "redirect refused"), task)
                 completionHandler(nil)
@@ -147,20 +164,70 @@ nonisolated final class RemoteImageLoad: NSObject, URLSessionDataDelegate, @unch
         }
     }
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        recordCollectedPeerAddresses(extractPeerAddresses(metrics))
+    }
+
+    func recordCollectedPeerAddresses(_ addresses: [String?]) {
+        let verdict = checksPeer ? PublicHostPolicy.evaluatePeerAddresses(addresses) : .allPublic
+        lock.lock()
+        switch verdict {
+        case .allPublic:
+            sawPeerAddress = true
+        case .nonPublic:
+            sawPeerAddress = true
+            peerRejected = true
+            if failure == nil { failure = RemoteImageFetch.Refused(reason: "peer is not public") }
+            body = Data()
+        case .missing:
+            break
+        }
+        metricsSeen = true
+        lock.unlock()
+        settle(force: false)
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
+        completed = true
+        completionError = error
+        completedTask = task
+        let needMetrics = checksPeer && !metricsSeen
+        lock.unlock()
+        settle(force: !needMetrics)
+        if needMetrics {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in self?.settle(force: true) }
+        }
+    }
+
+    private func settle(force: Bool) {
+        lock.lock()
+        guard completed, !checksPeer || metricsSeen || force else { lock.unlock(); return }
         let continuation = self.continuation
         self.continuation = nil
-        let failure = self.failure, cancelled = self.cancelled, body = self.body
+        var failure = self.failure
+        if checksPeer {
+            if peerRejected {
+                if failure == nil { failure = RemoteImageFetch.Refused(reason: "peer is not public") }
+                body = Data()
+            } else if failure == nil && completionError == nil && (!metricsSeen || !sawPeerAddress) {
+                failure = RemoteImageFetch.Refused(reason: metricsSeen ? "peer address unavailable" : "peer metrics unavailable")
+                body = Data()
+            }
+        }
+        let cancelled = self.cancelled, body = self.body
+        let error = self.completionError
+        let task = self.completedTask
         self.body = Data()
+        self.completedTask = nil
         lock.unlock()
         guard let continuation else { return }
         if cancelled { return continuation.resume(throwing: CancellationError()) }
         if let failure { return continuation.resume(throwing: failure) }
         if let error { return continuation.resume(throwing: RemoteImageFetch.Refused(reason: error.localizedDescription)) }
         // A refused redirect ends the task with the 3xx response and no error.
-        guard let http = task.response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            return continuation.resume(throwing: RemoteImageFetch.Refused(reason: "status \((task.response as? HTTPURLResponse)?.statusCode ?? 0)"))
+        guard let http = task?.response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            return continuation.resume(throwing: RemoteImageFetch.Refused(reason: "status \((task?.response as? HTTPURLResponse)?.statusCode ?? 0)"))
         }
         // Verify raster image decoding (catches HTML/SVG served under octet-stream).
         guard let (w, h) = PhotoNormalizer.pixelSize(of: body), w > 0, h > 0 else {

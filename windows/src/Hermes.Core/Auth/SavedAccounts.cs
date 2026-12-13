@@ -63,6 +63,13 @@ public sealed class SavedAccounts
         Current = account.Key;
     }
 
+    internal SavedAccounts Snapshot() => new()
+    {
+        Current = Current,
+        // The records are immutable except for the cookie list.
+        Accounts = Accounts.Select(a => a with { Cookies = a.Cookies?.ToList() }).ToList()
+    };
+
     public StoredAccount? Find(string key) => Accounts.FirstOrDefault(a => a.Key == key);
 
     /// Changed in place (order and Current untouched); false when not saved.

@@ -124,7 +124,7 @@ import os
                 throw MemoBeginError.canceled
             }
             sessionGrant = grant
-            url = FileManager.default.temporaryDirectory.appending(path: id + ".wav")
+            url = MemoPaths.newStagingRecording(id: id, ext: "wav")
             mime = "audio/wav"
             didStart(asked: asked)
             return (id, seconds)
@@ -132,7 +132,7 @@ import os
         #endif
 
         let coordinator = AudioSessionCoordinator.shared
-        let file = FileManager.default.temporaryDirectory.appending(path: id + ".m4a")
+        let file = MemoPaths.newStagingRecording(id: id, ext: "m4a")
         let beforeGrant = coordinator.grant
         var acquiredGrant: Int?
         let box: RecorderBox
@@ -151,7 +151,16 @@ import os
             throw MemoBeginError.startFailed(Self.startReason(error))
         }
         mime = "audio/x-m4a"
-        if await AudioWork.perform({ box.value.record(forDuration: seconds) }) {
+        if await AudioWork.perform({
+            let ok = box.value.record(forDuration: seconds)
+            if ok {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: file.path
+                )
+            }
+            return ok
+        }) {
             return try finishStart(box, file: file, id: id, seconds: seconds, asked: asked, grant: acquiredGrant)
         }
         // A capture that was just released (a call's, another app's) can leave the input busy for a moment: one fresh
@@ -176,7 +185,16 @@ import os
         let retryBeforeGrant = coordinator.grant
         if let retryGrant = try? await coordinator.acquire(.memoRecording) {
             acquiredGrant = retryGrant
-            again = await AudioWork.perform { box.value.prepareToRecord() && box.value.record(forDuration: seconds) }
+            again = await AudioWork.perform {
+                let ok = box.value.prepareToRecord() && box.value.record(forDuration: seconds)
+                if ok {
+                    try? FileManager.default.setAttributes(
+                        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                        ofItemAtPath: file.path
+                    )
+                }
+                return ok
+            }
         } else if coordinator.owner == .memoRecording, coordinator.grant == retryBeforeGrant + 1 {
             coordinator.releaseAbandoned(.memoRecording, grant: coordinator.grant)
         }

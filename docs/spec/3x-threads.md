@@ -16,10 +16,7 @@ and nothing about it needs the add-on.
 
 ## 2. Starting one
 
-- **Automatically while the bot is busy (§9)**: when the main chat is held by another run or background task, sending
-  normally from the composer routes straight into a thread (with the `Sending to Thread · Use Main` strip above the
-  composer). There is no separate thread button next to Send; Dictate stays in its normal slot.
-- **Queued while a reply runs**: a queued message’s menu starts with **Send in a Thread** (`queue.thread`), subtitle
+- **Queued while a reply runs**: a locally queued message’s menu starts with **Send in a Thread** (`queue.thread`), subtitle
   "Starts a new thread with this message". In a chat with a threads host, visible messages (text, attachments and
   memos) can move to a new thread under `ThreadRules.composerAnchor`; slash commands, skill invocations, voice-chat
   records and hidden goal continuations cannot. Editing/sending rows wait. The row stays queued until the thread’s
@@ -109,7 +106,7 @@ it has one), with the bot's name under it. Its hidden seed draws nothing.
 ## 8. Checking it
 
 - Unit: `Tests/Chat/ThreadsTests.swift` (seed, anchor, open/folded, rows, layout); `Tests/Chat/ThreadBusySendTests.swift`
-  (§9: the wait, the hand-over, Stop, a chat with no threads, the words coming back).
+  (explicit handover hooks) and `Tests/Chat/ServerQueueTests.swift` (the normal send path).
 - No gateway: `-HQDemoChat 12 -HQDemoAutoOpen -HQDemoThreads [later]` with `-HQDemoSend <request> -HQDemoHoldStep
   -HQDemoDraft <question> -HQDemoThreadTap <s>` and `-HQDemoThreadOpen <s>` (`App/Chat/Threads/ThreadsDemo.swift`).
 - Stand-in gateway: `scripts/fixtures/sessions-gateway.py` keeps a new chat's parent and seed, and
@@ -118,55 +115,19 @@ it has one), with the bot's name under it. Its hidden seed draws nothing.
 - §9 in the app: `UITests/sessions/SessionsTests+BusyThread.swift` on that stand-in with `{"owned":true}` (every chat
   that is not a thread refuses prompts as one held by a scheduled job does).
 
-## 9. Words a busy chat cannot take
+## 9. Messages in a busy chat
 
-2026-11-23. The owner: "We need a solution for when a bot is busy and a user needs to send a message to the bot. The
-bot must be able to handle multiple threads at the same time and should never reject a message." Asked which way Send
-should go while the bot works, he left the choice to the app ("I have no idea! I need your help!"). DECISION: Send
-still joins the running reply (Steer or Queue, as Send While Replying says), because words sent mid-reply are most
-often about the job in hand and a thread does not see what the main chat does after it began. A thread starts by
-itself only where the words would otherwise have come back, or waited behind a run the person cannot see.
+Sending to a busy bot keeps the message in the open conversation. This also applies when a background job has
+the chat or a message leaves the offline outbox. Starting a thread requires an explicit action from §2.
 
-In a bot's own chat (`LiveChatSession.onBusyThreadSend` / `shouldRouteToBusyThread`, set by `AppModel.chat(for:)`),
-messages go on in a thread when:
+**Send While Replying** controls ordinary text. **Steer** asks Hermes to apply the message to the current reply.
+**Queue** waits for a later turn. A choice on one message takes precedence over the setting. A definite refusal
+to steer can safely fall back to Queue. If delivery is uncertain, HQ offers **Check** and avoids a second send.
 
-- **Proactively (0 ms wait)**: the app already knows the main chat is unavailable (`externalWorking == true`, or an
-  active auto-thread is latched for the current busy stretch) and the user hasn't tapped **Use Main** on the calm
-  routing strip over the composer (`ComposerEditBanner.busyThread`). No main-chat bubble is created or removed.
-- **Another run holds the chat** (`4090 SESSION_NOT_OWNED` / `SESSION_OWNER_BUSY`: a scheduled job, a background
-  delivery, another window, a gateway turn whose queue could not take them). The first refusal waits a brief
-  `threadAfter` grace window (1.5 s, `ThreadRules.busyOwnerGrace`), then hands off to a thread. Photos refused with
-  `SESSION_OWNER_BUSY` detach from the main runtime and go on in the thread too.
-- **The gateway says busy** (`4009`) past `threadBusyWindow` (2.5 s).
-- **Offline outbox on reconnect**: a message queued while the link was away (`QueuedMessage.queuedOffline`) routes into
-  a thread if the main chat is held by another run when the link returns.
+On a session authority that supports queue holds, HQ submits eligible queued text in order and shows accepted
+messages as **Received by Hermes**. The server can continue after HQ closes. HQ reconciles the queue by input
+ID, so typing the same words twice still creates two messages. Stop holds the queue until Resume or new input.
+Older gateways and messages that still need local preparation keep using the local queue.
 
-What happens then (`ThreadStore.takeBusySend`, `LiveChatSession.sendWentToThread`):
-
-- On reactive hand-off, the bubble leaves the main chat (no Couldn’t Send card, nothing back in the message box) and
-  any burst messages typed during the brief grace wait drain into the **same** thread in FIFO order instead of being
-  trapped in Queue Paused.
-- The thread hangs under the newest thing said in the chat (`ThreadRules.busyAnchor`), or at a dedicated empty-chat
-  footer slot (`ThreadRows.emptyAnchorId`) when the main chat has no messages yet, so it always stands open in view.
-  Its seed carries the exact unavailability reason (`ThreadSeed.rows(..., busyReason:)`), even when the last visible
-  row is an assistant reply.
-- The same thread takes follow-up sends (`ThreadRules.takesNextBusySend`) — reopening by `storedId` if `trim()` evicted
-  its idle live session — until the main chat accepts a send, external work ends, a newer finished assistant reply lands
-  in the main chat (`onMainReplyLanded`), a `4009` availability probe sees `hermes serve` go idle, the user taps
-  **Use Main**, or the 15-minute staleness TTL (`ThreadRules.busyThreadTTL`) expires. When it auto-unlatches while the
-  chat is on screen, a quiet notice says `"<Bot> is back in the main chat."`.
-- When settled auto-threads exist and the user later sends a normal message in the main chat, a compact context summary
-  (`ThreadContextNote`) rides on that prompt so the main chat remembers what happened in the side thread (`SentTitles`
-  strips the note from the visible bubble everywhere).
-- If the thread cannot open or send off-screen (`acceptedSends == 0`), the empty failed entry is removed and the words
-  come back to the main chat's message box (`threadSendCameBack`): refused, never lost. Once the thread accepts a send
-  or opens on screen, its errors stay in the thread and never overwrite the main chat's draft.
-
-Unchanged, on purpose:
-
-- Voice memos, live voice turns, Edit / Regenerate / Rewind, and normal user-queued sends (`⌘Return` / Queue behind
-  your own turn) keep their existing behaviour.
-- A chat the gateway has locked (`profile_mismatch`) keeps its problem card and Continue in New Chat.
-- Sessions, rooms and task chats have no threads (§2), so they keep the long wait.
-- `SESSION_OWNER_UNCONFIRMED` and a lost link after the send may have gone out stay "Delivery unconfirmed": the
-  gateway may hold the words already, and a thread would run them twice.
+Minimizing a question on Apple leaves the message field available. The question keeps its own draft and needs an
+explicit answer or skip. Sending ordinary chat text while a question waits leaves the question open.

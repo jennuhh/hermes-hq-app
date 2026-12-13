@@ -2,13 +2,15 @@
 # End-to-end test of the Bots and Sessions lists (Hermes.Core.Bots, Hermes.Core.Sessions) against this repo's stand-in
 # gateways: scripts/fixtures/botslist-gateway.py (pin, hide, sections, Edit Bot, New Bot, Duplicate, Delete) and
 # scripts/fixtures/sessions-gateway.py (the sidebar, filters, projects, fenced edits, archive, compose).
-# Usage: windows/scripts/e2e-lists.sh     (HQW_E2E_LISTS_PORT, default 9770; HQN_REF, the reference repo)
+# Usage: windows/scripts/e2e-lists.sh     (HQW_E2E_LISTS_PORT, default 9770; HQW_FIXTURES, default windows/ci/fixtures; optional HQN_REF if overriding fixtures)
 # The fixtures' invented credentials go to windows/build/fixtures/ (0600, never printed).
 set -e
 cd "$(dirname "$0")/.."
 PORT=${HQW_E2E_LISTS_PORT:-9770}
 SPORT=$((PORT+1))
-export HQN_REF=${HQN_REF:-/Users/me/Projects/hermes-hq-native-ref238}
+if [[ -n "${HQN_REF:-}" ]]; then
+  export HQN_REF
+fi
 FIX=build/fixtures
 mkdir -p $FIX && chmod 700 $FIX
 for p in $PORT $SPORT; do

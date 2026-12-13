@@ -310,7 +310,9 @@ public static class AddOnUpdateDialog
                 if (setUp)
                 {
                     var identifier = $"{AddOnChanges.DefaultRepo}#{pluginName}";
-                    var result = await api.PluginAsync(new PluginAction.Install(identifier, Force: false, Enable: true, Ref: null), "default");
+                    // Pass Force: true so Hermes's community-source "caution" scan doesn't block first-time setup with
+                    // RPC 5026 (Hermes still hard-blocks "dangerous" verdicts server-side, matching Update below).
+                    var result = await api.PluginAsync(new PluginAction.Install(identifier, Force: true, Enable: true, Ref: null), "default");
                     if (!result.Ok)
                         throw new CapabilityException($"Couldn’t Install {title}", "Hermes didn’t apply the install.");
                     needsRestart = result.NeedsRestart;

@@ -34,15 +34,136 @@ nonisolated struct ModelFallbackRow: Equatable, Hashable, Sendable {
         var rawText: String
         var isActionable: Bool
 
-        /// Validates that a parsed CLI fix command is a safe, single-command invocation suitable for running directly in
-        /// the in-app Terminal (no newlines, control characters, or shell chaining/redirection metacharacters).
+        /// Validates that a parsed CLI fix command matches a strict allowlist of known safe Hermes/provider CLI
+        /// auth/status/setup commands (no arbitrary binaries, no shell metacharacters, no ASCII control characters,
+        /// and no Unicode bidi or invisible characters).
         static func safeTerminalCommand(_ raw: String?) -> String? {
             guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty, trimmed.count <= 200 else { return nil }
-            let forbidden = CharacterSet(charactersIn: ";|&`$><(){}\\\n\r\0")
+            guard !ModelFallback.containsControlOrInvisibleCharacters(trimmed) else { return nil }
+            // Restrict to printable ASCII only (automatically excludes Unicode bidi, zero-width, and homoglyphs).
+            guard trimmed.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value <= 0x7E }) else { return nil }
+            let forbidden = CharacterSet(charactersIn: ";|&`$><(){}\\'\"~*?!#[]\n\r\0")
             guard trimmed.rangeOfCharacter(from: forbidden) == nil else { return nil }
-            guard !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else { return nil }
-            return trimmed
+
+            let tokens = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            guard tokens.count >= 2, tokens.count <= 8 else { return nil }
+            guard tokens.allSatisfy(Self.isSafeArgToken) else { return nil }
+
+            let bin = tokens[0]
+            let sub = tokens[1]
+            let sub2 = tokens.count >= 3 ? tokens[2] : nil
+
+            let allowedPrefixCount: Int?
+            switch bin {
+            case "hermes":
+                switch sub {
+                case "login", "logout", "setup", "status", "doctor", "model":
+                    allowedPrefixCount = 2
+                case "auth":
+                    let allowedAuth: Set<String> = ["login", "logout", "status", "refresh", "add", "list", "select", "switch", "check"]
+                    allowedPrefixCount = sub2.flatMap { allowedAuth.contains($0) ? 3 : nil }
+                case "config":
+                    let allowedCfg: Set<String> = ["show", "check", "validate", "doctor"]
+                    allowedPrefixCount = sub2.flatMap { allowedCfg.contains($0) ? 3 : nil }
+                case "gateway":
+                    let allowedGw: Set<String> = ["status", "restart"]
+                    allowedPrefixCount = sub2.flatMap { allowedGw.contains($0) ? 3 : nil }
+                default:
+                    allowedPrefixCount = nil
+                }
+            case "claude":
+                switch sub {
+                case "login", "setup-token":
+                    allowedPrefixCount = 2
+                case "auth":
+                    let allowedAuth: Set<String> = ["login", "logout", "status"]
+                    allowedPrefixCount = sub2.flatMap { allowedAuth.contains($0) ? 3 : nil }
+                default:
+                    allowedPrefixCount = nil
+                }
+            case "codex":
+                switch sub {
+                case "login", "logout":
+                    allowedPrefixCount = 2
+                case "auth":
+                    let allowedAuth: Set<String> = ["login", "logout", "status"]
+                    allowedPrefixCount = sub2.flatMap { allowedAuth.contains($0) ? 3 : nil }
+                default:
+                    allowedPrefixCount = nil
+                }
+            case "gemini":
+                if sub == "auth", let sub2, ["login", "status"].contains(sub2) {
+                    allowedPrefixCount = 3
+                } else {
+                    allowedPrefixCount = nil
+                }
+            case "gcloud":
+                if sub == "auth", sub2 == "login" {
+                    allowedPrefixCount = 3
+                } else if sub == "auth", sub2 == "application-default", tokens.count >= 4, tokens[3] == "login" {
+                    allowedPrefixCount = 4
+                } else {
+                    allowedPrefixCount = nil
+                }
+            case "gh":
+                if sub == "auth", let sub2, ["login", "refresh", "status"].contains(sub2) {
+                    allowedPrefixCount = 3
+                } else {
+                    allowedPrefixCount = nil
+                }
+            case "openclaw":
+                switch sub {
+                case "login", "status", "doctor":
+                    allowedPrefixCount = 2
+                case "auth":
+                    let allowedAuth: Set<String> = ["login", "logout", "status"]
+                    allowedPrefixCount = sub2.flatMap { allowedAuth.contains($0) ? 3 : nil }
+                default:
+                    allowedPrefixCount = nil
+                }
+            default:
+                allowedPrefixCount = nil
+            }
+
+            guard let prefixCount = allowedPrefixCount else { return nil }
+            let rest = Array(tokens.dropFirst(prefixCount))
+            guard Self.areSafeTrailingArgs(rest) else { return nil }
+            return tokens.joined(separator: " ")
+        }
+
+        private static func isSafeArgToken(_ token: String) -> Bool {
+            guard !token.isEmpty, token.count <= 80, !token.contains("..") else { return false }
+            return token.unicodeScalars.allSatisfy { s in
+                (s.value >= 0x30 && s.value <= 0x39) // 0-9
+                || (s.value >= 0x41 && s.value <= 0x5A) // A-Z
+                || (s.value >= 0x61 && s.value <= 0x7A) // a-z
+                || s == "." || s == "_" || s == "-" || s == ":" || s == "/" || s == "=" || s == "+" || s == "@"
+            }
+        }
+
+        private static func areSafeTrailingArgs(_ args: [String]) -> Bool {
+            let allowedFlags: Set<String> = [
+                "--provider", "--profile", "--model", "--type", "--label", "--account",
+                "--console", "--sso", "--device-auth", "--no-browser", "--web", "--hostname",
+                "--scopes", "-p", "-m",
+            ]
+            for arg in args {
+                if arg.hasPrefix("-") {
+                    let flagName = arg.split(separator: "=", maxSplits: 1).first.map(String.init) ?? arg
+                    guard allowedFlags.contains(flagName) else { return false }
+                } else {
+                    // Safe positional identifier (provider/profile/model name, no path traversal or URL schemes).
+                    guard !arg.contains("://"),
+                          let first = arg.unicodeScalars.first,
+                          (first.value >= 0x30 && first.value <= 0x39)
+                          || (first.value >= 0x41 && first.value <= 0x5A)
+                          || (first.value >= 0x61 && first.value <= 0x7A) else {
+                        return false
+                    }
+                }
+            }
+            return true
         }
 
         /// Non-nil when `primaryCommand` can be launched directly in a fresh Terminal tab.

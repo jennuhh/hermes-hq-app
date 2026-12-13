@@ -108,34 +108,96 @@ struct ModelChooserView: View {
     var excludeMoa = false
     /// Under the provider: whose model this is (a bot's own Default Model).
     var note: String? = nil
+    /// Optional top-level option to clear/inherit (e.g. "Main Model (Inherited)" for Default-mode Subagent Model).
+    var clearTitle: String? = nil
+    var clearSelected = false
+    var onClear: (() -> Void)? = nil
     let pick: (_ provider: String, _ model: String) -> Void
     @State private var provider: String = ""
     @State private var custom = ""
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
+    private var availableRows: [ModelProviderOption] {
+        catalog.providers.filter { !excludeMoa || $0.slug.lowercased() != "moa" }
+    }
+
+    private func syncDefaultProvider() {
+        let rows = availableRows
+        if !provider.isEmpty {
+            if let canonical = rows.first(where: { $0.slug.caseInsensitiveCompare(provider) == .orderedSame })?.slug,
+               canonical != provider {
+                provider = canonical
+            }
+            return
+        }
+        if !currentProvider.isEmpty {
+            provider = rows.first(where: { $0.slug.caseInsensitiveCompare(currentProvider) == .orderedSame })?.slug ?? currentProvider
+            return
+        }
+        // Preselect the main provider (or first ready provider) so the chooser opens with searchable models instead of a blank page.
+        if !catalog.mainProvider.isEmpty,
+           let main = rows.first(where: { $0.slug.caseInsensitiveCompare(catalog.mainProvider) == .orderedSame }) {
+            provider = main.slug
+        } else if let ready = rows.first(where: \.isReady) ?? rows.first {
+            provider = ready.slug
+        }
+    }
+
+    private func isSelected(provider candidateProvider: String, model candidateModel: String) -> Bool {
+        !clearSelected
+            && candidateProvider.caseInsensitiveCompare(currentProvider) == .orderedSame
+            && candidateModel == currentModel
+    }
+
     var body: some View {
         List { Group {
+            if let clearTitle, let onClear {
+                Section {
+                    Button {
+                        Haptics.play(.selection)
+                        onClear()
+                    } label: {
+                        HQOptionRowLabel(title: clearTitle, selected: clearSelected)
+                    }
+                    .hqRadioRow()
+                    .accessibilityAddTraits(clearSelected ? .isSelected : [])
+                    .accessibilityIdentifier("model-chooser.clear")
+                }
+            }
             // A bot's own catalog is read here, after the push (the other pages read theirs first): "Loading…" until it
             // comes, and a failure says why with Try Again rather than leaving a blank page.
             if catalog.providers.isEmpty, let error = catalog.loadError, !catalog.loading {
                 LoadFailureSection(title: "Couldn’t Load Models", text: error) { Task { await catalog.load() } }
             } else if catalog.providers.isEmpty, !catalog.loaded {
                 LoadingSection()
+            } else if availableRows.isEmpty {
+                Section {
+                    Text("No providers are set up on \(HostWord.phrase) yet. Add one in Settings › Providers.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hqRowPadding(4)
+                        .accessibilityIdentifier("model-chooser.empty")
+                }
             } else {
                 choices
             }
         }.hqMacSettingsRowInsets() }
         .settingsList().hqMacSettingsRows()
-        .onAppear {
-            if provider.isEmpty { provider = currentProvider }
+        .onAppear { syncDefaultProvider() }
+        .onChange(of: catalog.loaded) { _, loaded in if loaded { syncDefaultProvider() } }
+        .onChange(of: provider) { old, now in
+            guard !old.isEmpty, old != now else { return }
+            query = ""
+            custom = ""
         }
         .task { if catalog.providers.isEmpty { await catalog.load() } }
     }
 
     @ViewBuilder private var choices: some View {
         Section {
-            let rows = catalog.providers.filter { !excludeMoa || $0.slug.lowercased() != "moa" }
+            let rows = availableRows
             if DeviceWord.isMac {
                 // [macpass-settings r3] The form's bordered pop-up, as on the page under this sheet (a menu picker drew
                 // plain text with chevrons here, the one pop-up of the Model pages that looked like that).
@@ -164,7 +226,8 @@ struct ModelChooserView: View {
         } }
         // [provider-manager] Hidden models are left out, but the one in use stays, so the current value is never lost.
         let listed = catalog.provider(provider)?.models ?? []
-        let models = provider == currentProvider && !currentModel.isEmpty && !listed.contains(currentModel) && catalog.provider(provider) != nil
+        let sameProvider = provider.caseInsensitiveCompare(currentProvider) == .orderedSame
+        let models = sameProvider && !currentModel.isEmpty && !listed.contains(currentModel) && catalog.provider(provider) != nil
             ? [currentModel] + listed : listed
         let shown = models.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) || catalog.modelName(provider, $0).localizedCaseInsensitiveContains(query) }
         if !models.isEmpty {
@@ -172,15 +235,17 @@ struct ModelChooserView: View {
                 TextField("Search Models", text: $query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .accessibilityIdentifier("model-chooser.search")
             }
             Section {
                 ForEach(shown, id: \.self) { model in
+                    let selected = isSelected(provider: provider, model: model)
                     Button {
                         Haptics.play(.selection)
                         pick(provider, model)
                     } label: {
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {   // [mac] Stress test 2026-10-28 #51 (round 6): the radio on the first line; [mac] round 7: the one radio gap
-                            HQRadioMark(selected: provider == currentProvider && model == currentModel)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
+                            HQRadioMark(selected: selected)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(provider, model)).foregroundStyle(Color.hqLabel)
                                 if catalog.modelName(provider, model) != model {
@@ -188,7 +253,7 @@ struct ModelChooserView: View {
                                 }
                             }
                             Spacer()
-                            HQCheckMark(selected: provider == currentProvider && model == currentModel)
+                            HQCheckMark(selected: selected)
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
                         .contentShape(Rectangle())
@@ -248,6 +313,7 @@ struct MainModelView: View {
 
     var body: some View {
         List { Group {
+            SettingsBotSection(router: router)
             if let applyError {
                 SaveFailureSection(text: applyError, detail: nil, retry: lastAttempt.map { again in { self.applyError = nil; lastAttempt = nil; again() } },
                                    dismiss: { self.applyError = nil; lastAttempt = nil }, anchor: Self.applyFailureAnchor)
@@ -602,6 +668,7 @@ struct FallbackModelsView: View {
 
     var body: some View {
         List { Group {
+            SettingsBotSection(router: router)
             ConfigFailureSection(store: store)
             if store.config == nil {
                 LoadingSection()
@@ -752,6 +819,7 @@ struct AuxiliaryModelsView: View {
 
     var body: some View {
         List { Group {
+            SettingsBotSection(router: router)
             if let failure {
                 SaveFailureSection(text: failure, detail: nil, retry: lastAttempt.map { again in { self.failure = nil; lastAttempt = nil; again() } },
                                    dismiss: { self.failure = nil; lastAttempt = nil })
@@ -1044,6 +1112,7 @@ struct MixtureOfAgentsView: View {
 
     var body: some View {
         List { Group {
+            SettingsBotSection(router: router)
             if let error = model.saveError {
                 SaveFailureSection(text: error, detail: nil, retry: model.unsaved == nil ? nil : { model.retry() },
                                    dismiss: { model.saveError = nil; model.unsaved = nil })

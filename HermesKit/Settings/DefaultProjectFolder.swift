@@ -81,6 +81,12 @@ nonisolated enum SessionCreate {
                      timeout: Duration, threadSeed: [ThreadSeed.Row] = []) async throws -> JSONValue {
         var base = base
         if !threadSeed.isEmpty, !ModelMutation.isAuthority(client) { base["messages"] = .array(ThreadSeed.params(threadSeed)) }
+        // On OpenClaw the selected group owns its workspace. It must never fall back to a
+        // different project folder or silently lose its worktree if creation fails.
+        if client.account.isOpenClaw, base["category"] != nil {
+            if let folder { base["cwd"] = .string(folder) }
+            return try await client.call("session.create", .object(base), timeout: timeout)
+        }
         let withFolder = params(base, profile: profile, folder: folder)
         func create(_ params: JSONValue) async throws -> JSONValue {
             do { return try await client.call("session.create", params, timeout: timeout) }

@@ -619,6 +619,39 @@ public class LinkTargetTests
 {
     private static LinkTarget T(string url) => LinkTargets.Target(url);
 
+    [Theory]
+    [InlineData("sandbox:/mnt/data/edited%20photo.png", "/mnt/data/edited photo.png")]
+    [InlineData("SANDBOX:///tmp/🪴%20A+B%23%201.pdf", "/tmp/🪴 A+B# 1.pdf")]
+    [InlineData("sandbox:/tmp/100%25%20%252e%252e.txt", "/tmp/100% %2e%2e.txt")]
+    public void GeneratedDownloadUsesTheGatewayPathOnce(string url, string expected)
+    {
+        Assert.Equal(expected, LinkTargets.SandboxPath(url));
+        Assert.Equal(new LinkTarget(LinkTargetKind.File, Path: expected), T(url));
+        var link = $"[Get the result]({url})";
+        Assert.Equal(new WordsSegment(link), Assert.Single(LinkChips.Split(link, settled: true)));
+        Assert.False(Hermes.Core.Net.SafeUriPolicy.TryExternalHttp(url, out _));
+    }
+
+    [Fact]
+    public void GeneratedDownloadsRequireAnUnambiguousAbsoluteFile()
+    {
+        foreach (var link in new[]
+        {
+            "sandbox:", "sandbox:/", "sandbox:relative.txt", "sandbox:/tmp/", "sandbox:///tmp//a.png",
+            "sandbox://example.com/a.png", "sandbox://localhost/a.png", "sandbox:////tmp/a.png",
+            "sandbox:/tmp/a.png?x", "sandbox:/tmp/a.png#x", "sandbox:/tmp/../a", "sandbox:///tmp/./a",
+            "sandbox:///tmp/%2e%2E/a", "sandbox:/tmp/%2fphoto.png", "sandbox:/tmp/a%5Cb", @"sandbox:/a\b",
+            "sandbox:/tmp/%00a", "sandbox:/tmp/%0D%0A", "sandbox:/tmp/\na", "sandbox:/tmp/bad%",
+            "sandbox:/tmp/%XY", "sandbox:/tmp/%C3%28", "sandbox:/tmp/%E2%80%AEa", "sandbox:/https://example.com/a",
+            "sandbox:/file%3A/tmp/a", "sandbox:/tmp/" + new string('é', 2048)
+        })
+        {
+            Assert.Null(LinkTargets.SandboxPath(link));
+            Assert.Equal(LinkTarget.Refused, T(link));
+        }
+        Assert.Null(LinkTargets.SandboxPath("https://example.com/a.png"));
+    }
+
     [Fact]
     public void WhereALinkGoes()
     {

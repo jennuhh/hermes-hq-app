@@ -472,15 +472,23 @@ struct TerminalViewTests {
         #expect(TerminalSettings.tabNames(account).count == TerminalSettings.maxTabs)
     }
 
-    @Test func everyFaceLoads() {
+    @Test func everyFaceLoads() async {
+        await TerminalSettings.prepareHack()
+        await TerminalSettings.prepareHack() // warm path must reuse both registered faces
         for face in TerminalSettings.Face.allCases {
+            await TerminalSettings.prepareFont(face)
             let regular = TerminalSettings.font(size: 13, face: face)
             let bold = TerminalSettings.font(size: 13, face: face, bold: true)
             if let names = face.names {
                 #expect(regular.fontName == names.regular, "\(face) regular: \(regular.fontName)")
                 #expect(bold.fontName == names.bold, "\(face) bold: \(bold.fontName)")
             }
+            #if targetEnvironment(macCatalyst)
+            #expect(regular.pointSize == 13 * MacIdiom.design)
+            #else
             #expect(regular.pointSize == 13)
+            #endif
+            #expect(bold.pointSize == regular.pointSize)
         }
         // Hack's Powerline arrow and a Nerd Font icon are in the font itself, not drawn from a fallback.
         let hack = TerminalSettings.font(size: 13, face: .hack) as CTFont
@@ -519,6 +527,18 @@ struct TerminalViewTests {
         let view = HQTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), font: TerminalSettings.font())
         let bar = UIView()
         view.keyBar = bar
+        #if targetEnvironment(macCatalyst)
+        // The Mac controller removes SwiftTerm’s accessory for hardware typing. Toggling
+        // the software keyboard must not install a key bar or a hidden input view.
+        view.inputAccessoryView = nil
+        view.applyKeyboard()
+        for visible in [true, false, true] {
+            view.showsKeyboard = visible
+            #expect(view.inputView == nil)
+            #expect(view.inputAccessoryView == nil)
+            #expect(view.keyboardDismissMode == .none)
+        }
+        #else
         view.applyKeyboard()
         #expect(view.inputView == nil && view.inputAccessoryView === bar)
         view.showsKeyboard = false
@@ -528,5 +548,6 @@ struct TerminalViewTests {
         view.showsKeyboard = true
         #expect(view.inputView == nil && view.inputAccessoryView === bar)
         #expect(view.keyboardDismissMode == .interactive)
+        #endif
     }
 }

@@ -126,7 +126,13 @@ nonisolated protocol ParakeetHearing: Sendable {
     /// Loads the model, downloading it first when it isn't here (on Wi-Fi only). Cheap once checked. A chat opening
     /// (`.chatOpened`) does it only for someone who used the mic lately, and after a short wait.
     static func prepare(_ ask: Ask = .use) {
-        guard isOn, readiness == .unknown || readiness == .waitingForWiFi else { return }
+        let canRetryTransient: Bool = {
+            if ask == .use, case .unavailable(let why) = readiness {
+                return why.hasPrefix("model didn’t load")
+            }
+            return false
+        }()
+        guard isOn, readiness == .unknown || readiness == .waitingForWiFi || canRetryTransient else { return }
         let opened = ask == .chatOpened
         if opened {
             #if targetEnvironment(macCatalyst)
@@ -443,9 +449,9 @@ nonisolated enum ParakeetCut {
 
 /// One take heard by the model, again and again as it grows (the header says how).
 nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendable {
-    /// Minimum RMS amplitude for newly arrived audio to trigger an intermediate `.peek` Core ML inference pass.
-    /// Silent stretches skip redundant `.peek` passes over up to 14 s of audio while `finish()` still runs `.last`.
-    static let silenceRMSFloor: Float = 0.004
+    /// Minimum RMS amplitude (~-56 dBFS) for newly arrived audio to trigger an intermediate `.peek` Core ML pass.
+    /// Silent stretches skip redundant `.peek` passes over up to 14 s of audio while quiet speech still previews live.
+    static let silenceRMSFloor: Float = 0.0015
 
     private struct State {
         /// The sound not settled yet.
@@ -569,13 +575,25 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
                 let cut = ParakeetCut.pause(in: sound)
                 guard let settled = await hearing.words(Array(sound[..<cut])),
                       let rest = await hearing.words(Array(sound[cut...])) else { return fail() }
+                var finishedAll = false
                 show { s in
                     s.text.settled = LiveWordsText.join(s.text.settled, settled)
-                    s.text.pending = rest
                     s.samples.removeFirst(cut)
-                    s.heard = sound.count - cut
+                    // If the take already closed and no newer samples arrived past `sound`, `rest` is the final tail:
+                    // settle it now instead of running a redundant third Core ML pass in `.last`.
+                    if s.closed && s.samples.count == sound.count - cut && s.samples.count <= ParakeetCut.limit {
+                        s.text.settled = LiveWordsText.join(s.text.settled, rest)
+                        s.text.pending = ""
+                        s.samples = []
+                        s.heard = 0
+                        finishedAll = true
+                    } else {
+                        s.text.pending = rest
+                        s.heard = sound.count - cut
+                    }
                     return true
                 }
+                if finishedAll { return }
             case .last(let sound):
                 // Under a fifth of a second is a tap, not a word.
                 let words = sound.count < ParakeetCut.rate / 5 ? "" : await hearing.words(sound)

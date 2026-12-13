@@ -123,6 +123,7 @@ internal sealed class ChatAttachments
             // keep the typed command as this chat's draft; the Mac's submit empties the field before it acts.
             // [WIN-33] CI run 44989322637: Hermes's chat came back with "/new draft words" in its box.
             if (!_syncingText) _center.SetText(Scope, Profile, ctx.Composer.Text);
+            _center.FlushDrafts();
             _closed = true;
             _tray.Show([]);
             _center.DraftChanged -= OnDraftChanged;
@@ -182,7 +183,7 @@ internal sealed class ChatAttachments
     {
         var items = _center.GetDraft(Scope).Attachments;
         _draftIds = [.. items.Select(a => a.Id)];
-        _tray.Show(items);
+        _tray.Show(items, AttachmentSender.IsAuthority(_session.Client.Rpc));
         _ctx.RefreshComposer();
     }
 
@@ -479,7 +480,7 @@ internal sealed class ChatAttachments
     {
         if (a.IsLink)
         {
-            if (Uri.TryCreate(a.Name, UriKind.Absolute, out var url)) await Launcher.LaunchUriAsync(url);
+            await SafeLauncher.TryOpenHttpAsync(a.Name);
             return;
         }
         if (!File.Exists(a.LocalFile)) return;

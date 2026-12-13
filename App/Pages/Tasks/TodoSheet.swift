@@ -671,8 +671,10 @@ final class TodoSheetModel {
 
     /// The page as a file named for the task (Share sends "<title>.html"), in its own folder (the page reads only that).
     nonisolated static func pageFile(id: String, title: String, data: Data) throws -> URL {
+        let cleaned = id.filter { $0.isLetter || $0.isNumber }
+        let dirName = cleaned.isEmpty ? UUID().uuidString : cleaned
         let folder = FileManager.default.temporaryDirectory.appending(path: "TaskPages", directoryHint: .isDirectory)
-            .appending(path: id.filter { $0.isLetter || $0.isNumber }, directoryHint: .isDirectory)
+            .appending(path: dirName, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var name = String(title.map { "/:\\".contains($0) ? "-" : $0 }.prefix(60)).trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty || name.hasPrefix(".") { name = "Task Page" }

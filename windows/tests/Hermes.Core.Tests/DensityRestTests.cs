@@ -57,7 +57,7 @@ public class DensityRestTests
         Assert.Contains("DensitySizes.HeaderAbove(ThemeService.State.Compact)", header);
         var project = Body(sessions, "private static UIElement ProjectView(SessionGroup g, SessionStore store)");
         Assert.Contains("DensitySizes.Project(ThemeService.State.Compact)", project);
-        foreach (var use in new[] { "ColumnSpacing = z.Gap", "z.Pad", "FontSize = z.Folder", "FontSize = z.Name" })
+        foreach (var use in new[] { "ColumnSpacing = z.Gap", "z.Pad", "ProjectMark.Make(key, g.Title, ThemeService.State.Compact ? 26 : 32, z.Folder - 2)", "FontSize = z.Name" })
             Assert.Contains(use, project);
         // The page already draws again on DensitySizes.Changed (OnDensity → Rebuild).
         Assert.Contains("private void OnDensity() => Rebuild();", sessions);

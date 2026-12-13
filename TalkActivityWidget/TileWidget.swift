@@ -140,12 +140,13 @@ struct TileWidgetView: View {
         case .picture(_, _, let name):
             if let picture, let image = UIImage(data: picture.jpeg, scale: picture.scale) {
                 TilePictureFill(image: image, edge: picture.edge.map(Color.init(hex:)))
+                    .privacySensitive()
                     .accessibilityLabel(Text(name))
             } else {
-                TileQuietView(symbol: "chart.xyaxis.line", title: name, line: nil, tint: tint)
+                TileQuietView(symbol: "chart.xyaxis.line", title: name, line: nil, tint: tint, sensitive: true)
             }
         case .notDrawn(let name, let bot):
-            TileQuietView(symbol: "chart.xyaxis.line", title: name, line: "\(bot) · Drawn when you open HQ", tint: tint)
+            TileQuietView(symbol: "chart.xyaxis.line", title: name, line: "\(bot) · Drawn when you open HQ", tint: tint, sensitive: true)
         case .signedOut:
             TileQuietView(symbol: nil, title: "Open HQ", line: nil, tint: tint)
         case .noTiles:
@@ -202,6 +203,7 @@ struct TileQuietView: View {
     let title: String
     let line: String?
     let tint: Color
+    var sensitive = false
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
@@ -224,6 +226,7 @@ struct TileQuietView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
+                .privacySensitive(sensitive)
             if let line {
                 Text(line)
                     .font(.caption)
@@ -231,6 +234,7 @@ struct TileQuietView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(family == .systemSmall ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)   // Small's third line, not cut at two
+                    .privacySensitive(sensitive)
             }
         }
         .padding(14)

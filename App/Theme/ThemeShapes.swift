@@ -55,11 +55,9 @@ nonisolated enum HQShape {
         ThemeTable.desktopLook ? min(standard, desktopRadius(role)) : standard
     }
 
-    /// Sand concentric nested radius (`outer - inset`, clamped to `minimum`): keeps inner cards, rows, and pills
-    /// sharing the exact same corner center point as their parent container.
-    static func concentric(outer: CGFloat, inset: CGFloat, minimum: CGFloat = 6) -> CGFloat {
-        guard outer > 0 else { return 0 }
-        return max(minimum, (outer - inset).rounded())
+    /// Matched inset corners share their center until the inset reaches the parent's radius.
+    static func concentric(outer: CGFloat, inset: CGFloat) -> CGFloat {
+        max(0, outer - max(0, inset))
     }
 
     /// List and sheet gutter: 20 pt in the Desktop Look (phone-ui-desktop.css:349-351).
@@ -238,11 +236,15 @@ nonisolated enum HQShape {
 
 /// Sand translucent semantic tint recipe: soft 10-12% color wash + 20-24% translucent hairline rim + calibrated ink.
 nonisolated enum HQSemanticTint {
+    nonisolated static func fillOpacity(dark: Bool, high: Bool) -> Double {
+        high ? (dark ? 0.20 : 0.16) : (dark ? 0.13 : 0.10)
+    }
+
     static func fill(_ tone: UIColor) -> UIColor {
         UIColor { @Sendable traits in
             let dark = traits.userInterfaceStyle == .dark
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            let alpha: CGFloat = high ? (dark ? 0.20 : 0.16) : (dark ? 0.13 : 0.10)
+            let alpha = CGFloat(fillOpacity(dark: dark, high: high))
             return tone.resolvedColor(with: traits).withAlphaComponent(alpha)
         }
     }

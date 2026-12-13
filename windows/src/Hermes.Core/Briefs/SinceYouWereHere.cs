@@ -1,6 +1,3 @@
-using System.Globalization;
-using Hermes.Core.Transcripts;
-
 namespace Hermes.Core.Briefs;
 
 /// Compact one-line summary of overnight/missed cron deliveries since the user last left main chat.
@@ -10,49 +7,27 @@ public sealed record SinceAwaySummary(
     DateTimeOffset LatestTimestamp,
     IReadOnlyList<string> JobNames);
 
-/// Builds and persists per-scope "Since you were here" state without hitting the server.
+/// Builds a local summary using only the deliveries for this bot and conversation.
 public static class SinceYouWereHere
 {
-    private const string LastSeenPrefix = "hq.briefs.lastSeen.";
-    private const string DismissedPrefix = "hq.briefs.dismissed.";
     private static readonly TimeSpan DefaultLookback = TimeSpan.FromHours(12);
-
-    public static IPreferences? Store { get; set; }
-    public static event Action? Changed;
-
-    public static DateTimeOffset? GetLastSeen(string scope, IPreferences? store = null) =>
-        ReadTime((store ?? Store)?.Get(LastSeenPrefix + scope));
-
-    public static void RecordSeen(string scope, DateTimeOffset atUtc, IPreferences? store = null)
-    {
-        var prefs = store ?? Store;
-        if (prefs == null || string.IsNullOrWhiteSpace(scope)) return;
-        prefs.Set(LastSeenPrefix + scope, atUtc.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
-    }
-
-    public static DateTimeOffset? GetDismissedAt(string scope, IPreferences? store = null) =>
-        ReadTime((store ?? Store)?.Get(DismissedPrefix + scope));
-
-    public static void Dismiss(string scope, DateTimeOffset throughUtc, IPreferences? store = null)
-    {
-        var prefs = store ?? Store;
-        if (prefs == null || string.IsNullOrWhiteSpace(scope)) return;
-        prefs.Set(DismissedPrefix + scope, throughUtc.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
-        if (store == null) Changed?.Invoke();
-    }
 
     public static SinceAwaySummary? Build(
         IReadOnlyList<BriefEntry> entries,
         DateTimeOffset? lastSeenUtc,
         DateTimeOffset? dismissedThroughUtc,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc,
+        string profile,
+        string sessionId)
     {
         if (entries.Count == 0) return null;
         var cutoff = lastSeenUtc ?? (nowUtc - DefaultLookback);
         if (dismissedThroughUtc is { } d && d > cutoff) cutoff = d;
 
         var recent = entries
-            .Where(e => e.Timestamp > cutoff)
+            .Where(e => string.Equals(e.Profile, profile, StringComparison.Ordinal)
+                && string.Equals(e.SessionId, sessionId, StringComparison.Ordinal)
+                && e.Timestamp > cutoff)
             .OrderByDescending(e => e.Timestamp)
             .ThenByDescending(e => e.Sequence)
             .ToList();
@@ -84,11 +59,6 @@ public static class SinceYouWereHere
 
         return new SinceAwaySummary(recent.Count, line, recent[0].Timestamp, jobs);
     }
-
-    private static DateTimeOffset? ReadTime(string? raw) =>
-        long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
-            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
-            : null;
 
     private static string FirstLineSnippet(string? body, int maxChars)
     {

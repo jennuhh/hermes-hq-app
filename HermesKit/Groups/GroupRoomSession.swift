@@ -409,6 +409,11 @@ import Foundation
         engine.wake()
     }
 
+    func answerApproval(_ id: String, _ choice: ApprovalChoice, reason: String?, expectedDigest: String?) async throws {
+        try await promptLink?.center?.answerApproval(id, choice, reason: reason, expectedDigest: expectedDigest)
+        engine.wake()
+    }
+
     func dismissExpiredApproval(_ id: String) { promptLink?.center?.dismissExpiredApproval(id) }
 
     func approvalTimeout(fresh: Bool) async -> TimeInterval {

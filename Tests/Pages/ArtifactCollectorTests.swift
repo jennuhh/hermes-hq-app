@@ -31,6 +31,16 @@ nonisolated private func values(_ messages: [JSONValue], in s: ArtifactSessionRo
 }
 
 struct ArtifactCollectorTests {
+    @Test func generatedDownloadsKeepTheSameGatewayPathInArtifacts() {
+        let entries = ArtifactCollector.collect(session: session(), messages: [
+            assistant("[Get the image](sandbox:/mnt/data/plot%20A.png)"),
+            assistant("![Same output](sandbox:/mnt/data/plot%20A.png)"),
+            assistant("[Download](sandbox:///mnt/data/notes.pdf)"),
+            assistant("[Invalid](sandbox://host/result.png)")
+        ])
+        #expect(entries.map(\.value) == ["/mnt/data/plot A.png", "/mnt/data/notes.pdf"])
+    }
+
     @Test func indexesPlainLinksAndStripsCodeDelimiters() {
         let a = ArtifactCollector.collect(session: session(), messages: [assistant("Reference: https://example.com/docs/getting-started")])
         #expect(a.count == 1)
@@ -477,12 +487,14 @@ struct ArtifactIndexTests {
         let sessions = [row("a", 10), row("b", 20, profile: "ivy", count: 5)]
         let first = await index.run(sessions: sessions, load: loader(calls))
         #expect(first.artifacts.map(\.id).sorted() == ["a:a.png", "b:b.png"])
+        // Both loads run concurrently. Their start order is up to the scheduler.
+        #expect(calls.list.sorted() == ["a", "b"])
         let second = await index.run(sessions: sessions, load: loader(calls))
         #expect(second.artifacts.map(\.id).sorted() == ["a:a.png", "b:b.png"])
         #expect(calls.count == 2)
         var changed = sessions[1]; changed.messageCount = 6; changed.lastActive = 21
         let third = await index.run(sessions: [sessions[0], changed], load: loader(calls))
-        #expect(calls.list == ["b", "a", "b"])
+        #expect(Array(calls.list.dropFirst(2)) == ["b"])
         #expect(third.read.map(\.id) == ["b"])
     }
 

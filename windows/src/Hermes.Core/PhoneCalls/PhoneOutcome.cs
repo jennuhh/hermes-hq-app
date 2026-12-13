@@ -51,11 +51,16 @@ public enum PhoneLocalEnd
     YouHungUp,
     SafetyStop,
     RingTimeout,
+    AssistantStopped,
 }
 
 /// Derives a calm, accurate call verdict from samplehost events, call status, and transcript (`PhoneOutcome.swift` port).
 public static class PhoneVerdict
 {
+    public static bool IsVoicemailEvent(PhoneCallEvent e) =>
+        e.Type.Contains("machine", StringComparison.OrdinalIgnoreCase)
+        && e.MachineResult?.ToLowerInvariant() is "machine" or "voicemail" or "beep_detected" or "machine_end_beep";
+
     public static PhoneOutcome Derive(
         IReadOnlyList<PhoneCallEvent> events,
         samplehostCallStatus? status,
@@ -64,14 +69,9 @@ public static class PhoneVerdict
         bool everAnswered)
     {
         // Check machine / voicemail detection events first.
-        if (events.Any(e =>
-                e.Type.Contains("machine", StringComparison.OrdinalIgnoreCase)
-                && (e.MachineResult?.Contains("machine", StringComparison.OrdinalIgnoreCase) == true
-                    || e.MachineResult?.Contains("voicemail", StringComparison.OrdinalIgnoreCase) == true
-                    || e.MachineResult?.Equals("human", StringComparison.OrdinalIgnoreCase) == false)))
-        {
-            return PhoneOutcome.Voicemail;
-        }
+        if (events.Any(IsVoicemailEvent)) return PhoneOutcome.Voicemail;
+        if (events.Any(e => e.Type == "call.conversation.start_failed"))
+            return PhoneOutcome.CouldNotConnect("Voice assistant couldn’t start");
 
         var cause = (events.Select(e => e.HangupCause).LastOrDefault(c => !string.IsNullOrWhiteSpace(c))
             ?? status?.HangupCause)?.Trim().ToLowerInvariant();
@@ -109,7 +109,7 @@ public static class PhoneVerdict
 /// Phone number normalization, formatting, duration copy, and voicemail phrase detection (`PhoneOutcome.swift` port).
 public static partial class PhoneFormatting
 {
-    [GeneratedRegex(@"^\+[1-9]\d{6,14}$")]
+    [GeneratedRegex(@"^\+[1-9][0-9]{6,14}$")]
     private static partial Regex E164Regex();
 
     private static readonly string[] VoicemailPhrases =
@@ -134,32 +134,11 @@ public static partial class PhoneFormatting
     public static string? NormalizeDestination(string? raw, string defaultCountryCode = "1")
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var s = raw.Trim();
-        var hasPlus = s.StartsWith('+');
-        var digits = new string(s.Where(char.IsDigit).ToArray());
-        if (digits.Length == 0) return null;
-
-        if (hasPlus)
-        {
-            var e164 = "+" + digits;
-            return IsE164(e164) ? e164 : null;
-        }
-        if (digits.Length == 10 && defaultCountryCode == "1")
-        {
-            var e164 = "+1" + digits;
-            return IsE164(e164) ? e164 : null;
-        }
-        if (digits.Length == 11 && digits.StartsWith('1') && defaultCountryCode == "1")
-        {
-            var e164 = "+" + digits;
-            return IsE164(e164) ? e164 : null;
-        }
-        if (digits.Length is >= 7 and <= 15)
-        {
-            var e164 = "+" + digits;
-            return IsE164(e164) ? e164 : null;
-        }
-        return null;
+        var kept = new string(raw.Where(c => !char.IsWhiteSpace(c) && !"-().".Contains(c)).ToArray());
+        if (IsE164(kept)) return kept;
+        if (defaultCountryCode != "1" || !kept.All(char.IsAsciiDigit)) return null;
+        if (kept.Length == 10 && kept[0] is >= '2' and <= '9') return "+1" + kept;
+        return kept.Length == 11 && kept[0] == '1' ? "+" + kept : null;
     }
 
     /// Formats `+15550100123` as `+1 555 010 0123` for display.
@@ -228,7 +207,7 @@ public static partial class PhoneFormatting
     }
 
     public static string? StraightToVoicemailNote(TimeSpan? answerDelay) =>
-        answerDelay is { TotalSeconds: <= PhoneLimits.StraightToVoicemailSeconds }
-            ? "Went straight to voicemail (answered within 3 seconds)."
+        answerDelay is { TotalSeconds: >= 0 and < PhoneLimits.StraightToVoicemailSeconds }
+            ? "Voicemail answered in under 3 seconds. The phone may not have rung. Call filtering or carrier settings can send calls straight to voicemail."
             : null;
 }

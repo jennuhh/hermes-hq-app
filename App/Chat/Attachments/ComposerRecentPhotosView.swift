@@ -21,7 +21,7 @@ struct ComposerRecentPhotosView: UIViewControllerRepresentable {
         configuration.mode = .compact
         configuration.selection = .continuousAndOrdered
         configuration.selectionLimit = max(1, limit) // zero means unlimited, not disabled
-        configuration.filter = .images
+        configuration.filter = .any(of: [.images, .videos])
         configuration.preferredAssetRepresentationMode = .current
         configuration.edgesWithoutContentMargins = .all
         configuration.disabledCapabilities = [.search, .collectionNavigation, .stagingArea, .selectionActions]

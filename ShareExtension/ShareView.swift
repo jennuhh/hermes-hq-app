@@ -9,6 +9,7 @@
 // outermost view (`rowPadding()`, or on the Button itself for a bot), with the list's own 15 pt top and bottom taken
 // out, so a row's padding is the 12-13 pt written here and nothing is added on top of it.
 
+import Combine
 import SwiftUI
 import UIKit
 
@@ -24,10 +25,11 @@ struct ShareView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { model.cancel() }
+                        // Keep the sheet-lifetime identifier until the extension actually closes.
+                        Button(isSent ? "Done" : "Cancel") { model.cancel() }
                             .accessibilityIdentifier("share.cancel")
                     }
-                    if !model.isBlocked {
+                    if !model.isBlocked && !isSent {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Send") { typing = false; model.send() }
                                 .fontWeight(.semibold)
@@ -39,7 +41,10 @@ struct ShareView: View {
         }
         .overlay { progress }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25), value: model.phase)
-        .interactiveDismissDisabled(model.isSending)
+        .interactiveDismissDisabled(isBusy)
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.announcementDidFinishNotification)) {
+            model.finishSuccess(.announcement($0))
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -68,7 +73,8 @@ struct ShareView: View {
                 }
                 .listStyle(.insetGrouped)
                 .scrollDismissesKeyboard(.interactively)
-                .disabled(model.isSending)
+                .disabled(isBusy)
+                .accessibilityHidden(isSent)
                 .opacity(isBusy ? 0.45 : 1)
                 // A failed send's message is the list's last box: brought into view, so the sheet doesn't look as if
                 // nothing happened when it sits below a long list of bots (UX study 2026-10-19 #89).
@@ -285,6 +291,10 @@ struct ShareView: View {
                 case .sent(let name):
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green).accessibilityHidden(true)
                     Text(ShareSheetState.sent(to: name)).font(.headline).multilineTextAlignment(.center)
+                        .task { await model.successAppeared() }
+                    if !model.receiptSaved {
+                        Text("Open the chat manually in HQ.").font(.subheadline)
+                    }
                 case .sending(let step):
                     ProgressView().controlSize(.large)
                     Text(ShareSheetState.label(step)).font(.headline).multilineTextAlignment(.center)

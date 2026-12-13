@@ -1,6 +1,5 @@
-// [sidebar-divider] DEBUG: `-HQDebugMacShotsDivider YES` (owner 2026-11-22: "add additional … page options on the left
-// sidebar … a little divider line … to separate them from the main icons"). Two pages that can join the sidebar are
-// added (one saved between the main places, to check they still gather under the line), then the sidebar is
+// [sidebar-separators] DEBUG: `-HQDebugMacShotsDivider YES`. Two pages that can join the sidebar are added (one saved
+// between the main places: one list now, it stays there), a separator is added and moved, then the sidebar is
 // photographed open, folded to faces and folded with names; `<name>-divider.txt` logs the order, the ⌘ keys and which
 // moves are on. What was stored (tabs, the fold, the names) goes back at the end: the Debug app shares its container.
 
@@ -13,7 +12,9 @@ extension MacShots {
         let bar = split.macSidebar
         let accountId = tabs.services.account?.id
         let orderKey = accountId.map(TabOrder.key(for:)) ?? TabOrder.key
+        let separatorKey = accountId.map(SidebarLayout.key(for:)) ?? SidebarLayout.key
         let stored = UserDefaults.standard.object(forKey: orderKey)
+        let storedSeparators = UserDefaults.standard.object(forKey: separatorKey)   // [sidebar-separators]
         let wasFolded = UserDefaults.standard.bool(forKey: MacSidebar.collapsedKey)
         let wasNamed = MacSidebar.railNamed
         var log = "stored before: \(stored.map { "\($0)" } ?? "nothing (default)")\n"
@@ -41,10 +42,10 @@ extension MacShots {
         log += "saved: \(TabOrder.tabs(for: accountId).map(\.key))\n"
         await shoot("1-open")
         for choice in TabOrder.tabs(for: accountId) {
-            log += "  can move \(choice.key): up \(SidebarEditing.canMove(choice, by: -1)) down \(SidebarEditing.canMove(choice, by: 1))\n"
+            log += "  can move \(choice.key): up \(SidebarEditing.canMove(.place(choice), by: -1)) down \(SidebarEditing.canMove(.place(choice), by: 1))\n"
         }
         if let first = pages.first {
-            SidebarEditing.move(first, before: .main(.sessions))   // a page dropped among the main places stays under the line
+            SidebarEditing.move(.place(first), before: .place(.main(.sessions)))   // [sidebar-separators] one list: it lands there
             try? await Task.sleep(for: .seconds(0.6))
             state("dropped \(first.key) above Sessions")
         }
@@ -62,6 +63,12 @@ extension MacShots {
         } else {
             log += "Add to Sidebar: none\n"
         }
+        // [sidebar-separators] A separator added (at the end), moved up one row, and its menu.
+        SidebarEditing.addSeparator()
+        SidebarEditing.move(.separator(0), by: -1)
+        log += "separator menu:\n" + list(SidebarEditing.separatorMenu(.separator(0)))
+        log += "entries: \(SidebarLayout.entries(for: accountId).map(\.key))\n"
+        await shoot("1a-separator")
         if let tool = SidebarEditing.addable().first(where: \.fromTools) {
             SidebarEditing.add(tool.choice)
             log += "added from Tools: \(tool.title)\n"
@@ -78,6 +85,7 @@ extension MacShots {
         if MacSidebar.isCollapsed != wasFolded { bar.toggleCollapsed() }
         UserDefaults.standard.set(wasFolded, forKey: MacSidebar.collapsedKey)
         if let stored { UserDefaults.standard.set(stored, forKey: orderKey) } else { UserDefaults.standard.removeObject(forKey: orderKey) }
+        if let storedSeparators { UserDefaults.standard.set(storedSeparators, forKey: separatorKey) } else { UserDefaults.standard.removeObject(forKey: separatorKey) }
         log += "restored: \(UserDefaults.standard.object(forKey: orderKey).map { "\($0)" } ?? "nothing (default)")\n"
         try? log.write(to: folder.appending(path: "\(name)-divider.txt"), atomically: true, encoding: .utf8)
         post(folder.appending(path: "\(name)-divider.txt"))

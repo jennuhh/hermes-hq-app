@@ -72,6 +72,7 @@ struct TasksWidgetIntent: WidgetConfigurationIntent {
 struct TaskCheckOffIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Mark Task Done"
     static let isDiscoverable = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Task")
     var task: String

@@ -130,9 +130,19 @@ extension ChatMenus {
                              media: (session as? ChatAttachmentSending)?.mediaContext, panel: true)
     }
 
+    func makeReviewPage() -> UIViewController? {
+        guard let actions = session as? ChatSessionMoreActions else { return nil }
+        return WorkspacePage(kind: .changes, workspace: actions.workspace, directory: actions.workingDirectory,
+                             media: (session as? ChatAttachmentSending)?.mediaContext, panel: true)
+    }
+
     private func presentWorkspace(_ kind: WorkspacePage.Kind, highlight: String? = nil) {
         guard let actions = session as? ChatSessionMoreActions, let screen else { return }
         #if targetEnvironment(macCatalyst)
+        if kind == .changes, highlight == nil, screen.onNewBrowserTab != nil, let inspector = MacInspector.beside(screen) {
+            inspector.show(.review)
+            return
+        }
         if kind == .files, highlight == nil, let inspector = MacInspector.beside(screen) { inspector.show(.files); return }   // [mac-layout]
         #endif
         screen.stowKeys()
@@ -282,14 +292,20 @@ extension ChatMenus {
     // MARK: Branch
 
     /// A new chat from the whole chat (nil) or from the start through a reply; it opens in this one's place.
-    func branch(fromMessage messageId: String?) {
+    func branch(fromMessage messageId: String?, title: String? = nil) {
         guard let actions = session as? ChatSessionMoreActions, !actionInFlight, let screen else { return }
         actionInFlight = true
         let began = ContinuousClock.now
         screen.showNotice("Branching…", duration: nil, spinner: true)
         Task { [weak self] in
             do {
-                let result = try await actions.branch(fromMessage: messageId)
+                let result: ChatBranchResult
+                if let title, let live = actions as? LiveChatSession, BranchMutation.isAuthority(live.client) {
+                    guard let parent = live.runtimeSessionId ?? live.actionsStoredId else { throw MenusError.loading }
+                    result = try await BranchMutation.send(live.client, sessionId: parent, profile: live.profileParam, title: title)
+                } else {
+                    result = try await actions.branch(fromMessage: messageId)
+                }
                 guard let self else { return }
                 self.actionInFlight = false
                 self.screen?.hideNotice()
@@ -302,7 +318,7 @@ extension ChatMenus {
                 self.screen?.hideNotice()
                 Haptics.play(.error)
                 AppLog.note("chatui", "branch chat \(AppLog.tag(self.logScope)) failed (\(AppLog.ms(since: began)) ms)")
-                self.failure(title: "Couldn’t Branch Chat", reason: MenusError.text(error)) { [weak self] in self?.branch(fromMessage: messageId) }
+                self.failure(title: "Couldn’t Branch Chat", reason: MenusError.text(error)) { [weak self] in self?.branch(fromMessage: messageId, title: title) }
             }
         }
     }

@@ -242,12 +242,12 @@ nonisolated func phoneOutcomeWords(_ outcome: PhoneOutcome?, duration: Int?) -> 
     }
 }
 
-/// Item 12: a voicemail that answered within 3 seconds most likely never rang the phone.
+/// The pickup delay is observable. A short delay alone cannot diagnose the recipient’s phone or carrier.
 nonisolated func phoneStraightToVoicemailNote(voicemail: Bool, ringSeconds: Double?) -> String? {
-    guard voicemail, let ring = ringSeconds, ring < 3 else { return nil }
+    guard voicemail, let ring = ringSeconds, (0..<3).contains(ring) else { return nil }
     let n = max(1, Int(ring.rounded()))
-    return "Voicemail picked up in \(n) second\(n == 1 ? "" : "s"), so the phone probably never rang. That is the other "
-        + "phone or its carrier (Do Not Disturb or a Focus, Silence Unknown Callers, a spam filter), not your samplehost setup."
+    return "Voicemail picked up in \(n) second\(n == 1 ? "" : "s"). The phone may not have rung. "
+        + "Focus, call filtering or carrier settings can send calls straight to voicemail."
 }
 
 /// "+1 212 555 0142" for a North American number; others as dialed.

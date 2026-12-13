@@ -19,7 +19,7 @@ namespace HermesHQ.Features.Composer;
 
 /// One open chat's composer (the Mac's ChatViewController composer parts, ComposerView, ChatMenus): ☰ and the model
 /// chip in the message box, the queue card, the switch notices and the edit strip on the shelf, the slash and @
-/// drawers, the keys (Enter sends or steers, Ctrl+Enter queues, Up/Down/Tab/Esc in a drawer), and the ⋯ rows Model,
+/// drawers, the keys (Enter sends, Ctrl+Enter reverses the busy preference, Up/Down/Tab/Esc in a drawer), and the ⋯ rows Model,
 /// Prompts, Usage & Limits and Model Prices.
 internal sealed class ComposerController : IModelSwitchUi
 {
@@ -103,6 +103,7 @@ internal sealed class ComposerController : IModelSwitchUi
         ProviderPrefsStore.ActiveChanged += OnProviderPrefsChanged;
         _c.StateChanged += Refresh;
         _c.Queue.Changed += Refresh;
+        _c.Queue.DefaultSteerAccepted += OfferAuto;
         _c.Notice += text => Enqueue(() => SwitchNotice(text, TimeSpan.FromSeconds(5), false));
         ctx.Session.Changed += Refresh;
         ctx.Closed += Close;
@@ -142,6 +143,8 @@ internal sealed class ComposerController : IModelSwitchUi
         HermesHQ.Controls.MessageView.ChooseModelRequested -= OnChooseModelRequested;
         ProviderPrefsStore.ActiveChanged -= OnProviderPrefsChanged;
         _ctx.Session.Changed -= Refresh;
+        _c.Queue.Changed -= Refresh;
+        _c.Queue.DefaultSteerAccepted -= OfferAuto;
         _ctx.Composer.TextChanged -= OnTextChanged;
         _ctx.Composer.SelectionChanged -= OnTextChanged;
         _noticeTimer.Stop();
@@ -165,6 +168,18 @@ internal sealed class ComposerController : IModelSwitchUi
     }
 
     // ------------------------------------------------------------------ sending and keys
+
+    private void OfferAuto() => Enqueue(() =>
+    {
+        if (_ctx.Page is not Pages.ChatPage { IsLoaded: true, NoticeText: null } page || !SelectionMark.WindowActive ||
+            _ctx.WaitsOnUser || _noticeBox.Visibility == Visibility.Visible || !ChatPrefs.TryShowAutoTip()) return;
+        var duration = TimeSpan.FromSeconds(8);
+        page.ShowNotice("Keep chatting while Hermes works.", duration, action: ("Turn On Auto", () =>
+        {
+            if (ChatPrefs.EnableAutoFromTip() is { } undo)
+                page.ShowNotice("Auto is on for future messages.", duration, action: ("Undo", undo));
+        }));
+    });
 
     private bool OnSend(string text)
     {
@@ -217,22 +232,14 @@ internal sealed class ComposerController : IModelSwitchUi
             }
         }
         if (e.Key == VirtualKey.Escape && _editingId != null) { CancelEdit(); return true; }
-        // Ctrl+Enter (the Mac's ⌘Return): does the opposite of Settings › Chat › Send While Replying.
+        // The same page-level submit handles the draft, attachment tray, edit and view-only checks.
         if (e.Key == VirtualKey.Enter && Down(VirtualKey.Control) && _editingId == null)
         {
-            var queueAlternate = ChatPrefs.SendWhileBusy != "queue";
-            var text = _ctx.Composer.Text;
-            // The draft chip waits in the queue the same way (the next SendMemo reads QueuesNextSend).
-            if (_memo.HasDraft)
+            if (ComposerText.SendText(_ctx.Composer.Text).Length > 0 || _memo.HasDraft)
             {
-                _c.Queue.QueuesNextSend = queueAlternate;
-                if (_memo.PrimarySend()) { _drawer.Close(); SetText(""); return true; }
-                _c.Queue.QueuesNextSend = false;
+                _drawer.Close();
+                _c.Queue.WithAlternateSend(_ctx.Submit);
             }
-            if (ComposerText.SendText(text).Length == 0) return true;
-            _drawer.Close();
-            _c.Send(text, queue: queueAlternate);
-            SetText("");
             return true;
         }
         return false;

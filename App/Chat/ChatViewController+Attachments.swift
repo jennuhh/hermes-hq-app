@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import UniformTypeIdentifiers
 
@@ -139,6 +140,11 @@ extension ChatViewController: ChatMediaCellDelegate {
 
     func chatCellMediaUnavailable(messageId: String, path: String, reason: String) {
         (session as? ChatAttachmentSending)?.noteMediaUnavailable(messageId: messageId, path: path, reason: reason)
+    }
+
+    func chatCellOpenVideo(url: URL?, ref: MediaRef, startTime: CMTime?) {
+        FilePreviewPresenter.shared.openVideo(url: url, path: ref.attachment.gatewayPath, name: ref.attachment.name,
+                                              context: mediaContext, startTime: startTime, from: self)
     }
 
     /// A tapped `#media:` link (a reply's inline media, spec §7.5): photos open the viewer, everything else the file

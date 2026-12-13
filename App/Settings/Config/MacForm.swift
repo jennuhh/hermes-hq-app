@@ -612,10 +612,10 @@ struct MacConfigFieldRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("config-field.\(field.key)")
         .revealRow(ConfigFieldReveal.rowID(field.key), ConfigFieldReveal.shared.marked)   // a search result's row (Mac polish #39)
-        // Mac polish #98: dimmed and held while the switch it depends on is off (`ConfigCatalog.parentSwitch`).
-        .disabled(held)
+        // Mac polish #98: dimmed and held while the switch it depends on is off (`ConfigCatalog.parentSwitch`), or read-only gateway.
+        .disabled(held || store.readOnly)
         .contextMenu {
-            if field.canReset {
+            if field.canReset, !store.readOnly {
                 Button("Reset to Default", systemImage: "arrow.uturn.backward") {
                     Haptics.play(.selection)
                     store.reset(field.key)
@@ -644,16 +644,22 @@ struct MacConfigFieldRow: View {
         case .choice(let options, let free, _) where !free && options.count <= Self.popUpLimit:
             MacPopUp(label: field.label, selection: Binding(
                 // Reasoning effort's blank or "false" is shown as the page's editor shows it ("Medium", "None").
-                get: { field.key == "agent.reasoning_effort" ? ConfigCopy.reasoningEffort(field.value) : ConfigText.text(field.value) },
+                get: {
+                    if field.key == "agent.reasoning_effort" { return ConfigCopy.reasoningEffort(field.value) }
+                    if field.key == "delegation.reasoning_effort" { return DelegationMode.normalizedReasoningEffort(field.value) }
+                    return ConfigText.text(field.value)
+                },
                 set: { option in
                     Haptics.play(.selection)
                     store.set(field.key, ConfigRenderer.choiceValue(key: field.key, option, current: field.value))
                 }), options: options) { ConfigRenderer.optionLabel(key: field.key, $0) }
         case .number:
-            MacNumberField(key: field.key, value: field.value, label: field.label) { store.set(field.key, $0) }
+            MacNumberField(key: field.key, value: field.value, label: field.label,
+                           onDisappearCommit: { store.setAndFlush(field.key, $0) }) { store.set(field.key, $0) }
         case .text:
             // [mac] Stress test 2026-10-28 round 6: the placeholder says what blank means ("Main Model").
-            MacTextField(value: ConfigText.text(field.value), label: field.label, placeholder: ConfigUnits.blank(key: field.key)) {
+            MacTextField(value: ConfigText.text(field.value), label: field.label, placeholder: ConfigUnits.blank(key: field.key),
+                         onDisappearCommit: { store.setAndFlush(field.key, .string($0)) }) {
                 store.set(field.key, .string($0))
             }
         default:
@@ -687,6 +693,7 @@ struct MacNumberField: View {
     let key: String
     let value: JSONValue?
     let label: String
+    var onDisappearCommit: ((JSONValue) -> Void)? = nil
     let commit: (JSONValue) -> Void
     @State private var text = ""
     @State private var loaded = ""
@@ -716,7 +723,7 @@ struct MacNumberField: View {
                     .frame(width: MacForm.numberWidth)
                     .opacity(enabled ? 1 : 0.45)
                     .focused($focused)
-                    .onSubmit(save)
+                    .onSubmit { save(onDisappear: false) }
                     .preferenceDraftEscape(while: focused) {
                         text = loaded
                         problem = nil
@@ -733,28 +740,37 @@ struct MacNumberField: View {
             }
         }
         .onAppear { load() }
-        .onChange(of: value) { _, _ in if !focused { load() } }
-        .onChange(of: focused) { _, now in if !now { save() } }
-        .onDisappear(perform: save)
+        .onChange(of: value) { _, newValue in
+            // Always resync if unfocused, or if an external rollback/reset changed the store while the user wasn't mid-draft.
+            if !focused || text == loaded {
+                load(newValue)
+            }
+        }
+        .onChange(of: focused) { _, now in if !now { save(onDisappear: false) } }
+        .onDisappear { save(onDisappear: true) }
     }
 
-    private func load() {
-        text = shown(value)
+    private func load(_ source: JSONValue? = nil) {
+        text = shown(source ?? value)
         loaded = text
         problem = nil
     }
 
-    private func save() {
+    private func save(onDisappear: Bool) {
         guard text != loaded else { problem = nil; return }
         guard let next = ConfigUnits.value(key: key, text: text) else { problem = "Type a number."; return }
-        if case .number(let typed) = next, let refusal = VoiceSettingsCatalog.numberProblem(key: key, value: typed) {
+        if case .number(let typed) = next, let refusal = ConfigRenderer.numberProblem(key: key, value: typed) {
             problem = refusal
             return
         }
         problem = nil
         loaded = text
         guard !ConfigRenderer.same(next, value) else { return }
-        commit(next)
+        if onDisappear, let onDisappearCommit {
+            onDisappearCommit(next)
+        } else {
+            commit(next)
+        }
     }
 }
 
@@ -765,6 +781,7 @@ struct MacTextField: View {
     let label: String
     var placeholder: String? = nil
     var keyboard: UIKeyboardType = .default
+    var onDisappearCommit: ((String) -> Void)? = nil
     let commit: (String) -> Void
     @State private var text = ""
     @State private var loaded = ""
@@ -780,22 +797,28 @@ struct MacTextField: View {
             .hqMacFieldBox()
             .opacity(enabled ? 1 : 0.45)
             .focused($focused)
-            .onSubmit(save)
+            .onSubmit { save(onDisappear: false) }
             .preferenceDraftEscape(while: focused) {
                 text = loaded
                 focused = false
             }
             .accessibilityLabel(label)
             .onAppear { text = value; loaded = value }
-            .onChange(of: value) { _, now in if !focused { text = now; loaded = now } }
-            .onChange(of: focused) { _, now in if !now { save() } }
-            .onDisappear(perform: save)
+            .onChange(of: value) { _, now in
+                if !focused || text == loaded { text = now; loaded = now }
+            }
+            .onChange(of: focused) { _, now in if !now { save(onDisappear: false) } }
+            .onDisappear { save(onDisappear: true) }
     }
 
-    private func save() {
+    private func save(onDisappear: Bool) {
         guard text != loaded else { return }
         loaded = text
-        commit(text)
+        if onDisappear, let onDisappearCommit {
+            onDisappearCommit(text)
+        } else {
+            commit(text)
+        }
     }
 }
 
@@ -1179,7 +1202,7 @@ struct SettingsChevron: View {
         if DeviceWord.isMac {
             MacChevron()
         } else {
-            Image(systemName: "chevron.right")
+            Image(systemName: "chevron.forward")
                 .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
@@ -1191,7 +1214,7 @@ struct SettingsChevron: View {
 struct MacChevron: View {
     var body: some View {
         let _ = Theme.touch()
-        Image(systemName: "chevron.right")
+        Image(systemName: "chevron.forward")
             .font(Font.hq(.caption2, weight: .semibold))
             .imageScale(.small)
             .foregroundStyle(Color.hqLabel3)
