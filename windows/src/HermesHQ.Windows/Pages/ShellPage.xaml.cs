@@ -60,6 +60,7 @@ public sealed partial class ShellPage : Page
     private bool _listHidden;
     private MenuFlyoutItem? _updateMenuItem;
     private Action? _onUpdateChanged;
+    private readonly BottomStatusBar _statusBar = new();
 
     public ShellPage()
     {
@@ -88,6 +89,7 @@ public sealed partial class ShellPage : Page
         PlaceWindow.DockToTopBarRequested += OnDockPlaceFromWindow;
         PlaceWindow.DragStateChanged += OnPlaceDragStateChanged;
         WorkspaceBarHost.Children.Add(_workspaceBar);
+        StatusBarHost.Content = _statusBar;
         // [WIN-49] The Mac's selection mark on the sidebar (MacSelection): the accent while a click last landed here and
         // the window is in front, grey otherwise.
         SelectionMark.Install(Sidebar, SidebarPane, ContentFrame.Parent as UIElement ?? ContentFrame);
@@ -279,6 +281,7 @@ public sealed partial class ShellPage : Page
         _client = AppState.Client;
         _hub = ListsHub.Current;
         if (_client == null || _hub == null) { App.Window?.ShowSignIn(); return; }
+        _statusBar.Attach(_client);
         _actions = new BotActions(_hub, () => XamlRoot, PillHost)
         {
             ViewSessions = bot => Navigator.Open("sessions", bot),
@@ -334,6 +337,7 @@ public sealed partial class ShellPage : Page
     {
         if (_detached) return;
         _detached = true;
+        _statusBar.Detach();
         _allTools?.Dismiss();
         if (Current == this) Current = null;
         _notice?.Dispose();
