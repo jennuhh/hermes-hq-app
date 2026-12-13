@@ -30,6 +30,7 @@ public static class Places
         new(QuickTileStore.RowID, "Favorites", "\uE735", Tools, typeof(PlaceholderPage),
             [.. MoreSearch.PageKeywords["favorites"], "Quick Actions", "tiles", "actions", "quick"]),
         new("briefs", "Briefs", "\uE8A1", Tools, typeof(PlaceholderPage), ["cron", "digest", "scheduled", "updates"]),
+        new("self-improvement", "Self-Improvement", "\uE9D9", Tools, typeof(PlaceholderPage), ["memory", "review", "pending", "self-improvement", "approve", "refine"]),
         new("tasks", "Tasks", "", Tools, typeof(PlaceholderPage), ["todo"]),
         new("files", "Files", "", Tools, typeof(PlaceholderPage), ["folder", "browse"]),
         new("review", "Changes", "", Tools, typeof(PlaceholderPage), ["diff", "review", "git"]),

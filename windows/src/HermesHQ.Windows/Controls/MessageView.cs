@@ -503,6 +503,7 @@ public sealed partial class MessageView : ContentControl
             // Keep any top folded step line first, then cards that appeared before prose, then prose,
             // then cards that appeared after prose, then trailing action/files rows.
             var isTrailingChrome = Equals(row.Tag, "chat.reply.actions")
+                || Equals(row.Tag, "chat.self-improvement")
                 || Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(row) == "chat.files-changed";
             if (!emittedBefore && !Equals(row.Tag, QuietFoldTag))
             {
@@ -992,6 +993,9 @@ public sealed partial class MessageView : ContentControl
         // [transcript] "N files changed" once the reply has settled (§12): folded, it opens on the files and their counts.
         if (!m.IsStreaming && ChangedFiles.Derive(m.Tools) is { Count: > 0 } files)
             yield return FilesChanged(item, files);
+        // [F4] Clickable self-improvement review footer chip on settled turns that updated memory or skills.
+        if (!m.IsStreaming && Hermes.Core.SelfImprovement.SelfImprovementDetector.Detect(m) is { } si)
+            yield return SelfImprovementChip(item, si);
         // [WIN-THINKING-STEP] In a chat the thinking row stands for a reply that shows nothing yet (ChatRow.swift draws
         // nothing for it); a group room keeps its ring.
         if (rows.Count == 0 && m.IsStreaming && item.Owner == null)
@@ -1058,6 +1062,65 @@ public sealed partial class MessageView : ContentControl
         panel.Children.Add(regenerate);
         panel.Children.Add(more);
         return panel;
+    }
+
+    /// Clickable turn footer chip for settled turns that wrote memory or skills (F4), opening the Self-Improvement view.
+    private static FrameworkElement SelfImprovementChip(
+        MessageItem item,
+        Hermes.Core.SelfImprovement.SelfImprovementTurnSummary summary)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new FontIcon
+                {
+                    Glyph = "\uE9D9",
+                    FontSize = 11,
+                    Foreground = Res<Brush>("AccentTextFillColorPrimaryBrush"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                new TextBlock
+                {
+                    Text = summary.ChipLabel,
+                    FontSize = Type.Footnote.Size,
+                    Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                new FontIcon
+                {
+                    Glyph = "\uE76C",
+                    FontSize = 9,
+                    Foreground = Res<Brush>("TextFillColorTertiaryBrush"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            },
+        };
+        var button = new Button
+        {
+            Content = row,
+            Background = Res<Brush>("HQPromptCardBrush"),
+            BorderBrush = Res<Brush>("HQPromptEdgeBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(12),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(Side, 4, Side, 2),
+            Tag = "chat.self-improvement",
+        };
+        AutomationName(button, summary.ChipLabel);
+        AutomationId(button, "chat.self-improvement-chip");
+        ToolTipService.SetToolTip(button, "Open Self-Improvement to review pending memory proposals and recent updates");
+        button.Click += (_, _) =>
+        {
+            HermesHQ.Features.SelfImprovement.SelfImprovementHub.Record(item.Owner?.Session, item.Message, summary);
+            Navigator.Open("self-improvement");
+        };
+        return button;
     }
 
     private static string Glyph(StepGlyph g) => g switch

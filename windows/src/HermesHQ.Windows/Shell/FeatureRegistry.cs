@@ -21,6 +21,7 @@ public static class FeatureRegistry
         Features.Kanban.KanbanFeature.Register();
         Features.Tasks.TasksFeature.Register();
         Features.Briefs.BriefsFeature.Register();
+        Features.SelfImprovement.SelfImprovementFeature.Register();
         Features.Artifacts.ArtifactsFeature.Register();
         HermesHQ.Features.BotPages.BotPagesFeature.Register();
         HermesHQ.Features.Insights.InsightsFeature.Register();
