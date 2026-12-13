@@ -96,6 +96,7 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     public string? Status { get => _status; private set => Set(ref _status, value); }
 
     public event Action? ItemsChanged;
+    public event Action? ItemsMutating;
 
     /// Measured "Thought for Ns" seconds of a reply by reasoning part index (the activity feature supplies them).
     public static Func<ChatSession, ChatMessage, IReadOnlyDictionary<int, double>?>? ReasoningSeconds { get; set; }
@@ -193,19 +194,16 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
             BriefsHub.For(Session.Client)?.Ingest(Session.Profile, Session.StoredId, projection.RoutedBriefs);
         var fresh = StabilizeSyntheticRows(projection.VisibleMessages, projection.HiddenSystemTurnCount);
         var displays = Displays(fresh);
-        Dictionary<string, MessageItem>? byId = null;
-        for (var i = 0; i < fresh.Count; i++)
-        {
-            var m = fresh[i];
-            if (i < Items.Count && Items[i].Id == m.Id) { Items[i].Update(m, displays[i]); continue; }
-            if (i < Items.Count && (byId ??= Items.ToDictionary(row => row.Id)).TryGetValue(m.Id, out var existing))
-            {
-                var from = Items.IndexOf(existing);
-                if (from > i) { Items.Move(from, i); existing.Update(m, displays[i]); continue; }
-            }
-            Items.Insert(i, new MessageItem(m, this, displays[i]));
-        }
-        while (Items.Count > fresh.Count) Items.RemoveAt(Items.Count - 1);
+        var paired = new (ChatMessage Message, MessageDisplay Display)[fresh.Count];
+        for (var i = 0; i < fresh.Count; i++) paired[i] = (fresh[i], displays[i]);
+        TranscriptDiff.Reconcile(
+            Items,
+            paired,
+            row => row.Id,
+            pair => pair.Message.Id,
+            pair => new MessageItem(pair.Message, this, pair.Display),
+            (row, pair) => row.Update(pair.Message, pair.Display),
+            beforeStructuralChange: () => ItemsMutating?.Invoke());
         ItemsChanged?.Invoke();
     }
 

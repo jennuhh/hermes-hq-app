@@ -25,7 +25,14 @@ public sealed partial class ChatPage : Page
 {
     private ScrollViewer? _scroller;
     private bool _loadingOlder;
-    private bool _stickToEnd = true; // the view follows new messages while you're at the bottom
+    private readonly ChatScrollPolicy _scrollPolicy = new();
+    private bool _stickToEnd
+    {
+        get => _scrollPolicy.StickToEnd;
+        set => _scrollPolicy.SetStickToEnd(value);
+    }
+    private readonly PointerEventHandler _messagesWheelHandler;
+    private readonly PointerEventHandler _scrollerPressHandler;
     private string? _statusOverride; // a feature's words over "Replying…" (Waiting for your approval)
     private string? _dismissedCodeMessageId; // verification-code banner dismissed/sent for this assistant message id
     private ChatProjectBadge? _projectBadge;
@@ -77,6 +84,8 @@ public sealed partial class ChatPage : Page
         SessionTabs.NewChatRequested += StartNewChatFromStrip;
         CodeBanner.SendRequested += OnVerificationCodeSend;
         CodeBanner.DismissRequested += OnVerificationCodeDismiss;
+        _messagesWheelHandler = OnMessagesPointerWheelChanged;
+        _scrollerPressHandler = OnScrollerPointerPressed;
         Loaded += (_, _) =>
         {
             ApplyLook();
@@ -84,11 +93,18 @@ public sealed partial class ChatPage : Page
             Features.Settings.ThemeService.Changed += ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed -= ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed += ApplyLook;
+            Messages.RemoveHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler);
+            Messages.AddHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler, true);
+            Messages.PreviewKeyDown -= OnMessagesPreviewKeyDown;
+            Messages.PreviewKeyDown += OnMessagesPreviewKeyDown;
         };
         Unloaded += (_, _) =>
         {
             Features.Settings.ThemeService.Changed -= ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed -= ApplyLook;
+            Messages.RemoveHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler);
+            Messages.PreviewKeyDown -= OnMessagesPreviewKeyDown;
+            UnhookScroller();
         };
     }
 
@@ -228,6 +244,7 @@ public sealed partial class ChatPage : Page
             _statusOverride = null;
             _dismissedCodeMessageId = null;
             _projectBadge = null;
+            _scrollPolicy.SetStickToEnd(true);
             CodeBanner.Hide();
             StoredId = args.StoredId;
             ChatTitle = args.Title;
@@ -316,11 +333,13 @@ public sealed partial class ChatPage : Page
                 if (AppShutdown.Stopping || !Owns(opening)) return;
                 UpdateVerificationCodeBanner();
             }
+            void OnItemsMutating() => _scrollPolicy.NoteCollectionMutating(DateTimeOffset.UtcNow);
             if (hub != null) hub.Changed += OnListsChanged;
             codingStore.Changed += OnCodingChanged;
             session.InfoChanged += OnInfoChanged;
             session.StoredIdResolved += OnStoredIdResolved;
             opening.TranscriptChanged += OnTranscriptChanged;
+            vm.ItemsMutating += OnItemsMutating;
             opening.Closed += () =>
             {
                 if (hub != null) hub.Changed -= OnListsChanged;
@@ -328,6 +347,7 @@ public sealed partial class ChatPage : Page
                 session.InfoChanged -= OnInfoChanged;
                 session.StoredIdResolved -= OnStoredIdResolved;
                 opening.TranscriptChanged -= OnTranscriptChanged;
+                vm.ItemsMutating -= OnItemsMutating;
             };
 
             Messages.ItemsSource = vm.Items;
@@ -580,7 +600,44 @@ public sealed partial class ChatPage : Page
     {
         if (_scroller != null) return;
         _scroller = FindChild<ScrollViewer>(Messages);
-        if (_scroller != null) _scroller.ViewChanged += OnViewChanged;
+        if (_scroller == null) return;
+        _scroller.ViewChanged += OnViewChanged;
+        _scroller.DirectManipulationStarted += OnDirectManipulationStarted;
+        _scroller.DirectManipulationCompleted += OnDirectManipulationCompleted;
+        _scroller.AddHandler(UIElement.PointerPressedEvent, _scrollerPressHandler, true);
+    }
+
+    private void UnhookScroller()
+    {
+        if (_scroller == null) return;
+        _scroller.ViewChanged -= OnViewChanged;
+        _scroller.DirectManipulationStarted -= OnDirectManipulationStarted;
+        _scroller.DirectManipulationCompleted -= OnDirectManipulationCompleted;
+        _scroller.RemoveHandler(UIElement.PointerPressedEvent, _scrollerPressHandler);
+        _scroller = null;
+    }
+
+    private void OnDirectManipulationStarted(object? sender, object e) =>
+        _scrollPolicy.SetDirectManipulation(true, DateTimeOffset.UtcNow);
+
+    private void OnDirectManipulationCompleted(object? sender, object e) =>
+        _scrollPolicy.SetDirectManipulation(false, DateTimeOffset.UtcNow);
+
+    private void OnScrollerPointerPressed(object sender, PointerRoutedEventArgs e) =>
+        _scrollPolicy.NoteUserInteraction(DateTimeOffset.UtcNow);
+
+    private void OnMessagesPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.GetCurrentPoint(Messages).Properties.MouseWheelDelta > 0)
+            _scrollPolicy.NoteUserScrollUp(DateTimeOffset.UtcNow);
+        else
+            _scrollPolicy.NoteUserInteraction(DateTimeOffset.UtcNow);
+    }
+
+    private void OnMessagesPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.PageUp or VirtualKey.Up or VirtualKey.Home)
+            _scrollPolicy.NoteUserScrollUp(DateTimeOffset.UtcNow);
     }
 
     private async void OnViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
@@ -588,10 +645,18 @@ public sealed partial class ChatPage : Page
         try
         {
             if (_scroller == null) return;
-            if (!e.IsIntermediate) _stickToEnd = _scroller.VerticalOffset >= _scroller.ScrollableHeight - 60;
-            if (!e.IsIntermediate && _stickToEnd) MarkSeen();
-            if (_vm == null || _loadingOlder || !_vm.Session.HasOlder) return;
-            if (_scroller.VerticalOffset > 400) return;
+            var decision = _scrollPolicy.OnViewChanged(
+                _scroller.VerticalOffset,
+                _scroller.ScrollableHeight,
+                e.IsIntermediate,
+                DateTimeOffset.UtcNow);
+            if (decision.ShouldMarkSeen) MarkSeen();
+            if (decision.ShouldFollowTail)
+            {
+                ScrollToEnd();
+                return;
+            }
+            if (!decision.ShouldLoadOlder || _vm == null || _loadingOlder || !_vm.Session.HasOlder) return;
             _loadingOlder = true;
             try { await _vm.Session.LoadOlderAsync(); }
             catch (GatewayException x) { AppLog.Note("chat", $"older failed: {x.Code}"); }
@@ -649,9 +714,10 @@ public sealed partial class ChatPage : Page
     private async void ScrollToEnd()
     {
         if (_vm is not { Items.Count: > 0 } vm) return;
-        _stickToEnd = true;
+        _scrollPolicy.SetStickToEnd(true);
         if (_following == vm) { _followAgain = true; return; }
         _following = vm;
+        _scrollPolicy.BeginProgrammaticScroll();
         try
         {
             bool Active() => !AppShutdown.Stopping && _vm == vm && _stickToEnd && vm.Items.Count != 0;
@@ -660,18 +726,27 @@ public sealed partial class ChatPage : Page
                 _followAgain = false;
                 var last = vm.Items[^1];
                 if (Messages.ContainerFromItem(last) == null)
-                    Messages.ScrollIntoView(last, ScrollIntoViewAlignment.Leading);
+                    Messages.ScrollIntoView(last, ScrollIntoViewAlignment.Default);
                 // Let WinUI measure and realize the requested container before reading its height.
                 await Task.Delay(16);
                 if (!Active()) return;
+                Messages.UpdateLayout();
                 HookScroller();
+                if (_scroller != null && _scroller.VerticalOffset < _scroller.ScrollableHeight - 1)
+                    _scroller.ChangeView(null, _scroller.ScrollableHeight, null, disableAnimation: true);
+                await Task.Delay(32);
+                if (!Active()) return;
                 if (_scroller != null && _scroller.VerticalOffset < _scroller.ScrollableHeight - 1)
                     _scroller.ChangeView(null, _scroller.ScrollableHeight, null, disableAnimation: true);
             }
             while (_followAgain && Active());
         }
         catch (Exception ex) { AppLog.Error("chat", ex); }
-        finally { if (_following == vm) _following = null; }
+        finally
+        {
+            _scrollPolicy.EndProgrammaticScroll(_scroller?.VerticalOffset ?? 0, _scroller?.ScrollableHeight ?? 0);
+            if (_following == vm) _following = null;
+        }
     }
 
     private void Composer_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
