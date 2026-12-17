@@ -76,4 +76,9 @@ namespace HermesHQ.Features.Browser
     internal static class PreviewTabWindow { public static void CloseOpen() { } }
 }
 namespace HermesHQ.Features.PhoneCalls { internal static class PhoneCallsFeature { public static void CloseForQuit() { } } }
+namespace HermesHQ.Features.QuickAsk
+{
+    internal static class QuickAskWindow { public static void CloseForQuit() { } }
+    internal static class RegionCaptureWindow { public static void CloseForQuit() { } }
+}
 namespace HermesHQ.Features.Notifications { internal static class NotificationsFeature { public static string UnregisterForQuit() => "not registered"; } }

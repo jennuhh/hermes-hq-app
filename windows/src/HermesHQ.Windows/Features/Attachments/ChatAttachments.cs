@@ -1,5 +1,6 @@
 using Hermes.Core.Attachments;
 using Hermes.Core.Chat;
+using HermesHQ.Features.QuickAsk;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
@@ -220,6 +221,7 @@ internal sealed class ChatAttachments
         // A PC with no camera has no Camera at all (the Mac leaves the row out rather than greying it).
         var pickers = new List<MenuFlyoutItem>();
         if (_hasCamera == true) pickers.Add(Item("Camera", "", "composer.plus.camera", () => Defer(() => _ = CameraAsync())));
+        pickers.Add(Item("Region Screenshot", "\uE722", "composer.plus.screenshot", () => Defer(() => _ = CaptureRegionScreenshotAsync())));
         pickers.Add(Item("Photos", "", "composer.plus.photos", () => Defer(() => _ = PickPhotosAsync())));
         pickers.Add(Item("Files", "", "composer.plus.files", () => Defer(() => _ = PickFilesAsync())));
         if (full)
@@ -247,16 +249,79 @@ internal sealed class ChatAttachments
         catch (Exception e) { AppLog.Error("attachments", e); }
     });
 
-    /// Paste Image, present only when the clipboard holds a picture.
+    /// Paste from Clipboard: attaches clipboard images/files or inserts clipboard text straight into the draft.
     private IEnumerable<MenuFlyoutItemBase> PasteItems()
     {
-        bool hasBitmap;
-        try { hasBitmap = Clipboard.GetContent().Contains(StandardDataFormats.Bitmap); }
+        bool hasBitmap = false, hasFiles = false, hasText = false;
+        try
+        {
+            var content = Clipboard.GetContent();
+            hasFiles = content.Contains(StandardDataFormats.StorageItems);
+            hasBitmap = content.Contains(StandardDataFormats.Bitmap);
+            hasText = content.Contains(StandardDataFormats.Text);
+        }
         catch (Exception e) { AppLog.Error("attachments", e); yield break; }
-        if (!hasBitmap) yield break;
-        var paste = Item("Paste Image", "", "composer.plus.paste", () => Defer(() => _ = PasteFromClipboardAsync()));
-        paste.IsEnabled = CanAttach;
+        if (!hasBitmap && !hasFiles && !hasText) yield break;
+
+        var label = hasFiles ? "Paste Files from Clipboard"
+            : hasBitmap ? "Paste Image from Clipboard"
+            : "Paste Text from Clipboard";
+        var paste = Item(label, "\uE77F", "composer.plus.paste", () => Defer(() => _ = GrabClipboardAsync()));
+        paste.IsEnabled = hasText || CanAttach;
         yield return paste;
+    }
+
+    internal async Task CaptureRegionScreenshotAsync()
+    {
+        if (_closed || AppShutdown.Stopping) return;
+        if (!CanAttach) { await LimitAlert(); return; }
+        await Task.Delay(120);
+        var pngPath = await RegionCaptureWindow.CaptureRegionAsync();
+        if (string.IsNullOrWhiteSpace(pngPath) || _closed || AppShutdown.Stopping) return;
+        var tempDir = Path.GetDirectoryName(pngPath);
+        try
+        {
+            await AddAsync([new PickedItem(pngPath, Path.GetFileName(pngPath), PickSource.Clipboard)]);
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tempDir) && Path.GetFileName(tempDir).StartsWith("HQNCapture-", StringComparison.Ordinal))
+            {
+                try { Directory.Delete(tempDir, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    internal async Task GrabClipboardAsync()
+    {
+        if (_closed || AppShutdown.Stopping) return;
+        var res = await ScreenRegionCapture.CaptureClipboardAsync();
+        try
+        {
+            if (res.Files.Count > 0)
+            {
+                if (!CanAttach) { await LimitAlert(); return; }
+                var room = Math.Max(0, AttachmentCenter.MaxPerMessage - Count);
+                await AddAsync([.. res.Files.Take(room)], dropped: res.Files.Count > room);
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(res.Text))
+            {
+                var cur = _ctx.Composer.Text;
+                _ctx.Composer.Text = string.IsNullOrWhiteSpace(cur) ? res.Text : $"{cur}\n{res.Text}";
+                _ctx.Composer.SelectionStart = _ctx.Composer.Text.Length;
+                _ctx.Composer.Focus(FocusState.Programmatic);
+            }
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(res.TempDirToClean))
+            {
+                try { Directory.Delete(res.TempDirToClean, recursive: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private static MenuFlyoutItem Item(string text, string glyph, string id, Action click)

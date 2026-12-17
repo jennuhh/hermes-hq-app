@@ -74,6 +74,7 @@ public sealed partial class ShellPage : Page
         _workspaceBar.ForwardClicked += GoWorkspaceForward;
         _workspaceBar.ToggleListClicked += () => ToggleList();
         _workspaceBar.NewChatClicked += () => NewChat_Click(this, new RoutedEventArgs());
+        _workspaceBar.QuickAskClicked += () => Features.QuickAsk.QuickAskWindow.Toggle();
         _workspaceBar.PinTopClicked += () =>
         {
             if (App.Window is { } win) _workspaceBar.SetPinned(win.ToggleAlwaysOnTop());

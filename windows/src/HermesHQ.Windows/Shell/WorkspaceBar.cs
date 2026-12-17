@@ -39,6 +39,7 @@ public sealed partial class WorkspaceBar : Grid
     private readonly ScrollViewer _scroll;
     private readonly StackPanel _strip;
     private readonly Button _addButton;
+    private readonly Button _quickAskButton;
     private readonly Button _pinTopButton;
     private bool _pinned;
 
@@ -52,6 +53,7 @@ public sealed partial class WorkspaceBar : Grid
     public event Action? ForwardClicked;
     public event Action? ToggleListClicked;
     public event Action? NewChatClicked;
+    public event Action? QuickAskClicked;
     public event Action? PinTopClicked;
     public event Action<WorkspaceBarTab>? TabSelected;
     public event Action<string>? TabCloseRequested;
@@ -74,6 +76,7 @@ public sealed partial class WorkspaceBar : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // List toggle
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Tab strip
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // + New Chat
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Quick Ask
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Pin on Top
 
         _backButton = MakeIconButton("\uE72B", "Back", "Back (Alt+Left)", "workspace.back", () => BackClicked?.Invoke());
@@ -115,9 +118,14 @@ public sealed partial class WorkspaceBar : Grid
         Grid.SetColumn(_addButton, 4);
         Children.Add(_addButton);
 
+        _quickAskButton = MakeIconButton("\uE945", "Quick Ask", "Quick Ask Overlay (Ctrl+Shift+Space)", "workspace.quickAsk", () => QuickAskClicked?.Invoke());
+        _quickAskButton.Margin = new Thickness(4, 0, 0, 0);
+        Grid.SetColumn(_quickAskButton, 5);
+        Children.Add(_quickAskButton);
+
         _pinTopButton = MakeIconButton("\uE718", "Pin Window on Top", "Pin Window on Top (Ctrl+Shift+T)", "workspace.pinTop", () => PinTopClicked?.Invoke());
         _pinTopButton.Margin = new Thickness(4, 0, 0, 0);
-        Grid.SetColumn(_pinTopButton, 5);
+        Grid.SetColumn(_pinTopButton, 6);
         Children.Add(_pinTopButton);
 
         AllowDrop = true;
@@ -515,7 +523,7 @@ public sealed partial class WorkspaceBar : Grid
         var tabRadius = ThemeService.State.ShapeRadius(ShapeRole.Control, 9);
         var labelBrush = ThemeBrushes.Get("HQLabelBrush");
 
-        foreach (var btn in new[] { _backButton, _forwardButton, _listToggleButton, _addButton })
+        foreach (var btn in new[] { _backButton, _forwardButton, _listToggleButton, _addButton, _quickAskButton })
         {
             btn.CornerRadius = new CornerRadius(radius);
             btn.Foreground = labelBrush;

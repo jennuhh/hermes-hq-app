@@ -2,40 +2,54 @@ using System.Runtime.InteropServices;
 
 namespace HermesHQ.Services;
 
-/// Registers a system-wide Windows hotkey (Ctrl+Alt+H) to summon Hermes HQ to the front from any app.
+/// Registers system-wide Windows hotkeys on the main window HWND:
+/// - Ctrl+Alt+H: Summon Hermes HQ to the front
+/// - Ctrl+Shift+Space: Toggle the floating Quick-Ask overlay
+/// - Ctrl+Alt+S: Capture a region screenshot directly into Quick-Ask or the open chat
 internal sealed class GlobalHotkey : IDisposable
 {
-    private const int HotkeyId = 0x4848; // 'HH'
+    private const int SummonId = 0x4848;      // 'HH'
+    private const int QuickAskId = 0x4851;    // 'HQ'
+    private const int RegionSnipId = 0x4853;  // 'HS'
+
     private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
+
     private const uint VkH = 0x48;
+    private const uint VkS = 0x53;
+    private const uint VkSpace = 0x20;
     private const uint WmHotkey = 0x0312;
     private const nuint SubclassId = 0x4848;
 
     private readonly IntPtr _hwnd;
-    private readonly Action _onPressed;
+    private readonly Dictionary<int, Action> _handlers = [];
+    private readonly List<int> _registeredIds = [];
     private readonly SubclassProc _proc;
-    private bool _registered;
     private bool _subclassed;
     private bool _disposed;
 
     private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, IntPtr dwRefData);
 
-    public GlobalHotkey(IntPtr hwnd, Action onPressed)
+    public GlobalHotkey(
+        IntPtr hwnd,
+        Action onSummon,
+        Action? onQuickAsk = null,
+        Action? onRegionCapture = null)
     {
         _hwnd = hwnd;
-        _onPressed = onPressed;
         _proc = OnMessage;
         try
         {
             if (SetWindowSubclass(_hwnd, _proc, SubclassId, IntPtr.Zero))
                 _subclassed = true;
-            if (RegisterHotKey(_hwnd, HotkeyId, ModControl | ModAlt | ModNoRepeat, VkH))
-            {
-                _registered = true;
-                AppLog.Note("shell", "global summon hotkey registered (Ctrl+Alt+H)");
-            }
+
+            TryRegister(SummonId, ModControl | ModAlt | ModNoRepeat, VkH, onSummon, "Ctrl+Alt+H (summon)");
+            if (onQuickAsk != null)
+                TryRegister(QuickAskId, ModControl | ModShift | ModNoRepeat, VkSpace, onQuickAsk, "Ctrl+Shift+Space (quick ask)");
+            if (onRegionCapture != null)
+                TryRegister(RegionSnipId, ModControl | ModAlt | ModNoRepeat, VkS, onRegionCapture, "Ctrl+Alt+S (region capture)");
         }
         catch (Exception ex)
         {
@@ -43,15 +57,35 @@ internal sealed class GlobalHotkey : IDisposable
         }
     }
 
+    private void TryRegister(int id, uint modifiers, uint vk, Action handler, string label)
+    {
+        if (RegisterHotKey(_hwnd, id, modifiers, vk))
+        {
+            _registeredIds.Add(id);
+            _handlers[id] = handler;
+            AppLog.Note("shell", $"global hotkey registered: {label}");
+        }
+        else
+        {
+            AppLog.Note("shell", $"global hotkey unavailable (already in use?): {label}");
+        }
+    }
+
     private IntPtr OnMessage(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, IntPtr dwRefData)
     {
-        if (uMsg == WmHotkey && wParam.ToInt32() == HotkeyId)
+        if (uMsg == WmHotkey && _handlers.TryGetValue(wParam.ToInt32(), out var action))
         {
-            try { _onPressed(); }
+            try { action(); }
             catch (Exception ex) { AppLog.Error("shell", ex); }
             return IntPtr.Zero;
         }
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    public static bool IsForeground(IntPtr hwnd)
+    {
+        try { return GetForegroundWindow() == hwnd; }
+        catch { return false; }
     }
 
     public static void BringToFront(IntPtr hwnd)
@@ -70,7 +104,10 @@ internal sealed class GlobalHotkey : IDisposable
         _disposed = true;
         try
         {
-            if (_registered) UnregisterHotKey(_hwnd, HotkeyId);
+            foreach (var id in _registeredIds)
+                UnregisterHotKey(_hwnd, id);
+            _registeredIds.Clear();
+            _handlers.Clear();
             if (_subclassed) RemoveWindowSubclass(_hwnd, _proc, SubclassId);
         }
         catch { }
@@ -81,6 +118,9 @@ internal sealed class GlobalHotkey : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);

@@ -6,6 +6,7 @@ using HermesHQ.Features.Gateways;
 using HermesHQ.Features.Jobs;
 using HermesHQ.Features.Notifications;
 using HermesHQ.Features.PhoneCalls;
+using HermesHQ.Features.QuickAsk;
 using HermesHQ.Features.Screen;
 using HermesHQ.Features.Settings;
 using HermesHQ.Features.Voice;
@@ -61,6 +62,8 @@ internal static class AppShutdown
 
         // The other windows, each with its own Closed teardown (their WebView2s go with them).
         plan.Add(ShutdownStage.Windows, "settings window", SettingsWindow.CloseOpen);
+        plan.Add(ShutdownStage.Windows, "quick ask overlay", QuickAskWindow.CloseForQuit);
+        plan.Add(ShutdownStage.Windows, "region capture overlay", RegionCaptureWindow.CloseForQuit);
         plan.Add(ShutdownStage.Windows, "screen window", ScreenWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "browser window", BrowserWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "preview tab window", PreviewTabWindow.CloseOpen);

@@ -1,6 +1,8 @@
 using Hermes.Core.Artifacts;
 using Hermes.Core.Settings;
+using HermesHQ.Features.Attachments;
 using HermesHQ.Features.Gateways;
+using HermesHQ.Features.QuickAsk;
 using HermesHQ.Features.Settings;
 using HermesHQ.Features.Transcript;
 using HermesHQ.Pages;
@@ -48,6 +50,25 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private async Task TriggerSmartRegionCaptureAsync()
+    {
+        if (AppShutdown.Stopping) return;
+        var mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var attachToOpenChat = !QuickAskWindow.IsVisible
+            && GlobalHotkey.IsForeground(mainHwnd)
+            && ChatAttachments.Current != null;
+
+        if (attachToOpenChat && ChatAttachments.Current is { } chatAtt)
+        {
+            await chatAtt.CaptureRegionScreenshotAsync();
+            return;
+        }
+
+        var pngPath = await RegionCaptureWindow.CaptureRegionAsync();
+        if (!string.IsNullOrWhiteSpace(pngPath))
+            QuickAskWindow.ShowWithFile(pngPath);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -60,7 +81,11 @@ public sealed partial class MainWindow : Window
         if (!Automation.Enabled)
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            _globalHotkey = new GlobalHotkey(hwnd, SummonToFront);
+            _globalHotkey = new GlobalHotkey(
+                hwnd,
+                onSummon: SummonToFront,
+                onQuickAsk: () => DispatcherQueue.TryEnqueue(QuickAskWindow.Toggle),
+                onRegionCapture: () => DispatcherQueue.TryEnqueue(() => _ = TriggerSmartRegionCaptureAsync()));
         }
         AppWindow.Changed += (_, e) => { if (e.DidPositionChange || e.DidSizeChange) PersistWindowFrame(); };
         AppWindow.Closing += async (_, args) =>
