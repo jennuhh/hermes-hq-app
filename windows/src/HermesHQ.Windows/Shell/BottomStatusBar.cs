@@ -7,6 +7,7 @@ using Hermes.Core.Net;
 using Hermes.Core.Rpc;
 using Hermes.Core.Settings;
 using Hermes.Core.Shell;
+using HermesHQ.Features.SelfImprovement;
 using HermesHQ.Features.Settings;
 using HermesHQ.Pages;
 using HermesHQ.Services;
@@ -35,6 +36,13 @@ public sealed class BottomStatusBar : UserControl
     private readonly Border _sepRam = Separator();
     private readonly Button _ramBtn;
     private readonly TextBlock _ramText;
+
+    private readonly Border _sepAmbient = Separator();
+    private readonly Button _ambientBtn;
+    private readonly Ellipse _ambientDot;
+    private readonly TextBlock _ambientText;
+    private readonly HashSet<string> _openApprovalIds = new(StringComparer.Ordinal);
+    private AmbientStatusState _ambientState = AmbientStatusRules.Compute(false, null, 0, 0);
 
     private readonly Button _contextBtn;
     private readonly TextBlock _contextText;
@@ -112,6 +120,13 @@ public sealed class BottomStatusBar : UserControl
             "Backend host RAM",
             () => Navigator.Open("command-center"));
 
+        (_ambientBtn, _ambientDot, _ambientText) = MakeDotChip(
+            "shell.status.ambient",
+            "Live status",
+            OnAmbientClicked);
+        _ambientBtn.Visibility = Visibility.Collapsed;
+        _sepAmbient.Visibility = Visibility.Collapsed;
+
         (_contextBtn, _contextText) = MakeTextChip(
             "shell.status.context",
             "Live chat context window",
@@ -137,7 +152,7 @@ public sealed class BottomStatusBar : UserControl
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _connectionBtn, _sepFolder, _folderBtn, _sepRam, _ramBtn },
+            Children = { _connectionBtn, _sepFolder, _folderBtn, _sepRam, _ramBtn, _sepAmbient, _ambientBtn },
         };
 
         var right = new StackPanel
@@ -189,9 +204,14 @@ public sealed class BottomStatusBar : UserControl
             return;
         }
         if (_client != null)
+        {
             _client.Rpc.StateChanged -= OnConnectionStateChanged;
+            _client.Questions.Arrived -= OnQuestionArrived;
+            _client.Questions.Removed -= OnQuestionsRemoved;
+        }
 
         _client = client;
+        _openApprovalIds.Clear();
         _backendVersion = null;
         _backendUpdateAvailable = false;
         _hostRam = null;
@@ -201,6 +221,8 @@ public sealed class BottomStatusBar : UserControl
         if (_client != null)
         {
             _client.Rpc.StateChanged += OnConnectionStateChanged;
+            _client.Questions.Arrived += OnQuestionArrived;
+            _client.Questions.Removed += OnQuestionsRemoved;
             if (_client.Rpc.State == ConnectionState.Open)
                 TriggerGatewayPoll(force: true);
         }
@@ -221,6 +243,8 @@ public sealed class BottomStatusBar : UserControl
             _session.UsageChanged += OnSessionUsageChanged;
             _session.InfoChanged += OnSessionInfoChanged;
             _session.TurnEnded += OnSessionTurnEnded;
+            _session.Changed += OnAmbientSignalChanged;
+            _session.RunningChanged += OnSessionRunningChanged;
             if (_session.Usage?.ContextMax == null && _session.Client.Rpc.State == ConnectionState.Open)
                 _ = _session.RefreshUsageAsync();
         }
@@ -237,6 +261,9 @@ public sealed class BottomStatusBar : UserControl
         if (_client != null)
         {
             _client.Rpc.StateChanged -= OnConnectionStateChanged;
+            _client.Questions.Arrived -= OnQuestionArrived;
+            _client.Questions.Removed -= OnQuestionsRemoved;
+            _openApprovalIds.Clear();
             _client = null;
         }
         UnhookGlobals();
@@ -251,6 +278,7 @@ public sealed class BottomStatusBar : UserControl
         WindowsUpdateService.Changed += OnUpdateChanged;
         ThemeService.Changed += OnThemeChanged;
         WindowTransparency.Changed += OnThemeChanged;
+        SelfImprovementHub.Changed += OnAmbientSignalChanged;
     }
 
     private void UnhookGlobals()
@@ -261,6 +289,7 @@ public sealed class BottomStatusBar : UserControl
         WindowsUpdateService.Changed -= OnUpdateChanged;
         ThemeService.Changed -= OnThemeChanged;
         WindowTransparency.Changed -= OnThemeChanged;
+        SelfImprovementHub.Changed -= OnAmbientSignalChanged;
     }
 
     private void UnsubscribeSession()
@@ -269,7 +298,30 @@ public sealed class BottomStatusBar : UserControl
         _session.UsageChanged -= OnSessionUsageChanged;
         _session.InfoChanged -= OnSessionInfoChanged;
         _session.TurnEnded -= OnSessionTurnEnded;
+        _session.Changed -= OnAmbientSignalChanged;
+        _session.RunningChanged -= OnSessionRunningChanged;
         _session = null;
+    }
+
+    private void OnAmbientSignalChanged() => PostRender();
+    private void OnSessionRunningChanged(bool _) => PostRender();
+
+    private void OnQuestionArrived(string id, Hermes.Core.Questions.PromptKind _, string __, string? ___)
+    {
+        lock (_openApprovalIds) _openApprovalIds.Add(id);
+        PostRender();
+    }
+
+    private void OnQuestionsRemoved(IReadOnlySet<string> ids)
+    {
+        lock (_openApprovalIds) _openApprovalIds.ExceptWith(ids);
+        PostRender();
+    }
+
+    private void OnAmbientClicked()
+    {
+        if (!string.IsNullOrWhiteSpace(_ambientState.TargetPlace))
+            Navigator.Open(_ambientState.TargetPlace);
     }
 
     private void CancelGatewayPoll()
@@ -462,6 +514,40 @@ public sealed class BottomStatusBar : UserControl
         }
 
         UpdateCacheTimer(warmUntil, now);
+        UpdateAmbientStatus();
+    }
+
+    private void UpdateAmbientStatus()
+    {
+        string? runningTool = null;
+        if (_session is { Busy: true } sess)
+        {
+            var lastAssistant = sess.Messages.LastOrDefault(m => m.Role == Hermes.Core.Model.Role.Assistant);
+            runningTool = lastAssistant?.Tools.LastOrDefault(t => t.State == Hermes.Core.Model.ToolState.Running)?.Name;
+        }
+        int openApprovals;
+        lock (_openApprovalIds) openApprovals = _openApprovalIds.Count;
+        var pendingReview = SelfImprovementHub.PendingCount;
+        var next = AmbientStatusRules.Compute(_session?.Busy == true, runningTool, openApprovals, pendingReview);
+        _ambientState = next;
+
+        if (next.Kind == AmbientStatusKind.Idle || string.IsNullOrWhiteSpace(next.Label))
+        {
+            _ambientBtn.Visibility = Visibility.Collapsed;
+            _sepAmbient.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var accent = ThemeService.ToColor(Rgba.Hex(next.AccentHex));
+            _ambientDot.Fill = new SolidColorBrush(accent);
+            _ambientText.Text = next.Label;
+            _ambientText.Foreground = new SolidColorBrush(accent);
+            ToolTipService.SetToolTip(_ambientBtn, next.TargetPlace != null ? $"Open {next.Label}" : next.Label);
+            _ambientBtn.Visibility = Visibility.Visible;
+            _sepAmbient.Visibility = Visibility.Visible;
+        }
+
+        ApplySurface();
     }
 
     private void UpdateCacheTimer(double? warmUntil, DateTimeOffset now)
@@ -488,6 +574,16 @@ public sealed class BottomStatusBar : UserControl
     private void ApplySurface()
     {
         if (AppShutdown.Stopping) return;
+        if (_ambientState.Kind != AmbientStatusKind.Idle && !ThemeService.SystemHighContrast)
+        {
+            var dark = ThemeService.Dark;
+            var bgBase = ThemeService.ToColor(Rgba.Hex(dark ? _ambientState.DarkBgHex : _ambientState.LightBgHex));
+            var borderBase = ThemeService.ToColor(Rgba.Hex(_ambientState.AccentHex));
+            var bgAlpha = (byte)(GlassShell.IsTransparencyEffective ? 115 : 195);
+            _chrome.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(bgAlpha, bgBase.R, bgBase.G, bgBase.B));
+            _chrome.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(130, borderBase.R, borderBase.G, borderBase.B));
+            return;
+        }
         _chrome.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
         _chrome.Background = GlassShell.IsTransparencyEffective
             ? new SolidColorBrush(Microsoft.UI.Colors.Transparent)

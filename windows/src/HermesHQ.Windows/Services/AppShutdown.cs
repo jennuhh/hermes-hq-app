@@ -59,6 +59,7 @@ internal static class AppShutdown
         plan.Add(ShutdownStage.Media, "read aloud", () => ReadAloudFeature.Center.Stop());
         plan.Add(ShutdownStage.Media, "memo player", Features.Composer.MemoApp.StopForQuit);
         plan.Add(ShutdownStage.Media, "completion cue player", CompletionCue.StopForQuit);
+        plan.Add(ShutdownStage.Media, "sound pack player", SoundPackPlayer.StopForQuit);
 
         // The other windows, each with its own Closed teardown (their WebView2s go with them).
         plan.Add(ShutdownStage.Windows, "settings window", SettingsWindow.CloseOpen);

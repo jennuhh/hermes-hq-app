@@ -181,6 +181,7 @@ public sealed class TalkDockView : UserControl
         _pttBtn.PointerPressed += (_, e) =>
         {
             _pttBtn.CapturePointer(e.Pointer);
+            Settings.SoundPackPlayer.PlayEvent(Hermes.Core.Settings.SoundPackEvent.VoiceStart);
             _controller.BeginPushToTalk();
             e.Handled = true;
         };
@@ -188,6 +189,7 @@ public sealed class TalkDockView : UserControl
         {
             _pttBtn.ReleasePointerCapture(e.Pointer);
             _controller.EndPushToTalk();
+            Settings.SoundPackPlayer.PlayEvent(Hermes.Core.Settings.SoundPackEvent.VoiceStop);
             e.Handled = true;
         };
         _pttBtn.PointerCanceled += (_, _) => _controller.EndPushToTalk();

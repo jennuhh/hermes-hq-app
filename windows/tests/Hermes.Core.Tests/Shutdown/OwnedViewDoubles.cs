@@ -81,4 +81,5 @@ namespace HermesHQ.Features.QuickAsk
     internal static class QuickAskWindow { public static void CloseForQuit() { } }
     internal static class RegionCaptureWindow { public static void CloseForQuit() { } }
 }
+namespace HermesHQ.Features.Settings { internal static class SoundPackPlayer { internal static void StopForQuit() { } } }
 namespace HermesHQ.Features.Notifications { internal static class NotificationsFeature { public static string UnregisterForQuit() => "not registered"; } }

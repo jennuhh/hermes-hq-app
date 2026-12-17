@@ -76,6 +76,8 @@ internal static class SettingsPanes
         "theme" => ("Theme", () => Theme()),
         ChatBubbles.Target => (ChatBubbles.Label, () => ChatBubblesPage()),
         BackdropPrefs.Target => (BackdropPrefs.Title, () => BackgroundsPane.Make()),
+        BotVisualPrefs.Target => (BotVisualPrefs.Title, () => BotStylesPane.Make()),
+        SoundPackPrefs.Target => (SoundPackPrefs.Title, () => SoundPacksPane.Make()),
         "tool-calls" => ("Tool Calls", () => ToolCalls()),
         "notifications" => ("Notifications", () => Notifications()),
         "proactivity-beta" => (ProactivityBeta.PageLabel, () => ProactivityBetaPane.Make(page)),
@@ -206,6 +208,7 @@ internal static class SettingsPanes
                     Kit.Nav(GBell, "Notifications", n.Enabled ? "On" : "Off", () => Go(page, "notifications"), "settings.notifications"),
                     Kit.Toggle(GSpeaker, "Completion Sound", null, soundPrefs.IsOn, on => { soundPrefs.IsOn = on; Draw(); }, "row:completion-sound"),
                     soundRow,
+                    Kit.Nav(GNote, SoundPackPrefs.Title, SoundPackPlayer.Prefs.Summary(), () => Go(page, SoundPackPrefs.Target), "settings.sound-packs"),
                     Kit.Nav(GMic, "Voice", null, () => Go(page, "voice"), "settings.general.voice"),
                     configStore != null
                         // [proactivity-080] Its value is the last status seen: "On · Next 8:00 AM", "Paused", "Off" (blank before any).
@@ -370,6 +373,7 @@ internal static class SettingsPanes
             Kit.Section(ChatBubbles.SectionTitle, null,
                 Kit.Nav(GBubbles, ChatBubbles.Label, ChatBubbles.Value(state), () => Go(page, ChatBubbles.Target), ChatBubbles.RowId),
                 !state.DesktopLook ? Kit.Nav(GPalette, BackdropPrefs.Title, BackdropSummary(), () => Go(page, BackdropPrefs.Target), "settings.backgrounds") : null,
+                Kit.Nav(GSmile, BotVisualPrefs.Title, BackdropPainter.BotVisuals.Summary(), () => Go(page, BotVisualPrefs.Target), "settings.bot-styles"),
                 ThinkingBarControl(),
                 Kit.Toggle(null, "In-Chat Session Strip", "Shows a second row of recent chat tabs directly under the chat header.",
                     Hermes.Core.Sessions.SessionStripRules.IsEnabled, on => Hermes.Core.Sessions.SessionStripRules.IsEnabled = on, "row:session-strip")),

@@ -1,5 +1,7 @@
 using Hermes.Core.Heads;
 using Hermes.Core.Model;
+using Hermes.Core.Settings;
+using HermesHQ.Features.Settings;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -93,16 +95,21 @@ public sealed partial class HeadFace : Grid
         Loaded += (_, _) =>
         {
             HeadStore.Changed += OnChanged;
+            BotVisualPrefs.Changed += OnChanged;
             Redraw();
         };
-        Unloaded += (_, _) => HeadStore.Changed -= OnChanged;
+        Unloaded += (_, _) =>
+        {
+            HeadStore.Changed -= OnChanged;
+            BotVisualPrefs.Changed -= OnChanged;
+        };
         if (_bot != null) BotPhotos.Shared.Note(_bot);
         Redraw();
     }
 
     void OnChanged(string name)
     {
-        if (_head != null || name != _profile) return;
+        if (_head != null || !string.Equals(name, _profile, StringComparison.OrdinalIgnoreCase)) return;
         if (_queue == null || _queue.HasThreadAccess) { _drawn = ""; Redraw(); }
         else _queue.TryEnqueue(() => { _drawn = ""; Redraw(); });
     }
@@ -114,6 +121,17 @@ public sealed partial class HeadFace : Grid
     {
         bool? dark = _pageUnknown ? null : _dark ?? ActualTheme == ElementTheme.Dark;
         var scale = XamlRoot?.RasterizationScale ?? 2;
+        if (_head == null && BackdropPainter.ResolveBotAvatarPath(_profile) is { } customAvatarPath)
+        {
+            var autoPlay = AnimationsAllowed();
+            var key = $"local-avatar|{customAvatarPath}|{autoPlay}";
+            if (key == _drawn) return;
+            _drawn = key;
+            _animated = null;
+            Children.Clear();
+            Children.Add(LocalAvatar(customAvatarPath, _side, autoPlay));
+            return;
+        }
         if (_head == null && BotPhotos.Shared.Photo(_profile) is { } photo)
         {
             var key = "photo|" + BotPicture.Fingerprint(photo);
@@ -156,6 +174,38 @@ public sealed partial class HeadFace : Grid
         _animated = null;
         Children.Clear();
         Children.Add(HeadDrawing.Draw(HeadPicture.For(head, _side, dark), _side, scale));
+    }
+
+    private static bool AnimationsAllowed()
+    {
+        try { return new global::Windows.UI.ViewManagement.UISettings().AnimationsEnabled; }
+        catch { return true; }
+    }
+
+    static UIElement LocalAvatar(string filePath, double side, bool autoPlay)
+    {
+        var isAnimated = BotVisualPrefs.IsAnimatedAvatar(filePath);
+        var bitmap = new BitmapImage(new Uri(filePath))
+        {
+            AutoPlay = autoPlay,
+        };
+        if (!isAnimated)
+            bitmap.DecodePixelWidth = (int)Math.Ceiling(side * 3);
+
+        var image = new Image
+        {
+            Source = bitmap,
+            Stretch = Stretch.UniformToFill,
+            Width = side,
+            Height = side,
+        };
+        return new Border
+        {
+            Width = side,
+            Height = side,
+            CornerRadius = new CornerRadius(side * BotPicture.CornerShare),
+            Child = image,
+        };
     }
 
     static UIElement Photo(byte[] bytes, double side)

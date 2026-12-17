@@ -771,6 +771,13 @@ public sealed partial class SelfImprovementPage : Page
             bar.Foreground = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6));
 
         var budgetStack = new StackPanel { Spacing = 4, Children = { headerRow, bar } };
+        budgetStack.Children.Add(new TextBlock
+        {
+            Text = "Claims ledger projection · Rendered from claims.jsonl on the server (direct file edits may be overwritten by hourly drift-remedy until routed through a server claims endpoint).",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+        });
         if (pct > 100)
         {
             budgetStack.Children.Add(new TextBlock

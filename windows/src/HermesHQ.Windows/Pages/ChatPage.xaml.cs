@@ -93,6 +93,8 @@ public sealed partial class ChatPage : Page
             Features.Settings.ThemeService.Changed += ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed -= ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed += ApplyLook;
+            Hermes.Core.Settings.BotVisualPrefs.Changed -= OnBotVisualChanged;
+            Hermes.Core.Settings.BotVisualPrefs.Changed += OnBotVisualChanged;
             Messages.RemoveHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler);
             Messages.AddHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler, true);
             Messages.PreviewKeyDown -= OnMessagesPreviewKeyDown;
@@ -102,6 +104,7 @@ public sealed partial class ChatPage : Page
         {
             Features.Settings.ThemeService.Changed -= ApplyLook;
             Hermes.Core.Settings.BackdropPrefs.Changed -= ApplyLook;
+            Hermes.Core.Settings.BotVisualPrefs.Changed -= OnBotVisualChanged;
             Messages.RemoveHandler(UIElement.PointerWheelChangedEvent, _messagesWheelHandler);
             Messages.PreviewKeyDown -= OnMessagesPreviewKeyDown;
             UnhookScroller();
@@ -202,9 +205,15 @@ public sealed partial class ChatPage : Page
             SendButton.Translation = default;
         }
 
-        Background = Features.Settings.BackdropPainter.CreateBrush(BackdropPlace.Chats)
+        Background = Features.Settings.BackdropPainter.CreateBrush(BackdropPlace.Chats, _context?.Session.Profile)
             ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         UpdateProjectSubtitle(force: true);
+    }
+
+    private void OnBotVisualChanged(string profile)
+    {
+        if (_context == null || string.Equals(_context.Session.Profile, profile, StringComparison.OrdinalIgnoreCase))
+            DispatcherQueue.TryEnqueue(ApplyLook);
     }
 
     private void UpdateComposerFocusBorder()

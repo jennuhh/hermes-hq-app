@@ -175,13 +175,41 @@ public static class SettingsFeature
         {
             _client.Rpc.Event -= OnEvent;
             _client.Rpc.StateChanged -= OnState;
+            _client.Questions.Arrived -= OnQuestionArrived;
         }
         _client = client;
         _wasOpen = false;
         DefaultProjectFolder.ActiveAccount = client?.AccountId;
+        EnsureBriefsHook();
         if (client == null) return;
         client.Rpc.Event += OnEvent;
         client.Rpc.StateChanged += OnState;
+        client.Questions.Arrived += OnQuestionArrived;
+    }
+
+    private static int _lastBriefUnreadCount;
+    private static bool _briefsHooked;
+
+    private static void EnsureBriefsHook()
+    {
+        if (_briefsHooked) return;
+        _briefsHooked = true;
+        _lastBriefUnreadCount = Features.Briefs.BriefsHub.Current?.TotalUnreadCount ?? 0;
+        Features.Briefs.BriefsHub.SyncStateChanged += () =>
+        {
+            if (AppShutdown.Stopping) return;
+            var unread = Features.Briefs.BriefsHub.Current?.TotalUnreadCount ?? 0;
+            var increased = unread > _lastBriefUnreadCount;
+            _lastBriefUnreadCount = unread;
+            if (increased)
+                App.Window?.DispatcherQueue.TryEnqueue(() => SoundPackPlayer.PlayEvent(SoundPackEvent.BriefArrived));
+        };
+    }
+
+    private static void OnQuestionArrived(string _, Hermes.Core.Questions.PromptKind __, string ___, string? ____)
+    {
+        if (AppShutdown.Stopping) return;
+        App.Window?.DispatcherQueue.TryEnqueue(() => SoundPackPlayer.PlayEvent(SoundPackEvent.ApprovalNeeded));
     }
 
     private static void OnState(ConnectionState s)
@@ -202,7 +230,8 @@ public static class SettingsFeature
         {
             if (AppShutdown.Stopping) return;
             var prefs = new CompletionSoundPrefs(FilePreferences.Shared);
-            if (CueGate.ShouldPlay(e.SessionId, DateTimeOffset.UtcNow, prefs.IsOn)) CompletionCue.Play(prefs.Variant);
+            if (CueGate.ShouldPlay(e.SessionId, DateTimeOffset.UtcNow, prefs.IsOn))
+                SoundPackPlayer.PlayEvent(SoundPackEvent.ReplyComplete, prefs.Variant);
         });
     }
 }

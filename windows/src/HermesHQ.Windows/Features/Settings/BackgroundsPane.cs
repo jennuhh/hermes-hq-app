@@ -19,17 +19,34 @@ namespace HermesHQ.Features.Settings;
 public static class BackdropPainter
 {
     public static BackdropPrefs Prefs { get; } = new(FilePreferences.Shared);
+    public static BotVisualPrefs BotVisuals { get; } = new(FilePreferences.Shared);
+
+    public static string BotAvatarFolder => Path.Combine(AppPaths.Root, "bot-avatars");
+
+    public static string? ResolveBotAvatarPath(string? profile)
+    {
+        var style = BotVisuals.Get(profile);
+        if (string.IsNullOrWhiteSpace(style.CustomAvatarFileName)) return null;
+        var full = Path.Combine(BotAvatarFolder, style.CustomAvatarFileName);
+        return File.Exists(full) ? full : null;
+    }
 
     public static string PhotoFolder(BackdropPlace place) =>
         Path.Combine(AppPaths.Root, place == BackdropPlace.App ? "app-background" : "chat-background");
 
     /// Returns null when Hermes Look is active, High Contrast is active, or no background is chosen.
-    public static Brush? CreateBrush(BackdropPlace place)
+    public static Brush? CreateBrush(BackdropPlace place, string? profile = null)
     {
         if (ThemeService.State.DesktopLook || ThemeService.SystemHighContrast) return null;
         var appState = Prefs.Load(BackdropPlace.App);
         var state = place == BackdropPlace.App ? appState : Prefs.Load(BackdropPlace.Chats);
         var source = state.EffectiveSource(appState);
+        if (place == BackdropPlace.Chats
+            && !string.IsNullOrWhiteSpace(profile)
+            && BotVisuals.Get(profile).BackdropPresetId is { Length: > 0 } botPresetId)
+        {
+            source = new BackdropSource.Preset(botPresetId);
+        }
         if (source == null) return null;
         var tokens = ThemeService.Tokens;
         var dark = ThemeService.Dark;
