@@ -571,7 +571,8 @@ public static class HistoryFold
     /// Whole-args serialization for interactive cards (Ask/Draft/Shopping/Travel), falling back to ArgsJson.
     public static string? WholeCardArgsJson(string name, JsonNode? rawArgs)
     {
-        var obj = rawArgs as JsonObject;
+        var obj = rawArgs as JsonObject
+            ?? (rawArgs is JsonValue jv && jv.TryGetValue(out string? s) ? J.Parse(s) as JsonObject : null);
         return Asks.AskCards.WholeArgsText(name, obj)
             ?? Drafts.DraftCards.WholeArgsText(name, obj)
             ?? Shopping.ShoppingCards.WholeArgsText(name, obj)

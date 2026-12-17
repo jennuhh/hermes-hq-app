@@ -482,8 +482,8 @@ public sealed partial class SelfImprovementPage : Page
 
             var editor = new TextBox
             {
-                Text = _editingProposalText,
                 AcceptsReturn = true,
+                Text = _editingProposalText,
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 110,
                 MaxHeight = 320,
@@ -802,8 +802,8 @@ public sealed partial class SelfImprovementPage : Page
             var box = new TextBox
             {
                 PlaceholderText = $"Write a new {fileName} entry…",
-                Text = _addingEntryText,
                 AcceptsReturn = true,
+                Text = _addingEntryText,
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 90,
                 MaxHeight = 260,
@@ -968,8 +968,8 @@ public sealed partial class SelfImprovementPage : Page
                 };
                 var box = new TextBox
                 {
-                    Text = _editingEntryText,
                     AcceptsReturn = true,
+                    Text = _editingEntryText,
                     TextWrapping = TextWrapping.Wrap,
                     MinHeight = 90,
                     MaxHeight = 280,
@@ -1143,9 +1143,9 @@ public sealed partial class SelfImprovementPage : Page
 
         var box = new TextBox
         {
+            AcceptsReturn = true,
             Text = _soulDraft,
             PlaceholderText = "This profile doesn't have a SOUL.md yet. Write instructions here and click Save SOUL.md.",
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 320,
             MaxHeight = 560,

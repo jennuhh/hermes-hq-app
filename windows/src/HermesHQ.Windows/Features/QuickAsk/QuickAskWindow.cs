@@ -823,6 +823,7 @@ internal sealed class QuickAskWindow : Window
                 MinWidth = 20,
                 MinHeight = 20,
             };
+            AutomationProperties.SetName(remove, $"Remove {item.Name}");
             remove.Click += (_, _) =>
             {
                 if (idx < _pendingFiles.Count) _pendingFiles.RemoveAt(idx);

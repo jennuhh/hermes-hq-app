@@ -82,7 +82,7 @@ public sealed class SidebarPlace(Place place, bool isTool) : SidebarItem
 {
     public Place Place { get; } = place;
     public bool IsTool { get; } = isTool;
-    public string Title => Place.Title;
+    public string Title => Places.DisplayTitle(Place);
     public string Glyph => Place.Glyph;
     public string Count { get; set; } = "";
 }

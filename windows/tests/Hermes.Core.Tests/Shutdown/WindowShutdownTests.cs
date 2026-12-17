@@ -107,7 +107,9 @@ public class WindowShutdownTests
             }, order);
             string[] owners = ["timers · open chat (its features' timers, its view model)", "timers · shell, lists and row steps",
                 "timers · launch flow timers", "timers · gateway news timer", "timers · jobs badge timer", "gateway · gateway socket",
-                "media · read aloud", "media · memo player", "media · completion cue player", "windows · settings window",
+                "gateway · local llama-server process",
+                "media · read aloud", "media · memo player", "media · completion cue player", "media · sound pack player",
+                "windows · settings window", "windows · quick ask overlay", "windows · corner widget", "windows · region capture overlay",
                 "windows · screen window", "windows · browser window", "windows · preview tab window", "windows · phone call window",
                 "windows · image viewer window", "windows · chat photo viewer", "windows · pop-out place windows", "windows · file and page windows",
                 "webviews · main window's web views", "notifications · toast registration", "drain · app temp files",

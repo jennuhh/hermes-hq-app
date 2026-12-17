@@ -26,8 +26,19 @@ internal static class SidebarSettingsPage
         Draw(root);
         // The sidebar's own menu edits the same list: this page follows it while it is open.
         void Follow() => root.DispatcherQueue.TryEnqueue(() => { if (root.IsLoaded && !HermesHQ.Services.AppShutdown.Stopping) Draw(root); });
-        root.Loaded += (_, _) => { SidebarLayout.Changed -= Follow; SidebarLayout.Changed += Follow; Draw(root); };
-        root.Unloaded += (_, _) => SidebarLayout.Changed -= Follow;
+        root.Loaded += (_, _) =>
+        {
+            SidebarLayout.Changed -= Follow;
+            SidebarLayout.Changed += Follow;
+            SidebarCustomLabelsPrefs.Changed -= Follow;
+            SidebarCustomLabelsPrefs.Changed += Follow;
+            Draw(root);
+        };
+        root.Unloaded += (_, _) =>
+        {
+            SidebarLayout.Changed -= Follow;
+            SidebarCustomLabelsPrefs.Changed -= Follow;
+        };
         return root;
     }
 
@@ -72,13 +83,18 @@ internal static class SidebarSettingsPage
         AutomationProperties.SetName(list, SidebarPage.ShownHeader);
         foreach (var id in shown)
         {
-            var row = PlaceRow(id, on: true, enabled: layout.CanRemove(id, infos), on => { if (!on) { layout.Remove(id, infos); Save(layout); } });
+            var placeId = id;
+            var row = PlaceRow(placeId, on: true, enabled: layout.CanRemove(placeId, infos), on => { if (!on) { layout.Remove(placeId, infos); Save(layout); } });
             // The keyboard's way to move a row (the drag's): Move Up / Move Down, as the sidebar's own right-click.
             var menu = new MenuFlyout();
-            menu.Items.Add(MenuItem("Move Up", layout.CanMove(id, -1, infos), () => { layout.Move(id, -1, infos); Save(layout); }));
-            menu.Items.Add(MenuItem("Move Down", layout.CanMove(id, 1, infos), () => { layout.Move(id, 1, infos); Save(layout); }));
-            var item = new ListViewItem { Content = row, Tag = id, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch, ContextFlyout = menu };
-            AutomationProperties.SetName(item, Places.Get(id).Title);
+            menu.Items.Add(MenuItem("Move Up", layout.CanMove(placeId, -1, infos), () => { layout.Move(placeId, -1, infos); Save(layout); }));
+            menu.Items.Add(MenuItem("Move Down", layout.CanMove(placeId, 1, infos), () => { layout.Move(placeId, 1, infos); Save(layout); }));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(MenuItem("Rename…", true, () => _ = RenamePlaceAsync(list.XamlRoot, placeId)));
+            if (Places.CustomLabels.GetLabel(placeId) != null)
+                menu.Items.Add(MenuItem("Reset Name", true, () => Places.CustomLabels.SetLabel(placeId, null)));
+            var item = new ListViewItem { Content = row, Tag = placeId, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch, ContextFlyout = menu };
+            AutomationProperties.SetName(item, Places.DisplayTitle(placeId));
             list.Items.Add(item);
         }
         list.DragItemsCompleted += (_, _) =>
@@ -98,10 +114,41 @@ internal static class SidebarSettingsPage
         return item;
     }
 
+    private static async Task RenamePlaceAsync(XamlRoot? xamlRoot, string placeId)
+    {
+        if (xamlRoot == null) return;
+        var place = Places.Get(placeId);
+        var box = new TextBox
+        {
+            Text = Places.DisplayTitle(place),
+            PlaceholderText = place.Title,
+        };
+        var dialog = new ContentDialog
+        {
+            Title = $"Rename {place.Title}",
+            Content = box,
+            PrimaryButtonText = "Save",
+            SecondaryButtonText = "Reset",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var res = await HermesHQ.Services.SafeDialog.ShowAsync(xamlRoot, dialog);
+        if (res == ContentDialogResult.Primary)
+        {
+            var next = box.Text.Trim();
+            Places.CustomLabels.SetLabel(placeId, string.Equals(next, place.Title, StringComparison.Ordinal) ? null : next);
+        }
+        else if (res == ContentDialogResult.Secondary)
+        {
+            Places.CustomLabels.SetLabel(placeId, null);
+        }
+    }
+
     /// A place's row: its glyph and name (as the sidebar draws them) and its switch (`row(_:pages:isOn:enabled:)`).
     private static Grid PlaceRow(string id, bool on, bool enabled, Action<bool> set)
     {
         var place = Places.Get(id);
-        return Kit.Toggle(place.Glyph, place.Title, null, on, set, SidebarPage.RowAutomationId(id), enabled);
+        var custom = Places.CustomLabels.GetLabel(id);
+        return Kit.Toggle(place.Glyph, custom ?? place.Title, custom != null ? $"Default: {place.Title}" : null, on, set, SidebarPage.RowAutomationId(id), enabled);
     }
 }

@@ -77,8 +77,8 @@ public static class DesktopPresencePrefs
 /// and WebSocket URI helper for `/api/plugins/hermes-hq-push/viewing/{device_id}`.
 public static class ViewingRules
 {
-    public const double TtlSeconds = 45.0;
-    public const double WsTtlSeconds = 60.0;
+    public const double TtlSeconds = 90.0;
+    public const double WsTtlSeconds = 120.0;
     public const double BeatSeconds = 20.0;
     public const double DesktopIdleSeconds = 120.0;
     public const double AtDeskIdleSeconds = 300.0;

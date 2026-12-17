@@ -209,6 +209,9 @@ public static class BackdropCatalog
         new("ombreSunsetPrism", "Prism Sunset", BackdropGroup.Ombre, 0xFDEEB9, 0x342D22, 0xC2DEF8, 0x1D283D,
             LightStops: [0xFDEEB9, 0xFAD8BE, 0xF7C9D6, 0xD8CBF4, 0xC2DEF8],
             DarkStops: [0x342D22, 0x372624, 0x362233, 0x28213D, 0x1D283D]),
+        new("ombreLiminalAmber", "Liminal Amber", BackdropGroup.Ombre, 0xFFB347, 0x3B2512, 0xFDE3B2, 0x23170D,
+            LightStops: [0xFFE8BE, 0xFFD289, 0xFFB347, 0xF59E3D],
+            DarkStops: [0x26180C, 0x3A2411, 0x4E3016, 0x2D1B0E]),
     ];
 
     /// Picks a pastel ombré preset id based on local hour of day (for `ombreAuto`).

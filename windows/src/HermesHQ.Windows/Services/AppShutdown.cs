@@ -4,6 +4,7 @@ using HermesHQ.Features.Attachments;
 using HermesHQ.Features.Browser;
 using HermesHQ.Features.Gateways;
 using HermesHQ.Features.Jobs;
+using HermesHQ.Features.LocalModels;
 using HermesHQ.Features.Notifications;
 using HermesHQ.Features.PhoneCalls;
 using HermesHQ.Features.QuickAsk;
@@ -54,6 +55,7 @@ internal static class AppShutdown
 
         // The gateway's socket and session.
         plan.Add(ShutdownStage.Gateway, "gateway socket", AppState.CloseGatewayForQuitAsync);
+        plan.Add(ShutdownStage.Gateway, "local llama-server process", LocalModelsFeature.StopForQuit);
 
         // Media and speech.
         plan.Add(ShutdownStage.Media, "read aloud", () => ReadAloudFeature.Center.Stop());
@@ -64,6 +66,7 @@ internal static class AppShutdown
         // The other windows, each with its own Closed teardown (their WebView2s go with them).
         plan.Add(ShutdownStage.Windows, "settings window", SettingsWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "quick ask overlay", QuickAskWindow.CloseForQuit);
+        plan.Add(ShutdownStage.Windows, "corner widget", CornerWidgetWindow.CloseForQuit);
         plan.Add(ShutdownStage.Windows, "region capture overlay", RegionCaptureWindow.CloseForQuit);
         plan.Add(ShutdownStage.Windows, "screen window", ScreenWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "browser window", BrowserWindow.CloseOpen);

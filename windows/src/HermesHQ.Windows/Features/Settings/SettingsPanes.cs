@@ -78,6 +78,7 @@ internal static class SettingsPanes
         BackdropPrefs.Target => (BackdropPrefs.Title, () => BackgroundsPane.Make()),
         BotVisualPrefs.Target => (BotVisualPrefs.Title, () => BotStylesPane.Make()),
         SoundPackPrefs.Target => (SoundPackPrefs.Title, () => SoundPacksPane.Make()),
+        QuickAsk.MacrosAndLayoutsPane.Target => (QuickAsk.MacrosAndLayoutsPane.Title, () => QuickAsk.MacrosAndLayoutsPane.Make()),
         "tool-calls" => ("Tool Calls", () => ToolCalls()),
         "notifications" => ("Notifications", () => Notifications()),
         "proactivity-beta" => (ProactivityBeta.PageLabel, () => ProactivityBetaPane.Make(page)),
@@ -216,6 +217,7 @@ internal static class SettingsPanes
                             () => Go(page, "proactivity-beta"), "settings.proactivity-beta")
                         : null),
                 Kit.Section("App & Sharing", null,
+                    Kit.Nav(GBolt, QuickAsk.MacrosAndLayoutsPane.Title, null, () => Go(page, QuickAsk.MacrosAndLayoutsPane.Target), "settings.macros-layouts"),
                     configStore != null
                         ? Kit.Toggle(GResume, SettingsWords.ResumeLastChatLabel, SettingsWords.ResumeLastChatNote,
                             ResumeLastSession(), SetResumeLastSession, "row:resume-last-chat")

@@ -63,10 +63,31 @@ public sealed class Transcript
     /// The active model/provider fallback reported by `status.update`, cleared when primary restores.
     public ModelFallback? ActiveFallback { get; private set; }
 
+    /// Prefix for live `ask_to_act` cards pinned across transcript refetches until persisted or answered (BUG-6 / F2-2).
+    public const string LocalAskPrefix = "local-ask-";
+
     /// Replaces the transcript with a fresh REST page. While a turn streams, the live tail (messages not yet stored)
-    /// is kept after the page so the reply doesn't blink.
+    /// is kept after the page so the reply doesn't blink. Active unanswered `ask_to_act` cards seen on the live stream
+    /// are also preserved across refetches if the fetched messages payload omits them or lacks full args.
     public void ReplaceWithHistory(IReadOnlyList<ChatMessage> page)
     {
+        var answersInPage = AskCards.Answers(page);
+        var liveAsksByAskId = new Dictionary<string, (ToolCall Call, DateTimeOffset? Timestamp)>(StringComparer.Ordinal);
+        var liveAsksByToolId = new Dictionary<string, ToolCall>(StringComparer.Ordinal);
+        foreach (var msg in _messages)
+        {
+            if (msg.Role != Role.Assistant) continue;
+            foreach (var tp in msg.Parts.OfType<ToolPart>())
+            {
+                if (tp.Call.Name != AskCards.Tool) continue;
+                if (AskCards.Parse(tp.Call) is not { } ask) continue;
+                if (answersInPage.ContainsKey(ask.Id)) continue;
+                liveAsksByAskId[ask.Id] = (tp.Call, msg.Timestamp);
+                if (!string.IsNullOrEmpty(tp.Call.Id))
+                    liveAsksByToolId[tp.Call.Id] = tp.Call;
+            }
+        }
+
         // Kept after the page: the live turn's local bubbles, local rows, fallback notices, and any message that failed
         // to send (its text is the user's, and the gateway never stored it).
         // A lost send's restored bubble is not kept here: the chat puts it back where it was said after the page
@@ -76,6 +97,7 @@ public sealed class Transcript
                     || m.Id.StartsWith(LocalRowPrefix, StringComparison.Ordinal)
                     || m.Id.StartsWith(ProviderWait.NoticeIdPrefix, StringComparison.Ordinal))
                 && !m.Id.StartsWith(LostPrefix, StringComparison.Ordinal)
+                && !m.Id.StartsWith(LocalAskPrefix, StringComparison.Ordinal)
                 && !_endedAway.Contains(m.Id)   // [WIN-INFLIGHT-GRAFT] a turn of ours that ended while away: its stored rows
                 && !_interruptedTurns.Any(t => t.Anchor.Id == m.Id || t.Replies.Any(r => r.Id == m.Id)))
             || m.Id.StartsWith(PluginCardPrefix, StringComparison.Ordinal)).ToList();
@@ -114,10 +136,65 @@ public sealed class Transcript
                 turn.NextUserRow ??= laterUsers.FirstOrDefault()?.RowId;
             }
         }
+
+        // Hydrate any stored `ask_to_act` tool call whose args were omitted/truncated in `/messages`, using the live copy.
+        var mergedPage = new List<ChatMessage>(page.Count);
+        foreach (var row in page)
+        {
+            if (row.Role == Role.Assistant && liveAsksByToolId.Count > 0 && row.Parts.Any(p => p is ToolPart tp && tp.Call.Name == AskCards.Tool && AskCards.Parse(tp.Call) == null))
+            {
+                var changed = false;
+                var parts = row.Parts.ToList();
+                for (var idx = 0; idx < parts.Count; idx++)
+                {
+                    if (parts[idx] is ToolPart tp && tp.Call.Name == AskCards.Tool && AskCards.Parse(tp.Call) == null
+                        && liveAsksByToolId.TryGetValue(tp.Call.Id, out var liveCall))
+                    {
+                        parts[idx] = new ToolPart(tp.Call with
+                        {
+                            ArgsJson = liveCall.ArgsJson ?? tp.Call.ArgsJson,
+                            ArgsText = liveCall.ArgsText ?? tp.Call.ArgsText,
+                        });
+                        changed = true;
+                    }
+                }
+                mergedPage.Add(changed ? row with { Parts = parts, Revision = row.Revision + 1 } : row);
+            }
+            else
+            {
+                mergedPage.Add(row);
+            }
+        }
+
         _messages.Clear();
-        _messages.AddRange(page);
+        _messages.AddRange(mergedPage);
         foreach (var turn in _interruptedTurns) MergeInterrupted(turn);
         _messages.AddRange(tail);
+
+        // Pin any live unanswered `ask_to_act` card that is still absent from the refetched transcript.
+        if (liveAsksByAskId.Count > 0)
+        {
+            var presentAskIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var msg in _messages)
+            {
+                if (msg.Role != Role.Assistant) continue;
+                foreach (var tp in msg.Parts.OfType<ToolPart>())
+                {
+                    if (tp.Call.Name == AskCards.Tool && AskCards.Parse(tp.Call) is { } parsed)
+                        presentAskIds.Add(parsed.Id);
+                }
+            }
+
+            foreach (var (askId, (call, ts)) in liveAsksByAskId)
+            {
+                if (presentAskIds.Contains(askId) || answersInPage.ContainsKey(askId)) continue;
+                _messages.Add(new ChatMessage(
+                    $"{LocalAskPrefix}{askId}",
+                    Role.Assistant,
+                    [new ToolPart(call with { State = ToolState.Done })],
+                    ts ?? DateTimeOffset.Now));
+            }
+        }
     }
 
     // The prompt is the boundary: compare replies only between it and the next user message. Row id wins; without

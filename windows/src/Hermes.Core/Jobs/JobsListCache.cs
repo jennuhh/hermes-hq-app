@@ -45,6 +45,12 @@ public sealed class JobsListCache
                 var done = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
                 slot.InFlight = done.Task;
                 mine = FetchAsync(slot, done, fetch);
+                // Observe faults on `mine` in case the caller's `ct` cancels `WaitAsync(ct)` before `fetch()` fails.
+                _ = mine.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
         }
         return await mine.WaitAsync(ct).ConfigureAwait(false);

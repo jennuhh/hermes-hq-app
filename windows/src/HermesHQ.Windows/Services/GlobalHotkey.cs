@@ -6,11 +6,13 @@ namespace HermesHQ.Services;
 /// - Ctrl+Alt+H: Summon Hermes HQ to the front
 /// - Ctrl+Shift+Space: Toggle the floating Quick-Ask overlay
 /// - Ctrl+Alt+S: Capture a region screenshot directly into Quick-Ask or the open chat
+/// - Ctrl+Alt+W: Toggle the Limen Corner Widget
 internal sealed class GlobalHotkey : IDisposable
 {
     private const int SummonId = 0x4848;      // 'HH'
     private const int QuickAskId = 0x4851;    // 'HQ'
     private const int RegionSnipId = 0x4853;  // 'HS'
+    private const int CornerWidgetId = 0x4857; // 'HW'
 
     private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
@@ -19,6 +21,7 @@ internal sealed class GlobalHotkey : IDisposable
 
     private const uint VkH = 0x48;
     private const uint VkS = 0x53;
+    private const uint VkW = 0x57;
     private const uint VkSpace = 0x20;
     private const uint WmHotkey = 0x0312;
     private const nuint SubclassId = 0x4848;
@@ -36,7 +39,8 @@ internal sealed class GlobalHotkey : IDisposable
         IntPtr hwnd,
         Action onSummon,
         Action? onQuickAsk = null,
-        Action? onRegionCapture = null)
+        Action? onRegionCapture = null,
+        Action? onCornerWidget = null)
     {
         _hwnd = hwnd;
         _proc = OnMessage;
@@ -50,6 +54,8 @@ internal sealed class GlobalHotkey : IDisposable
                 TryRegister(QuickAskId, ModControl | ModShift | ModNoRepeat, VkSpace, onQuickAsk, "Ctrl+Shift+Space (quick ask)");
             if (onRegionCapture != null)
                 TryRegister(RegionSnipId, ModControl | ModAlt | ModNoRepeat, VkS, onRegionCapture, "Ctrl+Alt+S (region capture)");
+            if (onCornerWidget != null)
+                TryRegister(CornerWidgetId, ModControl | ModAlt | ModNoRepeat, VkW, onCornerWidget, "Ctrl+Alt+W (corner widget)");
         }
         catch (Exception ex)
         {

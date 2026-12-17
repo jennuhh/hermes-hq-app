@@ -79,7 +79,12 @@ namespace HermesHQ.Features.PhoneCalls { internal static class PhoneCallsFeature
 namespace HermesHQ.Features.QuickAsk
 {
     internal static class QuickAskWindow { public static void CloseForQuit() { } }
+    internal static class CornerWidgetWindow { public static void CloseForQuit() { } }
     internal static class RegionCaptureWindow { public static void CloseForQuit() { } }
+}
+namespace HermesHQ.Features.LocalModels
+{
+    internal static class LocalModelsFeature { public static void StopForQuit() { } }
 }
 namespace HermesHQ.Features.Settings { internal static class SoundPackPlayer { internal static void StopForQuit() { } } }
 namespace HermesHQ.Features.Notifications { internal static class NotificationsFeature { public static string UnregisterForQuit() => "not registered"; } }

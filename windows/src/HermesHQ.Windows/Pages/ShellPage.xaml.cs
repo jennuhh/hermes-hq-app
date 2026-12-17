@@ -75,6 +75,7 @@ public sealed partial class ShellPage : Page
         _workspaceBar.ToggleListClicked += () => ToggleList();
         _workspaceBar.NewChatClicked += () => NewChat_Click(this, new RoutedEventArgs());
         _workspaceBar.QuickAskClicked += () => Features.QuickAsk.QuickAskWindow.Toggle();
+        _workspaceBar.CornerWidgetClicked += () => Features.QuickAsk.CornerWidgetWindow.Toggle();
         _workspaceBar.PinTopClicked += () =>
         {
             if (App.Window is { } win) _workspaceBar.SetPinned(win.ToggleAlwaysOnTop());
@@ -304,6 +305,7 @@ public sealed partial class ShellPage : Page
         WorkingRing.Changed += OnWorkingRing;
         DensitySizes.Changed += OnDensity;
         SidebarLayout.Changed += OnSidebarChanged;
+        SidebarCustomLabelsPrefs.Changed += Rebuild;
         BotChatsStylePrefs.Changed += OnBotChatsStyleChanged;
         ChatsUnderBotsRow.Changed += Rebuild;
         Features.Notifications.NotificationsFeature.InAppBannerRequested += OnInAppBanner;
@@ -350,6 +352,7 @@ public sealed partial class ShellPage : Page
         WorkingRing.Changed -= OnWorkingRing;
         DensitySizes.Changed -= OnDensity;
         SidebarLayout.Changed -= OnSidebarChanged;
+        SidebarCustomLabelsPrefs.Changed -= Rebuild;
         BotChatsStylePrefs.Changed -= OnBotChatsStyleChanged;
         ChatsUnderBotsRow.Changed -= Rebuild;
         Features.Notifications.NotificationsFeature.InAppBannerRequested -= OnInAppBanner;

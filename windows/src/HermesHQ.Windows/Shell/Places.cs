@@ -1,5 +1,7 @@
 using Hermes.Core.BotPages;
 using Hermes.Core.QuickActions;
+using Hermes.Core.Shell;
+using HermesHQ.Features.Transcript;
 using HermesHQ.Pages;
 
 namespace HermesHQ.Shell;
@@ -31,6 +33,7 @@ public static class Places
             [.. MoreSearch.PageKeywords["favorites"], "Quick Actions", "tiles", "actions", "quick"]),
         new("briefs", "Briefs", "\uE8A1", Tools, typeof(PlaceholderPage), ["cron", "digest", "scheduled", "updates"]),
         new("self-improvement", "Self-Improvement", "\uE9D9", Tools, typeof(PlaceholderPage), ["memory", "review", "pending", "self-improvement", "approve", "refine"]),
+        new("local-models", "Local Models", "\uE950", Tools, typeof(PlaceholderPage), ["local", "gguf", "llama", "offline", "gpu"]),
         new("tasks", "Tasks", "", Tools, typeof(PlaceholderPage), ["todo"]),
         new("files", "Files", "", Tools, typeof(PlaceholderPage), ["folder", "browse"]),
         new("review", "Changes", "", Tools, typeof(PlaceholderPage), ["diff", "review", "git"]),
@@ -50,6 +53,11 @@ public static class Places
         new("import-sessions", "Import Sessions", "", Tools, typeof(PlaceholderPage), ["claude", "codex"]),
         new("settings", "Settings", "", Tools, typeof(PlaceholderPage), ["preferences", "appearance"]),
     ];
+
+    public static SidebarCustomLabelsPrefs CustomLabels { get; } = new(FilePreferences.Shared);
+
+    public static string DisplayTitle(Place place) => CustomLabels.GetLabel(place.Id) ?? place.Title;
+    public static string DisplayTitle(string id) => DisplayTitle(Get(id));
 
     public static Place Get(string id) => All.First(p => p.Id == id);
 

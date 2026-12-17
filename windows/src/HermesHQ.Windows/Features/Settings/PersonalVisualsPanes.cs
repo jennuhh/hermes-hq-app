@@ -286,6 +286,7 @@ internal static class SoundPacksPane
                     IsEnabled = resolved != null || evt == SoundPackEvent.ReplyComplete,
                 };
                 ToolTipService.SetToolTip(previewBtn, $"Preview {info.Label}");
+                AutomationProperties.SetName(previewBtn, $"Preview {info.Label}");
                 previewBtn.Click += (_, _) =>
                 {
                     if (resolved != null) SoundPackPlayer.PlayFile(resolved);

@@ -22,6 +22,7 @@ public static class FeatureRegistry
         Features.Tasks.TasksFeature.Register();
         Features.Briefs.BriefsFeature.Register();
         Features.SelfImprovement.SelfImprovementFeature.Register();
+        Features.LocalModels.LocalModelsFeature.Register();
         Features.Artifacts.ArtifactsFeature.Register();
         HermesHQ.Features.BotPages.BotPagesFeature.Register();
         HermesHQ.Features.Insights.InsightsFeature.Register();

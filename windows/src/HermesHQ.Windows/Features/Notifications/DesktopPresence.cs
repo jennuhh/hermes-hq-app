@@ -142,8 +142,9 @@ internal sealed class DesktopPresence
 
         if (step.Kind == ViewingStepKind.Nothing)
         {
+            var pastGrace = inactiveSeconds is null or > ViewingRules.FocusGraceSeconds;
             if (!appOpen || (!atDesk && mode == DesktopPresenceMode.Off)
-                || (!atDesk && mode == DesktopPresenceMode.CurrentChat && (!active || openChat == null) && _reported == null))
+                || (!atDesk && mode == DesktopPresenceMode.CurrentChat && ((!active && pastGrace) || openChat == null) && _reported == null))
                 _timer?.Stop();
             return;
         }

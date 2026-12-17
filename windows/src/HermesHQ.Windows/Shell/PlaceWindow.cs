@@ -91,6 +91,37 @@ public sealed class PlaceWindow : Window
         return true;
     }
 
+    public static IReadOnlyList<SavedPlaceWindowFrame> SnapshotOpen()
+    {
+        var list = new List<SavedPlaceWindowFrame>();
+        foreach (var (placeId, win) in OpenWindows)
+        {
+            try
+            {
+                var pos = win.AppWindow.Position;
+                var size = win.AppWindow.Size;
+                if (size.Width > 0 && size.Height > 0)
+                    list.Add(new SavedPlaceWindowFrame(placeId, pos.X, pos.Y, size.Width, size.Height));
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    public static bool OpenWithFrame(string placeId, int x, int y, int width, int height)
+    {
+        if (!Open(placeId)) return false;
+        if (OpenWindows.TryGetValue(placeId, out var win) && width >= 320 && height >= 240)
+        {
+            try
+            {
+                win.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+            }
+            catch { }
+        }
+        return true;
+    }
+
     public static int CloseAllForQuit()
     {
         var open = OpenWindows.Values.ToList();

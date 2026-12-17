@@ -76,7 +76,8 @@ public sealed class BottomStatusBar : UserControl
     private static bool _hookedChatOpen;
     private static ChatContext? _activeChatContext;
     private static ChatSession? _activeSession;
-    private static event Action<ChatSession?>? ActiveSessionChanged;
+    internal static ChatSession? ActiveSession => _activeSession;
+    internal static event Action<ChatSession?>? ActiveSessionChanged;
 
     private static void EnsureChatHook()
     {

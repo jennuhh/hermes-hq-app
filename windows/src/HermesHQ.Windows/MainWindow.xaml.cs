@@ -85,7 +85,8 @@ public sealed partial class MainWindow : Window
                 hwnd,
                 onSummon: SummonToFront,
                 onQuickAsk: () => DispatcherQueue.TryEnqueue(QuickAskWindow.Toggle),
-                onRegionCapture: () => DispatcherQueue.TryEnqueue(() => _ = TriggerSmartRegionCaptureAsync()));
+                onRegionCapture: () => DispatcherQueue.TryEnqueue(() => _ = TriggerSmartRegionCaptureAsync()),
+                onCornerWidget: () => DispatcherQueue.TryEnqueue(CornerWidgetWindow.Toggle));
         }
         AppWindow.Changed += (_, e) => { if (e.DidPositionChange || e.DidSizeChange) PersistWindowFrame(); };
         AppWindow.Closing += async (_, args) =>
