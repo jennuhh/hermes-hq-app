@@ -731,6 +731,13 @@ public static class SelfImprovementWire
 
     public static async Task<PendingLoadResult> LoadPendingAsync(GatewaySession session, CancellationToken ct)
     {
+        // 0. Prefer the live `limen-household` plugin when mounted (`/api/plugins/limen-household/pending?full=1`).
+        var householdPending = await LimenHouseholdWire.GetPendingAsync(session, full: true, ct);
+        if (householdPending != null)
+        {
+            return new PendingLoadResult(householdPending, [], PendingLoadSource.GatewayApi, null);
+        }
+
         // 1. Prefer dedicated gateway endpoint when installed.
         try
         {
@@ -916,6 +923,18 @@ public static class SelfImprovementWire
         bool forceFilesystemApply,
         CancellationToken ct)
     {
+        // Tier 0: `limen-household` plugin endpoints (`/api/plugins/limen-household/pending/{id}/{apply|discard}`).
+        // Respects the Phase-2 Architecture Guard: if the plugin is mounted and returns `write_disabled` or
+        // `preflight_failed`, surface that directly and NEVER fall back to bare `.md` writes.
+        if (!forceFilesystemApply || !approve)
+        {
+            var hh = approve
+                ? await LimenHouseholdWire.ApplyPendingAsync(session, proposal.Id, ct)
+                : await LimenHouseholdWire.DiscardPendingAsync(session, proposal.Id, ct);
+            if (!hh.EndpointUnavailable)
+                return new ProposalActionResult(hh.Succeeded, false, hh.Message);
+        }
+
         if (forceFilesystemApply && approve)
             return await ApplyViaFilesystemAsync(session, proposal, approve: true, ct);
 

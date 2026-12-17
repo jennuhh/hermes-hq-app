@@ -1,6 +1,7 @@
 using Hermes.Core;
 using Hermes.Core.Briefs;
 using Hermes.Core.Model;
+using Hermes.Core.SelfImprovement;
 using HermesHQ.Features.Notifications;
 using HermesHQ.Features.Transcript;
 using HermesHQ.Services;
@@ -497,6 +498,37 @@ public static class BriefsHub
     public static event Action? SyncStateChanged;
 
     private static MainChatDeclutter? _declutter;
+    private static IReadOnlyList<HouseholdBriefTriage> _householdTriages = [];
+    private static bool _householdMounted;
+    private static bool _householdWriteEnabled;
+
+    public static IReadOnlyList<HouseholdBriefTriage> HouseholdTriages { get { lock (Gate) return _householdTriages; } }
+    public static bool HouseholdMounted { get { lock (Gate) return _householdMounted; } }
+    public static bool HouseholdWriteEnabled { get { lock (Gate) return _householdWriteEnabled; } }
+
+    public static async Task<HouseholdWriteResult> MarkBriefAsync(string briefId, string verdict, bool flagged)
+    {
+        HermesClient? client;
+        lock (Gate) client = _client ?? AppState.Client;
+        if (client == null)
+            return new HouseholdWriteResult(false, false, false, false, "Connect to a gateway first.");
+
+        var res = await LimenHouseholdWire.MarkBriefAsync(client.Session, briefId, verdict, flagged, CancellationToken.None);
+        if (res.Succeeded && res.BriefRow is { } updated)
+        {
+            lock (Gate)
+            {
+                if (ReferenceEquals(_client, client))
+                {
+                    var next = _householdTriages.Where(t => !string.Equals(t.BriefId, updated.BriefId, StringComparison.OrdinalIgnoreCase)).ToList();
+                    next.Insert(0, updated);
+                    _householdTriages = next;
+                }
+            }
+            NotifySyncStateChanged();
+        }
+        return res;
+    }
 
     public static string CachePath(string accountKey)
     {
@@ -608,7 +640,23 @@ public static class BriefsHub
     {
         try
         {
+            var client = _client;
             await Task.Run(() => sync.SyncAsync(store)).ConfigureAwait(false);
+            if (client != null)
+            {
+                var statusTask = LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
+                var briefsTask = LimenHouseholdWire.GetBriefsAsync(client.Session, CancellationToken.None);
+                await Task.WhenAll(statusTask, briefsTask).ConfigureAwait(false);
+                lock (Gate)
+                {
+                    if (ReferenceEquals(_client, client))
+                    {
+                        _householdMounted = statusTask.Result != null || briefsTask.Result != null;
+                        _householdWriteEnabled = statusTask.Result?.WriteEnabled == true;
+                        _householdTriages = briefsTask.Result ?? [];
+                    }
+                }
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -637,6 +685,9 @@ public static class BriefsHub
         _lastRefreshStarted = default;
         IsSyncing = false;
         LastSyncError = null;
+        _householdTriages = [];
+        _householdMounted = false;
+        _householdWriteEnabled = false;
     }
 
     private static void OnStoreChanged()

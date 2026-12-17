@@ -240,7 +240,7 @@ public class SelfImprovementTests
         var res = await SelfImprovementWire.ApplyActionAsync(session, proposal, approve: true, CancellationToken.None);
 
         Assert.True(res.Succeeded);
-        Assert.Equal(["POST /api/memory/pending/p1/approve"], seen);
+        Assert.Equal(["POST /api/plugins/limen-household/pending/p1/apply", "POST /api/memory/pending/p1/approve"], seen);
     }
 
     [Fact]

@@ -72,6 +72,13 @@ public sealed partial class SelfImprovementPage : Page
     private bool _soulDirty;
     private bool _soulPreviewDiff;
 
+    // Phase 6: live claims ledger search, filter, and collapsed lineage state.
+    private string _claimsSearch = "";
+    private string _claimsFilter = "all";
+    private readonly HashSet<string> _expandedLineageIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _loadingLineageIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _lineageLimits = new(StringComparer.Ordinal);
+
     public SelfImprovementPage()
     {
         NavigationCacheMode = NavigationCacheMode.Disabled;
@@ -695,6 +702,12 @@ public sealed partial class SelfImprovementPage : Page
 
     private static string FormatLivePill(string name, LiveMemoryDocument? doc)
     {
+        if (SelfImprovementHub.HouseholdStatus != null && (name == "USER.md" || name == "MEMORY.md"))
+        {
+            var key = name == "USER.md" ? "user" : "memory";
+            var claimCount = SelfImprovementHub.ClaimsForTarget(key).Count;
+            if (claimCount > 0) return $"{name} ({claimCount})";
+        }
         if (doc == null) return name;
         var count = MemoryProposalApplier.SplitEntries(doc.Content).Count;
         return count > 0 ? $"{name} ({count})" : name;
@@ -702,6 +715,15 @@ public sealed partial class SelfImprovementPage : Page
 
     private void RenderMemoryCardsEditor(LiveMemoryDocument? doc, string fileName, string description)
     {
+        var hhStatus = SelfImprovementHub.HouseholdStatus;
+        var targetKey = fileName.Equals("USER.md", StringComparison.OrdinalIgnoreCase) ? "user" : "memory";
+        var hhClaims = hhStatus != null ? SelfImprovementHub.ClaimsForTarget(targetKey) : [];
+        if (hhStatus != null && hhClaims.Count > 0)
+        {
+            RenderHouseholdClaimsView(hhStatus, hhClaims, fileName, description);
+            return;
+        }
+
         if (doc == null)
         {
             _itemsPanel.Children.Add(WrapCard(new TextBlock
@@ -1026,6 +1048,373 @@ public sealed partial class SelfImprovementPage : Page
                 _itemsPanel.Children.Add(WrapCard(stack));
             }
         }
+    }
+
+    private void RenderHouseholdClaimsView(
+        HouseholdStatus status,
+        IReadOnlyList<HouseholdClaimCard> allClaims,
+        string fileName,
+        string description)
+    {
+        var isUser = fileName.Equals("USER.md", StringComparison.OrdinalIgnoreCase);
+        var cap = isUser ? status.UserCap : status.MemoryCap;
+        var used = cap?.Used ?? allClaims.Sum(c => c.Chars);
+        var limit = cap?.Limit ?? (isUser ? LiveMemoryWire.DefaultUserCharLimit : LiveMemoryWire.DefaultMemoryCharLimit);
+        var pct = limit > 0 ? (double)used / limit * 100.0 : 0.0;
+        var protectedCount = allClaims.Count(c => c.Protected);
+        var lineageCount = allClaims.Count(c => c.SupersedesChain.Count > 0);
+
+        // Live server claims ledger header + caps bar.
+        var headerRow = new Grid { ColumnSpacing = 10 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var summaryStack = new StackPanel { Spacing = 2 };
+        summaryStack.Children.Add(new TextBlock
+        {
+            Text = $"{fileName} · {used:N0} / {limit:N0} chars ({Math.Round(pct):0}%) · {allClaims.Count} live claims",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush"),
+        });
+        summaryStack.Children.Add(new TextBlock
+        {
+            Text = $"{description} · {protectedCount} protected · {lineageCount} with lineage · plugin v{status.Version}",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+        });
+        headerRow.Children.Add(summaryStack);
+
+        var writeGateColor = status.WriteEnabled
+            ? Color.FromArgb(255, 0x3F, 0xB9, 0x50)
+            : Color.FromArgb(255, 0xFF, 0xB3, 0x47);
+        var writeGatePill = new Border
+        {
+            Padding = new Thickness(9, 4, 9, 4),
+            CornerRadius = new CornerRadius(10),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(38, writeGateColor.R, writeGateColor.G, writeGateColor.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(135, writeGateColor.R, writeGateColor.G, writeGateColor.B)),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = status.WriteEnabled ? "Ledger writes enabled" : "Read-only (write_disabled)",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(writeGateColor),
+            },
+        };
+        Grid.SetColumn(writeGatePill, 1);
+        headerRow.Children.Add(writeGatePill);
+
+        var bar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = Math.Clamp(pct, 0, 100),
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        if (pct > 100)
+            bar.Foreground = new SolidColorBrush(Color.FromArgb(255, 220, 38, 38));
+        else if (pct >= 85)
+            bar.Foreground = new SolidColorBrush(Color.FromArgb(255, 217, 119, 6));
+
+        var budgetStack = new StackPanel { Spacing = 4, Children = { headerRow, bar } };
+        budgetStack.Children.Add(new TextBlock
+        {
+            Text = status.WriteEnabled
+                ? "Live claims ledger via /api/plugins/limen-household. Bare .md writes remain blocked to prevent drift."
+                : "Live claims ledger via /api/plugins/limen-household. Writes are currently locked on the server (409 write_disabled); direct .md edits are blocked so hourly drift-remedy cannot revert them.",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+        });
+        _itemsPanel.Children.Add(WrapCard(budgetStack));
+
+        // Search & filter bar (keeps 309+ live claims snappy to browse).
+        var searchBox = new TextBox
+        {
+            Text = _claimsSearch,
+            PlaceholderText = $"Search {allClaims.Count} claims or claim id…",
+            FontSize = 12.5,
+            MinWidth = 220,
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            if (_claimsSearch == searchBox.Text) return;
+            _claimsSearch = searchBox.Text;
+            Render();
+        };
+
+        var filterPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        filterPills.Children.Add(MakeClaimsFilterPill($"All ({allClaims.Count})", "all"));
+        filterPills.Children.Add(MakeClaimsFilterPill($"Protected ({protectedCount})", "protected"));
+        filterPills.Children.Add(MakeClaimsFilterPill($"Lineage ({lineageCount})", "lineage"));
+
+        var filterGrid = new Grid { ColumnSpacing = 10 };
+        filterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        filterGrid.Children.Add(searchBox);
+        Grid.SetColumn(filterPills, 1);
+        filterGrid.Children.Add(filterPills);
+        _itemsPanel.Children.Add(WrapCard(filterGrid));
+
+        var needle = _claimsSearch.Trim();
+        var filtered = allClaims.Where(c =>
+        {
+            if (_claimsFilter == "protected" && !c.Protected) return false;
+            if (_claimsFilter == "lineage" && c.SupersedesChain.Count == 0) return false;
+            if (needle.Length > 0
+                && !c.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                && !c.ClaimId.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                return false;
+            return true;
+        }).ToList();
+
+        if (filtered.Count == 0)
+        {
+            _itemsPanel.Children.Add(WrapCard(new TextBlock
+            {
+                Text = "No claims match the current filter.",
+                FontSize = 13,
+                Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+            }));
+            return;
+        }
+
+        foreach (var card in filtered)
+        {
+            var c = card;
+            var cardHeader = new Grid { ColumnSpacing = 8 };
+            cardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cardHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            metaRow.Children.Add(new TextBlock
+            {
+                Text = $"#{c.Index} · {c.Chars:N0} chars · {c.ClaimId}",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush"),
+            });
+            if (c.Protected)
+            {
+                var protColor = Color.FromArgb(255, 0xFF, 0xB3, 0x47);
+                metaRow.Children.Add(new Border
+                {
+                    Padding = new Thickness(6, 1, 6, 1),
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(Color.FromArgb(38, protColor.R, protColor.G, protColor.B)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(130, protColor.R, protColor.G, protColor.B)),
+                    BorderThickness = new Thickness(1),
+                    Child = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 4,
+                        Children =
+                        {
+                            new FontIcon { Glyph = "\uE72E", FontSize = 10, Foreground = new SolidColorBrush(protColor) },
+                            new TextBlock { Text = "Protected", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(protColor) },
+                        },
+                    },
+                });
+            }
+            cardHeader.Children.Add(metaRow);
+
+            var chainCount = c.SupersedesChain.Count;
+            var isExpanded = chainCount > 0 && _expandedLineageIds.Contains(c.ClaimId);
+            if (chainCount > 0)
+            {
+                var chainLabel = HouseholdViewHelpers.FormatChainBadge(chainCount);
+                var lineageBtn = MakeCompactButton(
+                    isExpanded ? $"Hide lineage ({chainCount:N0})" : $"{chainLabel} · Lineage ›",
+                    $"Toggle supersedes lineage for {c.ClaimId}",
+                    enabled: true);
+                lineageBtn.Click += async (_, _) =>
+                {
+                    if (!_expandedLineageIds.Add(c.ClaimId))
+                    {
+                        _expandedLineageIds.Remove(c.ClaimId);
+                        Render();
+                        return;
+                    }
+                    if (SelfImprovementHub.CachedLineage(c.ClaimId) == null && _loadingLineageIds.Add(c.ClaimId))
+                    {
+                        Render();
+                        try { await SelfImprovementHub.LoadClaimLineageAsync(c.ClaimId); }
+                        finally
+                        {
+                            _loadingLineageIds.Remove(c.ClaimId);
+                            if (_open) Render();
+                        }
+                    }
+                    else
+                    {
+                        Render();
+                    }
+                };
+                Grid.SetColumn(lineageBtn, 1);
+                cardHeader.Children.Add(lineageBtn);
+            }
+
+            var stack = new StackPanel { Spacing = 6 };
+            stack.Children.Add(cardHeader);
+            stack.Children.Add(new TextBlock
+            {
+                Text = c.Text,
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush"),
+            });
+
+            // Collapsed-by-default supersedes chain viewer (windowed so ~756-claim chains never lag).
+            if (isExpanded)
+            {
+                var lineageBox = new StackPanel { Spacing = 6 };
+                if (_loadingLineageIds.Contains(c.ClaimId))
+                {
+                    lineageBox.Children.Add(new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 8,
+                        Children =
+                        {
+                            new ProgressRing { Width = 14, Height = 14, IsActive = true },
+                            new TextBlock
+                            {
+                                Text = $"Loading {chainCount:N0}-claim lineage…",
+                                FontSize = 12,
+                                Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                            },
+                        },
+                    });
+                }
+                else
+                {
+                    var entries = SelfImprovementHub.CachedLineage(c.ClaimId) ?? [];
+                    if (entries.Count == 0)
+                    {
+                        lineageBox.Children.Add(new TextBlock
+                        {
+                            Text = "No lineage records returned for this claim.",
+                            FontSize = 12,
+                            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                        });
+                    }
+                    else
+                    {
+                        var take = _lineageLimits.TryGetValue(c.ClaimId, out var lim) ? lim : HouseholdViewHelpers.DefaultLineagePageSize;
+                        var (visible, hidden, oldest) = HouseholdViewHelpers.SliceLineageNewestFirst(entries, take);
+                        lineageBox.Children.Add(new TextBlock
+                        {
+                            Text = $"Lineage history · showing newest {visible.Count:N0} of {entries.Count:N0}",
+                            FontSize = 11.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                        });
+
+                        foreach (var rev in visible)
+                        {
+                            var when = HouseholdViewHelpers.FormatTimestampShort(rev.Timestamp);
+                            var headParts = new List<string> { rev.Id };
+                            if (!string.IsNullOrWhiteSpace(rev.Action)) headParts.Add(rev.Action!);
+                            if (!string.IsNullOrWhiteSpace(when)) headParts.Add(when);
+                            if (!string.IsNullOrWhiteSpace(rev.Note)) headParts.Add(rev.Note!);
+
+                            var revStack = new StackPanel { Spacing = 2 };
+                            revStack.Children.Add(new TextBlock
+                            {
+                                Text = string.Join(" · ", headParts),
+                                FontSize = 11,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush"),
+                            });
+                            if (!string.IsNullOrWhiteSpace(rev.Content))
+                            {
+                                var preview = rev.Content!.Trim();
+                                if (preview.Length > 280) preview = preview[..279] + "…";
+                                revStack.Children.Add(new TextBlock
+                                {
+                                    Text = preview,
+                                    FontSize = 12,
+                                    TextWrapping = TextWrapping.Wrap,
+                                    IsTextSelectionEnabled = true,
+                                    Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                                });
+                            }
+                            lineageBox.Children.Add(new Border
+                            {
+                                Padding = new Thickness(8, 6, 8, 6),
+                                CornerRadius = new CornerRadius(6),
+                                Background = ThemeBrushes.Get("SubtleFillColorSecondaryBrush"),
+                                Child = revStack,
+                            });
+                        }
+
+                        if (hidden > 0)
+                        {
+                            var moreRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                            var showMoreBtn = MakeCompactButton($"Show older (+25 · {hidden:N0} left)", "Show older lineage entries", enabled: true);
+                            showMoreBtn.Click += (_, _) =>
+                            {
+                                _lineageLimits[c.ClaimId] = take + 25;
+                                Render();
+                            };
+                            moreRow.Children.Add(showMoreBtn);
+                            if (oldest != null)
+                            {
+                                var origWhen = HouseholdViewHelpers.FormatTimestampShort(oldest.Timestamp);
+                                moreRow.Children.Add(new TextBlock
+                                {
+                                    Text = $"Origin: {oldest.Id}{(string.IsNullOrWhiteSpace(origWhen) ? "" : $" · {origWhen}")}",
+                                    FontSize = 11.5,
+                                    VerticalAlignment = VerticalAlignment.Center,
+                                    Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush"),
+                                });
+                            }
+                            lineageBox.Children.Add(moreRow);
+                        }
+                    }
+                }
+
+                stack.Children.Add(new Border
+                {
+                    Padding = new Thickness(10, 8, 10, 8),
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush"),
+                    Background = ThemeBrushes.Get("CardBackgroundFillColorSecondaryBrush"),
+                    Child = lineageBox,
+                });
+            }
+
+            _itemsPanel.Children.Add(WrapCard(stack));
+        }
+    }
+
+    private Button MakeClaimsFilterPill(string label, string key)
+    {
+        var active = string.Equals(_claimsFilter, key, StringComparison.Ordinal);
+        var btn = new Button
+        {
+            Content = label,
+            FontSize = 12,
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(12),
+            Style = active
+                ? Application.Current.Resources["AccentButtonStyle"] as Style
+                : Application.Current.Resources["QuietButtonStyle"] as Style,
+        };
+        btn.Click += (_, _) =>
+        {
+            if (_claimsFilter == key) return;
+            _claimsFilter = key;
+            Render();
+        };
+        return btn;
     }
 
     private void RenderSoulEditor(LiveMemoryDocument? doc)

@@ -128,6 +128,9 @@ public static class SelfImprovementHub
     private static LiveMemoryDocument? _liveUserDoc;
     private static LiveMemoryDocument? _liveMemoryDoc;
     private static LiveMemoryDocument? _liveSoulDoc;
+    private static HouseholdStatus? _householdStatus;
+    private static IReadOnlyList<HouseholdClaimCard> _householdClaims = [];
+    private static readonly Dictionary<string, IReadOnlyList<HouseholdLineageEntry>> LineageCache = new(StringComparer.Ordinal);
     private static bool _isLiveLoading;
     private static string? _liveError;
     private static Task? _liveInFlight;
@@ -145,6 +148,43 @@ public static class SelfImprovementHub
     public static LiveMemoryDocument? LiveUserDoc { get { lock (Gate) return _liveUserDoc; } }
     public static LiveMemoryDocument? LiveMemoryDoc { get { lock (Gate) return _liveMemoryDoc; } }
     public static LiveMemoryDocument? LiveSoulDoc { get { lock (Gate) return _liveSoulDoc; } }
+    public static HouseholdStatus? HouseholdStatus { get { lock (Gate) return _householdStatus; } }
+    public static IReadOnlyList<HouseholdClaimCard> HouseholdClaims { get { lock (Gate) return _householdClaims; } }
+
+    public static IReadOnlyList<HouseholdClaimCard> ClaimsForTarget(string target)
+    {
+        lock (Gate)
+            return _householdClaims.Where(c => string.Equals(c.Target, target, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    public static IReadOnlyList<HouseholdLineageEntry>? CachedLineage(string claimId)
+    {
+        lock (Gate)
+            return LineageCache.TryGetValue(claimId, out var list) ? list : null;
+    }
+
+    public static async Task<IReadOnlyList<HouseholdLineageEntry>?> LoadClaimLineageAsync(string claimId)
+    {
+        if (string.IsNullOrWhiteSpace(claimId)) return null;
+        HermesClient? client;
+        lock (Gate)
+        {
+            if (LineageCache.TryGetValue(claimId, out var cached)) return cached;
+            client = _client ?? AppState.Client;
+        }
+        if (client == null) return null;
+        var loaded = await LimenHouseholdWire.GetLineageAsync(client.Session, claimId, CancellationToken.None);
+        if (loaded != null)
+        {
+            lock (Gate)
+            {
+                if (ReferenceEquals(_client, client))
+                    LineageCache[claimId] = loaded;
+            }
+            NotifyChanged();
+        }
+        return loaded;
+    }
     public static bool IsLiveLoading { get { lock (Gate) return _isLiveLoading; } }
     public static string? LiveError { get { lock (Gate) return _liveError; } }
     public static IReadOnlyList<MemorySnapshot> Snapshots
@@ -198,6 +238,9 @@ public static class SelfImprovementHub
             _liveUserDoc = null;
             _liveMemoryDoc = null;
             _liveSoulDoc = null;
+            _householdStatus = null;
+            _householdClaims = [];
+            LineageCache.Clear();
             _isLiveLoading = false;
             _liveError = null;
             _lastLiveRefresh = DateTimeOffset.MinValue;
@@ -288,6 +331,7 @@ public static class SelfImprovementHub
             }
 
             var result = await SelfImprovementWire.LoadPendingAsync(client.Session, CancellationToken.None);
+            var hhStatus = await LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
             lock (Gate)
             {
                 if (!ReferenceEquals(_client, client)) return;
@@ -295,6 +339,7 @@ public static class SelfImprovementHub
                 _recentServer = [.. result.ServerRecent];
                 _loadSource = result.Source;
                 _statusNote = result.Note;
+                _householdStatus = hhStatus;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -440,7 +485,14 @@ public static class SelfImprovementHub
     {
         try
         {
-            var res = await LiveMemoryWire.LoadAsync(client.Session, targetProfile, homeHint, CancellationToken.None);
+            var liveTask = LiveMemoryWire.LoadAsync(client.Session, targetProfile, homeHint, CancellationToken.None);
+            var statusTask = LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
+            var claimsTask = LimenHouseholdWire.GetClaimsAsync(client.Session, "all", CancellationToken.None);
+            await Task.WhenAll(liveTask, statusTask, claimsTask);
+
+            var res = liveTask.Result;
+            var hhStatus = statusTask.Result;
+            var hhClaims = claimsTask.Result;
             lock (Gate)
             {
                 if (!ReferenceEquals(_client, client)) return;
@@ -451,6 +503,9 @@ public static class SelfImprovementHub
                 _liveMemoryDoc = res.MemoryDoc;
                 _liveSoulDoc = res.SoulDoc;
                 _liveError = res.Error;
+                _householdStatus = hhStatus;
+                _householdClaims = hhClaims ?? [];
+                LineageCache.Clear();
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -480,13 +535,19 @@ public static class SelfImprovementHub
     {
         HermesClient? client;
         MemorySnapshotStore? snapshotStore;
+        bool isLedgerProjection;
         lock (Gate)
         {
             client = _client ?? AppState.Client;
             snapshotStore = _snapshotStore;
+            isLedgerProjection = _householdStatus != null
+                && (doc.FileName.Equals("USER.md", StringComparison.OrdinalIgnoreCase)
+                    || doc.FileName.Equals("MEMORY.md", StringComparison.OrdinalIgnoreCase));
         }
         if (client == null)
             return (false, "Connect to a gateway before saving memory files.");
+        if (isLedgerProjection)
+            return (false, $"{doc.FileName} is a claims ledger projection. Direct .md file writes are blocked so hourly drift-remedy cannot revert changes.");
 
         var previous = doc.Content;
         var (ok, message) = await LiveMemoryWire.SaveAsync(client.Session, doc, newContent, CancellationToken.None);
