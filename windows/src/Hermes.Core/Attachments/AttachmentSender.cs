@@ -49,8 +49,12 @@ public static class AttachmentSender
     public sealed record Attached(string? RefText, string StoredPath, bool Uploaded, int? Width = null, int? Height = null);
 
     /// Stale: the runtime went away (4001, or 4007 "…no longer live"); resume once and attach again. Otherwise the send
-    /// is refused with Reason.
-    public sealed record AttachFailure(bool Stale, string Reason);
+    /// is refused with Reason. FallbackToStaging: image.attach_bytes timed out or was unavailable on this gateway, so
+    /// the caller should stage the photo over REST multipart upload-stream and attach its path on prompt.submit.
+    public sealed record AttachFailure(bool Stale, string Reason, bool FallbackToStaging = false);
+
+    /// Timeout for `image.attach_bytes` over WebSocket before falling back to REST multipart upload (tests may shorten).
+    public static TimeSpan AttachImageBytesTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     public static bool IsStale(GatewayException e) =>
         e.Code == "rpc" && (e.RpcCode == 4001 || (e.RpcCode == 4007 && e.Message.Contains("no longer live", StringComparison.OrdinalIgnoreCase)));
@@ -94,20 +98,34 @@ public static class AttachmentSender
     {
         var p = new JsonObject { ["session_id"] = session, ["content_base64"] = Convert.ToBase64String(data), ["filename"] = name };
         if (profile != null) p["profile"] = profile;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (Settings.DetailedLogging.Enabled)
+            Settings.DetailedLogging.Trace("attachments", () => $"image.attach_bytes start ({data.Length} B, name={name})");
         try
         {
-            var r = await rpc.RequestAsync("image.attach_bytes", p, TimeSpan.FromSeconds(60), ct);
+            var r = await rpc.RequestAsync("image.attach_bytes", p, AttachImageBytesTimeout, ct);
+            var ms = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             if (r.Bool("attached") != true || r.Text("path") is not { } path)
+            {
+                if (Settings.DetailedLogging.Enabled)
+                    Settings.DetailedLogging.Trace("attachments", () => $"image.attach_bytes refused in {ms} ms (attached={r.Bool("attached")})");
                 return (null, null, new AttachFailure(false, r.Text("message") ?? DidntAccept(name)));
+            }
             var mime = r.Text("mime") ?? ImageMime(name);
             if (!AuthorityImageMimes.Contains(mime)) return (null, null, new AttachFailure(false, DidntAccept(name)));
+            if (Settings.DetailedLogging.Enabled)
+                Settings.DetailedLogging.Trace("attachments", () => $"image.attach_bytes ok in {ms} ms (mime={mime})");
             return (new Attached(null, path, false), mime, null);
         }
         catch (GatewayException e)
         {
+            var ms = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (Settings.DetailedLogging.Enabled)
+                Settings.DetailedLogging.Trace("attachments", () => $"image.attach_bytes failed in {ms} ms (code={e.Code}, rpc={e.RpcCode}, msg={e.Message})");
             if (IsStale(e) && e.Message != "invalid_params") return (null, null, new AttachFailure(true, e.Message));
+            var fallback = e.Code is "timeout" or "offline" || (e.Code == "rpc" && e.RpcCode == -32601);
             var reason = e.Code != "rpc" || e.Message.Length == 0 || e.Message == "invalid_params" ? DidntAccept(name) : e.Message;
-            return (null, null, new AttachFailure(false, reason));
+            return (null, null, new AttachFailure(false, reason, FallbackToStaging: fallback));
         }
     }
 

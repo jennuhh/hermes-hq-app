@@ -129,6 +129,8 @@ public static class SelfImprovementHub
     private static LiveMemoryDocument? _liveMemoryDoc;
     private static LiveMemoryDocument? _liveSoulDoc;
     private static HouseholdStatus? _householdStatus;
+    private static Task<HouseholdStatus?>? _statusInFlight;
+    private static DateTimeOffset _lastStatusRefresh = DateTimeOffset.MinValue;
     private static IReadOnlyList<HouseholdClaimCard> _householdClaims = [];
     private static readonly Dictionary<string, IReadOnlyList<HouseholdLineageEntry>> LineageCache = new(StringComparer.Ordinal);
     private static bool _isLiveLoading;
@@ -239,6 +241,8 @@ public static class SelfImprovementHub
             _liveMemoryDoc = null;
             _liveSoulDoc = null;
             _householdStatus = null;
+            _statusInFlight = null;
+            _lastStatusRefresh = DateTimeOffset.MinValue;
             _householdClaims = [];
             LineageCache.Clear();
             _isLiveLoading = false;
@@ -331,7 +335,7 @@ public static class SelfImprovementHub
             }
 
             var result = await SelfImprovementWire.LoadPendingAsync(client.Session, CancellationToken.None);
-            var hhStatus = await LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
+            var hhStatus = await FetchHouseholdStatusAsync(client, force: false);
             lock (Gate)
             {
                 if (!ReferenceEquals(_client, client)) return;
@@ -481,12 +485,28 @@ public static class SelfImprovementHub
         return task;
     }
 
+    private static Task<HouseholdStatus?> FetchHouseholdStatusAsync(HermesClient client, bool force)
+    {
+        lock (Gate)
+        {
+            if (!force && _statusInFlight != null && !_statusInFlight.IsCompleted)
+                return _statusInFlight;
+            if (!force && _householdStatus != null && DateTimeOffset.UtcNow - _lastStatusRefresh < TimeSpan.FromSeconds(10))
+                return Task.FromResult<HouseholdStatus?>(_householdStatus);
+
+            _lastStatusRefresh = DateTimeOffset.UtcNow;
+            var task = LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
+            _statusInFlight = task;
+            return task;
+        }
+    }
+
     private static async Task RunRefreshLiveMemoryAsync(HermesClient client, string? targetProfile, string? homeHint)
     {
         try
         {
             var liveTask = LiveMemoryWire.LoadAsync(client.Session, targetProfile, homeHint, CancellationToken.None);
-            var statusTask = LimenHouseholdWire.GetStatusAsync(client.Session, CancellationToken.None);
+            var statusTask = FetchHouseholdStatusAsync(client, force: false);
             var claimsTask = LimenHouseholdWire.GetClaimsAsync(client.Session, "all", CancellationToken.None);
             await Task.WhenAll(liveTask, statusTask, claimsTask);
 

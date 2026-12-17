@@ -105,7 +105,26 @@ public sealed class AttachmentCenter : IDisposable
     private (string Id, CancellationTokenSource Cancel)? _current;
     private bool _connectionReady, _socketReady, _shutDown;
     private int _waitingTries;
+    private int _directImageFailedEpoch = -1;
     private CancellationTokenSource? _waitingRetry;
+
+    /// True when `image.attach_bytes` timed out or was unsupported on the current socket epoch, so photos stage over REST.
+    public bool PreferStagedImages
+    {
+        get
+        {
+            var epoch = Client.Rpc.SocketEpoch;
+            return epoch > 0 && Volatile.Read(ref _directImageFailedEpoch) == epoch;
+        }
+    }
+
+    /// Marks the current socket epoch as preferring REST multipart staging for photos after a direct-bytes timeout/failure.
+    public void NoteDirectImageAttachUnavailable()
+    {
+        var epoch = Client.Rpc.SocketEpoch;
+        if (epoch > 0) Volatile.Write(ref _directImageFailedEpoch, epoch);
+        Pump();
+    }
     /// The waits before each retry while the socket stays ready (tests shorten it).
     public TimeSpan[] WaitingBackoff { get; set; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)];
     public TimeSpan AutoRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
@@ -505,7 +524,7 @@ public sealed class AttachmentCenter : IDisposable
         lock (_gate)
         {
             if (_queue.Remove(id)) _queue.Insert(0, id);
-            else if (_items.TryGetValue(id, out var a) && a.DefersUpload && a.Upload is UploadState.Waiting && _current?.Id != id)
+            else if (_items.TryGetValue(id, out var a) && !a.IsLink && a.Upload is UploadState.Waiting && _current?.Id != id)
                 _queue.Insert(0, id);
         }
         Pump();
@@ -520,9 +539,10 @@ public sealed class AttachmentCenter : IDisposable
         {
             if (_shutDown || _current != null || !_connectionReady) return;
             _queue.RemoveAll(i => !_items.ContainsKey(i));
-            // Authority sends image bytes directly. A caller explicitly awaiting a staged file
-            // (including a reconnect that lost authority) can still promote it on demand.
-            var authority = AttachmentSender.IsAuthority(Client.Rpc);
+            // Authority sends image bytes directly unless direct-bytes attach failed on this socket epoch.
+            // A caller explicitly awaiting a staged file (including fallback or a reconnect that lost authority)
+            // always promotes it on demand.
+            var authority = AttachmentSender.IsAuthority(Client.Rpc) && !PreferStagedImages;
             var index = _queue.FindIndex(i => _items[i].Upload is UploadState.Waiting
                 && (!authority || _items[i].Kind != DraftKind.Image || _waiters.ContainsKey(i)));
             if (index < 0) return;

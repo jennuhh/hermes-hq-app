@@ -58,6 +58,42 @@ public sealed class LocalModelsPage : Page
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // split pane
 
         // Fixed privacy banner
+        var bannerGrid = new Grid { ColumnSpacing = 10 };
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var bannerIcon = new FontIcon
+        {
+            Glyph = "\uE72E",
+            FontSize = 14,
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 0x3F, 0xB9, 0x50)),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var bannerText = new StackPanel
+        {
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "LOCAL — your data never leaves this PC",
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                new TextBlock
+                {
+                    Text = "Direct 127.0.0.1:8080 · No gateway · No cloud fallback",
+                    FontSize = 12,
+                    Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                    TextWrapping = TextWrapping.Wrap,
+                },
+            },
+        };
+        bannerGrid.Children.Add(bannerIcon);
+        Grid.SetColumn(bannerText, 1);
+        bannerGrid.Children.Add(bannerText);
+
         var banner = new Border
         {
             Padding = new Thickness(14, 9, 14, 9),
@@ -65,37 +101,14 @@ public sealed class LocalModelsPage : Page
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(Color.FromArgb(42, 0x2E, 0xA0, 0x43)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(140, 0x2E, 0xA0, 0x43)),
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 10,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    new FontIcon { Glyph = "\uE72E", FontSize = 14, Foreground = new SolidColorBrush(Color.FromArgb(255, 0x3F, 0xB9, 0x50)) },
-                    new TextBlock
-                    {
-                        Text = "LOCAL — your data never leaves this PC",
-                        FontSize = 13,
-                        FontWeight = FontWeights.SemiBold,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                    new TextBlock
-                    {
-                        Text = "Direct 127.0.0.1:8080 · No gateway · No cloud fallback",
-                        FontSize = 12,
-                        Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                },
-            },
+            Child = bannerGrid,
         };
         Grid.SetRow(banner, 0);
         root.Children.Add(banner);
 
         var split = new Grid { ColumnSpacing = 14 };
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.32, GridUnitType.Star), MinWidth = 220, MaxWidth = 360 });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.68, GridUnitType.Star), MinWidth = 300 });
 
         // Left: Roster panel
         var savedDir = FilePreferences.Shared.Get(LabDirPrefKey);

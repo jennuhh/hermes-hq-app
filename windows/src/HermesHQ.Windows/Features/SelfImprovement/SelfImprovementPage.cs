@@ -144,9 +144,8 @@ public sealed partial class SelfImprovementPage : Page
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = 860,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(24, 6, 24, 6),
+            Margin = new Thickness(20, 6, 20, 6),
             Content = tabBar,
         };
         Grid.SetRow(tabScroller, 1);
@@ -194,9 +193,8 @@ public sealed partial class SelfImprovementPage : Page
 
         var bodyHost = new StackPanel
         {
-            MaxWidth = 860,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(24, 8, 24, 28),
+            Padding = new Thickness(20, 8, 20, 28),
             Spacing = 6,
             Children = { _feedbackBar, _itemsPanel, _emptyState },
         };

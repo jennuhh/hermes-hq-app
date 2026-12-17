@@ -107,11 +107,16 @@ public sealed partial class ChatSession
         TurnInterrupted = false;
         Changed?.Invoke();
         lock (_inFlightAttachments) _inFlightAttachments[local.Id] = ids;
+        if (Settings.DetailedLogging.Enabled)
+            Settings.DetailedLogging.Trace("attachments", () =>
+                $"send start ({attachments.Count} item(s), authority={AttachmentSender.IsAuthority(_client.Rpc)}, preferStaged={center.PreferStagedImages})");
         try
         {
             var (sent, refusal) = await AttachForSendAsync(attachments, local.Id, epoch, center, ct);
             if (sent == null)
             {
+                if (Settings.DetailedLogging.Enabled)
+                    Settings.DetailedLogging.Trace("attachments", () => $"send withdrawn before submit (reason={refusal ?? "stopped"})");
                 Withdraw(local.Id, center, text, attachments, refusal);
                 return;
             }
@@ -195,6 +200,8 @@ public sealed partial class ChatSession
             {
                 EndOwnerWait(wait);
                 center.SendEnded(ids);
+                if (Settings.DetailedLogging.Enabled)
+                    Settings.DetailedLogging.Trace("attachments", () => $"prompt.submit failed (submitted={submitted}, code={e.Code}, rpc={e.RpcCode}, msg={e.Message})");
                 if (submitted && e.Code is "timeout" or "offline")
                 {
                     // Maybe delivered: never resend, never hand back (spec 04 §2.5).
@@ -207,6 +214,29 @@ public sealed partial class ChatSession
                     Withdraw(local.Id, center, text, attachments, e.Message);
                 }
             }
+            catch (Exception e)
+            {
+                EndOwnerWait(wait);
+                if (Settings.DetailedLogging.Enabled)
+                    Settings.DetailedLogging.Trace("attachments", () => $"send unexpected failure ({e.GetType().Name}: {e.Message})");
+                if (submitted)
+                {
+                    center.SendEnded(ids);
+                    lock (_lock) _t.MarkFailed(local.Id, "Delivery unconfirmed");
+                    Changed?.Invoke();
+                }
+                else
+                {
+                    await DetachPhotosAsync(sent);
+                    Withdraw(local.Id, center, text, attachments, e is OperationCanceledException ? null : "Couldn’t send attachment. Try again.");
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            if (Settings.DetailedLogging.Enabled)
+                Settings.DetailedLogging.Trace("attachments", () => $"attach pipeline failed ({e.GetType().Name}: {e.Message})");
+            Withdraw(local.Id, center, text, attachments, e is OperationCanceledException ? null : "Couldn’t send attachment. Try again.");
         }
         finally
         {
@@ -242,7 +272,7 @@ public sealed partial class ChatSession
         var staged = new Dictionary<string, StagedFile>();
         foreach (var a in attachments)
         {
-            if (a.Kind == DraftKind.Image && AttachmentSender.IsAuthority(_client.Rpc)) continue;
+            if (a.Kind == DraftKind.Image && AttachmentSender.IsAuthority(_client.Rpc) && !center.PreferStagedImages) continue;
             StagedFile file;
             try { file = await center.AwaitUploadedAsync(a.Id, retryFailed: true); }
             catch (AttachmentUploadException e)
@@ -291,16 +321,53 @@ public sealed partial class ChatSession
                 AttachmentSender.AttachFailure? failed;
                 if (a.Kind == DraftKind.Image && sent.ViaAuthority)
                 {
-                    byte[]? data = null;
-                    try { data = await File.ReadAllBytesAsync((center.Item(a.Id) ?? a).LocalFile, ct); }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                    if (data is not { Length: > 0 })
+                    var useRestStaging = center.PreferStagedImages;
+                    ok = null;
+                    failed = null;
+                    string? mime = null;
+                    if (!useRestStaging)
                     {
-                        center.SendEnded(ids);
-                        return (null, "This attachment is no longer on this PC.");
+                        byte[]? data = null;
+                        try { data = await File.ReadAllBytesAsync((center.Item(a.Id) ?? a).LocalFile, ct); }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                        if (data is not { Length: > 0 })
+                        {
+                            center.SendEnded(ids);
+                            return (null, "This attachment is no longer on this PC.");
+                        }
+                        (ok, mime, failed) = await AttachmentSender.AttachImageBytesAsync(_client.Rpc, rid, data, a.Name, Profile, ct);
+                        if (ok != null)
+                        {
+                            sent.SubmitAttachments.Add(new JsonObject { ["path"] = ok.StoredPath, ["mime"] = mime });
+                        }
+                        else if (failed is { FallbackToStaging: true } && !Stopped())
+                        {
+                            center.NoteDirectImageAttachUnavailable();
+                            useRestStaging = true;
+                            if (Settings.DetailedLogging.Enabled)
+                                Settings.DetailedLogging.Trace("attachments", () =>
+                                    $"image.attach_bytes unavailable for {a.Name}; falling back to REST upload-stream");
+                        }
                     }
-                    (ok, var mime, failed) = await AttachmentSender.AttachImageBytesAsync(_client.Rpc, rid, data, a.Name, Profile, ct);
-                    if (ok != null) sent.SubmitAttachments.Add(new JsonObject { ["path"] = ok.StoredPath, ["mime"] = mime });
+                    if (useRestStaging && ok == null)
+                    {
+                        if (!staged.TryGetValue(a.Id, out file))
+                        {
+                            try { file = staged[a.Id] = await center.AwaitUploadedAsync(a.Id, retryFailed: true); }
+                            catch (AttachmentUploadException e)
+                            {
+                                await DetachPhotosAsync(sent);
+                                center.SendEnded(ids);
+                                return (null, Stopped() ? null : e.Reason);
+                            }
+                            if (Stopped()) { await DetachPhotosAsync(sent); center.SendEnded(ids); return (null, null); }
+                            SetUploadedPath(localId, a.Id, file.Path);
+                        }
+                        mime = AttachmentSender.ImageMime(a.Name);
+                        ok = new AttachmentSender.Attached(null, file.Path, false);
+                        failed = null;
+                        sent.SubmitAttachments.Add(new JsonObject { ["path"] = ok.StoredPath, ["mime"] = mime });
+                    }
                 }
                 else if (a.Kind == DraftKind.Image)
                     (ok, failed) = await AttachmentSender.AttachImageAsync(_client.Rpc, rid, file!.Path, a.Name, Profile, ct);

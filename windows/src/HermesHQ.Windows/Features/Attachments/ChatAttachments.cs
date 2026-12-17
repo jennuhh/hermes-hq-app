@@ -184,7 +184,7 @@ internal sealed class ChatAttachments
     {
         var items = _center.GetDraft(Scope).Attachments;
         _draftIds = [.. items.Select(a => a.Id)];
-        _tray.Show(items, AttachmentSender.IsAuthority(_session.Client.Rpc));
+        _tray.Show(items, AttachmentSender.IsAuthority(_session.Client.Rpc) && !_center.PreferStagedImages);
         _ctx.RefreshComposer();
     }
 

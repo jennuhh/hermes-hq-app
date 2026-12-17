@@ -116,7 +116,6 @@ public sealed partial class BriefsPage : Page
         _groupsPanel = new StackPanel
         {
             Spacing = 12,
-            MaxWidth = 900,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(20, 8, 20, 28),
         };

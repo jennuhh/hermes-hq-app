@@ -65,7 +65,7 @@ public static class LimenHouseholdWire
     {
         try
         {
-            var resp = await session.SendAsync(HttpMethod.Get, $"{BaseRoute}/status", timeout: TimeSpan.FromSeconds(10), ct: ct);
+            var resp = await session.SendAsync(HttpMethod.Get, $"{BaseRoute}/status", timeout: TimeSpan.FromSeconds(20), ct: ct);
             if (resp.Status is 404 or 405 or 501) return null;
             if (resp.Status is < 200 or >= 300) return null;
             return ParseStatus(J.Parse(resp.Body));

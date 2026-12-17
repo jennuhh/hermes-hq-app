@@ -463,4 +463,62 @@ public sealed partial class AttachmentRefusalTests
             rig.Socket.Calls("prompt.submit").Single().Str("text"));
         NoErrorRow(rig.Chat);
     }
+
+    [Fact]
+    public async Task AuthorityImageAttachBytesTimeoutFallsBackToRestStagingAndDelivers()
+    {
+        var originalTimeout = AttachmentSender.AttachImageBytesTimeout;
+        AttachmentSender.AttachImageBytesTimeout = TimeSpan.FromMilliseconds(350);
+        try
+        {
+            await using var rig = new Rig(authority: true);
+            await rig.Ready();
+            // Hold image.attach_bytes so it times out instead of answering.
+            rig.Socket.HoldCalls("image.attach_bytes");
+            rig.Center.SetText(rig.Scope, rig.Chat.Profile, "see screenshot");
+            var (text, taken) = rig.Center.TakeForSend(rig.Scope);
+            await rig.Chat.SendAsync(text, taken, rig.Center).WaitAsync(TimeSpan.FromSeconds(15));
+            rig.Socket.Release();
+
+            // Must fall back to REST upload-stream, remember PreferStagedImages, and submit cleanly with attachments.
+            Assert.True(rig.Center.PreferStagedImages);
+            Assert.Empty(rig.Returned);
+            Assert.Null(rig.Chat.SendFailure);
+            var submit = Assert.Single(rig.Socket.Calls("prompt.submit"));
+            var submitAttachments = submit.Arr("attachments");
+            Assert.NotNull(submitAttachments);
+            Assert.Single(submitAttachments!);
+            Assert.Contains(".dispatch-attachments/", submitAttachments[0].Str("path") ?? "");
+            Assert.Equal("image/png", submitAttachments[0].Str("mime"));
+            Assert.Equal(2, rig.Socket.Rest.Count(line => line.StartsWith("POST upload ")));
+            Assert.Contains(rig.Chat.Messages, m => m.Role == Role.User && !m.IsPending && m.Error == null);
+            NoErrorRow(rig.Chat);
+        }
+        finally
+        {
+            AttachmentSender.AttachImageBytesTimeout = originalTimeout;
+        }
+    }
+
+    [Fact]
+    public async Task AuthorityImageAttachBytesMethodNotFoundFallsBackToRestStaging()
+    {
+        await using var rig = new Rig(authority: true);
+        await rig.Ready();
+        rig.Socket.OnCall((method, p, attempt) => method == "image.attach_bytes"
+            ? throw new Refuse(-32601, "Method not found")
+            : Loopback.Default(method, p, attempt));
+        rig.Center.SetText(rig.Scope, rig.Chat.Profile, "fallback check");
+        var (text, taken) = rig.Center.TakeForSend(rig.Scope);
+        await rig.Chat.SendAsync(text, taken, rig.Center).WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.True(rig.Center.PreferStagedImages);
+        Assert.Empty(rig.Returned);
+        var submit = Assert.Single(rig.Socket.Calls("prompt.submit"));
+        var submitAttachments = submit.Arr("attachments");
+        Assert.NotNull(submitAttachments);
+        Assert.Single(submitAttachments!);
+        Assert.Contains(".dispatch-attachments/", submitAttachments[0].Str("path") ?? "");
+        Assert.Contains(rig.Chat.Messages, m => m.Role == Role.User && !m.IsPending && m.Error == null);
+    }
 }

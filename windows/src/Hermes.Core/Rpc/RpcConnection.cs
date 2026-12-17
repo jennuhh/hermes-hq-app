@@ -229,14 +229,38 @@ public sealed class RpcConnection : IAsyncDisposable
         finally { _pending.TryRemove(id, out _); }
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions FrameJsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private const int MaxSingleFrameBytes = 64 * 1024;
+
     /// No socket: NotConnected (nothing went out). The send itself failed: ConnectionLost (GatewayConnection.swift
     /// `sendFailed`; the frame may have gone out).
     private async Task SendFrameAsync(JsonNode frame, CancellationToken ct, string method = "frame")
     {
         var ws = _ws ?? throw GatewayException.NotConnected();
-        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(frame);
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(frame, FrameJsonOptions);
         await _sendGate.WaitAsync(ct);
-        try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct); }
+        try
+        {
+            if (bytes.Length <= MaxSingleFrameBytes)
+            {
+                await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct);
+            }
+            else
+            {
+                // Chunk large JSON-RPC payloads (e.g. image.attach_bytes) into 64 KiB WebSocket frames
+                // so intermediate proxies and Python websockets readers never stall on one huge frame.
+                for (var offset = 0; offset < bytes.Length; offset += MaxSingleFrameBytes)
+                {
+                    var count = Math.Min(MaxSingleFrameBytes, bytes.Length - offset);
+                    var end = offset + count >= bytes.Length;
+                    await ws.SendAsync(new ArraySegment<byte>(bytes, offset, count), WebSocketMessageType.Text, end, ct);
+                }
+            }
+        }
         catch (Exception e) when (e is WebSocketException or ObjectDisposedException or InvalidOperationException)
         { throw GatewayException.ConnectionLost(method); }
         finally { _sendGate.Release(); }
@@ -433,6 +457,9 @@ public sealed class RpcConnection : IAsyncDisposable
                         ReadyPayload = ev.Payload;
                         _sessionAuthority = ev.Payload.Get("session_authority") is JsonValue sa
                             && sa.GetValueKind() == System.Text.Json.JsonValueKind.True;   // [authority]
+                        if (Settings.DetailedLogging.Enabled)
+                            Settings.DetailedLogging.Trace("rpc", () =>
+                                $"gateway.ready session_authority={_sessionAuthority} heartbeat={ev.Payload.Bool("heartbeat") == true} resumed_handshake={ev.Payload.Bool("resumed_handshake") == true}");
                         var epoch = ev.Payload.Str("replay_epoch");
                         bool restarted;
                         List<string> toReplay;

@@ -78,20 +78,30 @@ public sealed partial class GatewaySession
         }), 64 * 1024);
         content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
         content.Headers.ContentLength = total;
-        using var req = new HttpRequestMessage(HttpMethod.Post, Address.Endpoint(path, query)) { Content = content };
+        var url = Address.Endpoint(path, query);
+        using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
         Decorate(req);
+        var traced = Settings.DetailedLogging.Enabled;
+        var began = traced ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        long Ms() => (long)System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
         try
         {
             using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             var body = await ReadCapped(res.Content, 1 << 20, cts.Token);
-            return new HttpAnswer((int)res.StatusCode, body, res.Headers);
+            var answer = new HttpAnswer((int)res.StatusCode, body, res.Headers);
+            if (traced)
+                Settings.DetailedLogging.Trace("http", () => Settings.DetailedLogging.RequestLine("POST", url, control: false,
+                    answer.Status, System.Text.Encoding.UTF8.GetByteCount(body), Ms(), body));
+            return answer;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            if (traced) Settings.DetailedLogging.Trace("http", () => Settings.DetailedLogging.FailureLine("POST", url, control: false, Ms(), "timed out"));
             throw new GatewayException("timeout", "The gateway took too long to answer.");
         }
         catch (HttpRequestException e)
         {
+            if (traced) Settings.DetailedLogging.Trace("http", () => Settings.DetailedLogging.FailureLine("POST", url, control: false, Ms(), e.Message));
             throw new GatewayException("offline", "Can't reach the gateway. " + e.Message);
         }
     }
