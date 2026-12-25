@@ -1569,16 +1569,16 @@ button.working-indicator:hover,
 .room-info .group-tools .select { max-width:100%; overflow:hidden }
 
 /* Local appearance preferences leave shared message contents and formatting intact. */
-:root[data-chat-background='tint'] .transcript,
+:root[data-chat-background='tint'] .chat,
 .chat-backgrounds [data-pattern='tint'] {
   background: color-mix(in srgb,var(--accent) 6%,var(--pane));
 }
-:root[data-chat-background='dots'] .transcript,
+:root[data-chat-background='dots'] .chat,
 .chat-backgrounds [data-pattern='dots'] {
   background-image: radial-gradient(var(--stroke) 1px, transparent 1px);
   background-size: 18px 18px;
 }
-:root[data-chat-background='grid'] .transcript,
+:root[data-chat-background='grid'] .chat,
 .chat-backgrounds [data-pattern='grid'] {
   background-image: linear-gradient(var(--stroke) 1px, transparent 1px),
     linear-gradient(90deg,var(--stroke) 1px, transparent 1px);

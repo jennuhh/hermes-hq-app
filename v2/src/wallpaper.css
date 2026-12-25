@@ -64,14 +64,23 @@
   border: 1px solid var(--line);
 }
 :root[data-app-background]:not([data-app-background='plain'])
-  :is(#bot-list .side-scroll, #workspace-more, .settings-dialog .agent-scroll, .agent-dialog .work-scroll),
+  :is(
+    #bot-list .side-scroll,
+    #workspace-more,
+    .settings-dialog .agent-scroll,
+    .agent-dialog:not(.sessions-surface.sidebar) .work-scroll,
+    .agent-dialog.sessions-surface.sidebar
+  ),
 .wall-app {
   background-color: var(--pane);
   background-image: linear-gradient(var(--app-veil), var(--app-veil)), var(--app-picture);
   background-position: center;
   background-size: cover, var(--app-size), var(--app-size);
 }
-:root[data-chat-background]:not([data-chat-background='plain']) .chat .transcript,
+:root[data-app-background]:not([data-app-background='plain']) .agent-dialog.sessions-surface.sidebar .work-scroll {
+  background: transparent;
+}
+:root[data-chat-background]:not([data-chat-background='plain']) .chat,
 .wall-chat {
   background-color: var(--pane);
   background-image: linear-gradient(var(--chat-veil), var(--chat-veil)), var(--chat-picture);
@@ -99,6 +108,19 @@
   border-radius: var(--radius-group);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+:root[data-soft-cards]:not([data-soft-cards='off']) .sessions-page .section:not(.section .section) > .box {
+  overflow: hidden;
+  padding: 2px;
+}
+:root[data-soft-cards]:not([data-soft-cards='off'])
+  :is(
+    .sessions-surface.sidebar .session-conversation:not(.project-conversation)[aria-current],
+    .sessions-surface.sidebar .session-pair:has(> [aria-current]),
+    #bot-list .bot-entry.selected:not(.tile) .bot-button
+  ) {
+  background: var(--accent-faint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-ink) 35%, transparent);
+}
 :root[data-soft-cards]:not([data-soft-cards='off']) .wall-app::after {
   content: '';
   display: block;
@@ -121,9 +143,7 @@
   :is(
     #workspace-more header,
     #workspace-more h3,
-    #bot-list .group-title,
-    .agent-scroll .section-title,
-    .agent-scroll .session-filters
+    #bot-list .group-title
   ),
 :root[data-chat-background='photo'] .transcript :is(.message-note, .intro, .earlier),
 :root[data-chat-background='photo'][data-plain-replies='on']
@@ -134,8 +154,27 @@
   background: var(--pane);
   border-radius: var(--radius-small);
 }
-:root[data-app-background='photo'][data-soft-cards='off'] :is(#bot-list .side-scroll, .agent-scroll),
-:root[data-app-background='photo'][data-contrast='high'] :is(#bot-list .side-scroll, .agent-scroll) {
+:root[data-app-background='photo'] .agent-scroll .section-title {
+  width: fit-content;
+  padding: 2px 8px;
+  background: var(--card-fill);
+  backdrop-filter: var(--card-filter);
+  border-radius: var(--radius-small);
+}
+:root[data-app-background='photo'] .agent-scroll .session-filters {
+  padding: 2px 6px;
+  background: var(--card-fill);
+  backdrop-filter: var(--card-filter);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+}
+:root[data-app-background]:not([data-app-background='plain']) .sessions-surface .sessions-tabs {
+  background: var(--card-fill);
+  backdrop-filter: var(--card-filter);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-app-background='photo'][data-soft-cards='off'] :is(#bot-list .side-scroll, .agent-scroll, .agent-dialog.sessions-surface.sidebar),
+:root[data-app-background='photo'][data-contrast='high'] :is(#bot-list .side-scroll, .agent-scroll, .agent-dialog.sessions-surface.sidebar) {
   --app-veil: color-mix(in srgb, var(--pane) calc(82% + var(--app-dim) * 0.2), transparent);
 }
 @media (prefers-reduced-transparency: reduce) {

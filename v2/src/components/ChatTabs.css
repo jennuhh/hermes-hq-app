@@ -14,6 +14,34 @@
   box-shadow:0 1px 0 var(--stroke);
   -webkit-app-region:no-drag;
 }
+:root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs button {
+  color: color-mix(in srgb, var(--text) 74%, transparent);
+}
+:root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs button:hover,
+:root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  color: var(--text);
+}
+:root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs .chat-tab[aria-current="true"] {
+  background: var(--card-fill);
+  backdrop-filter: var(--card-filter);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text);
+}
+:root[data-chat-background]:not([data-chat-background='plain'])[data-contrast='high'] .chat-tabs {
+  background: var(--pane);
+  box-shadow: 0 1px 0 var(--stroke);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-chat-background]:not([data-chat-background='plain']) .chat-tabs {
+    background: var(--pane);
+    box-shadow: 0 1px 0 var(--stroke);
+  }
+}
 .chat:has(.chat-tabs) .transcript {
   margin-block-start:var(--control-size);
 }
