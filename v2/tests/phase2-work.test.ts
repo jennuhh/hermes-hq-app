@@ -11,7 +11,7 @@ import { remoteJob } from '../electron/remoteJobs'
 import { normalizeTask, normalizeTaskList } from '../src/shared/tasks'
 import { ideaSources, offerAlternatives, taskPreferences, validPageId } from '../src/shared/taskActions'
 import { cardDraft, cardMove, jobDraft } from '../src/shared/workCapture'
-import { pageActions, pageChoice, restingAction, type InputPage } from '../src/shared/pageActions'
+import { pageActions, pageChoice, restingAction, shouldShowPageActionField, type InputPage } from '../src/shared/pageActions'
 import type { TaskDetail } from '../src/shared/agent'
 import { pageSymbols, workIcons, workSymbols } from '../src/components/WorkSymbols'
 
@@ -145,6 +145,10 @@ test('nine local page actions default off and downgrade unsupported choices with
   values.set('hq.pageQuickAction.jobs','chat')
   assert.equal(restingAction('jobs',storage,true,false),'search')
   assert.equal(restingAction('jobs',storage,true,true),'chat')
+  assert.equal(shouldShowPageActionField('search', true), false)
+  assert.equal(shouldShowPageActionField('chat', true), true)
+  assert.equal(shouldShowPageActionField('search', false), true)
+  assert.equal(shouldShowPageActionField('hidden', false), false)
   assert.equal(pageSymbols.length,12)
   assert.ok(workSymbols.length > 40 && pageSymbols.every(([id]) => workIcons.has(id)))
 })

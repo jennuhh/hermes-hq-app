@@ -16,3 +16,11 @@
   min-width: 0;
   flex: 1 1 140px;
 }
+.sessions-surface.sidebar .page-action-field {
+  margin-top: 4px;
+  padding: var(--gap-compact);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background: var(--card-fill);
+  backdrop-filter: var(--card-filter);
+}

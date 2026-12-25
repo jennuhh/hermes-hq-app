@@ -279,7 +279,7 @@ function MergedSessions({visible,selected,picker}:{visible:boolean; selected:str
         ...(menu.item.deletable?[{label:uiText("Delete chat"),danger:true,action:()=>run(menu.item,'delete')}]:[]),
       ]:[]),
     ]}/>}
-    <PageActionField page="sessions" query={q} search={write} submit={openFirst}/>
+    <PageActionField page="sessions" query={q} search={write} submit={openFirst} hasSearch/>
   </div>
 }
 
@@ -735,7 +735,7 @@ export function AllChats({workspace = false, visible = true, wide, enter = 0, on
        showAll={()=>{choose('all');more(1)}} clear={()=>{pref({sessionFilters:undefined});pickBot('*')}}/>)}
    {results&&[...results.values()].some(p=>p.cursor)&&<button className="secondary" disabled={(list.pending&&loadedLimit.current!==limit)||text!==search} onClick={()=>more(n=>n+1)}>{uiText("Load older chats")}</button>}
   </div>
-  {workspace && wide===undefined && <PageActionField page="sessions" query={q} search={write} submit={enterSearch} />}
+  {workspace && wide===undefined && <PageActionField page="sessions" query={q} search={write} submit={enterSearch} hasSearch />}
  </div>
 }
 

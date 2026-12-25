@@ -16,3 +16,6 @@ export function restingAction(page: InputPage, settings: Pick<Storage, 'getItem'
   const choice = pageChoice(page, settings.getItem('hq.pageQuickAction.' + page))
   return (choice === 'create' && !create) || (choice === 'chat' && !chat) ? 'search' : choice
 }
+export function shouldShowPageActionField(action: PageAction, hasSearch?: boolean) {
+  return action !== 'hidden' && !(action === 'search' && hasSearch)
+}

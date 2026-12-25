@@ -2,7 +2,7 @@ import { uiText } from '../shared/localization'
 import { useState, useSyncExternalStore } from 'react'
 import {localMainBot} from '../shared/mainBot'
 import { keyFor } from '../shared/identity'
-import { pageActions, pageChoice, pageDefault, restingAction, type InputPage } from '../shared/pageActions'
+import { pageActions, pageChoice, pageDefault, restingAction, shouldShowPageActionField, type InputPage } from '../shared/pageActions'
 import { get, guardWorkspace, selectBot, setDraft, toast, useHQ } from '../store'
 import type { LucideIcon } from 'lucide-react'
 import { anchor, Button, Menu, Row, Section, Select, Toggle, type Action, type MenuPoint } from './ui'
@@ -54,6 +54,8 @@ type Props = {
   /** Return opens the first result. The list shows which one, so there is no button for it. */
   first?: () => void
   close?: () => void
+  /** Suppresses redundant search mode when the page already renders its own search field. */
+  hasSearch?: boolean
 }
 function usePageAction(page: InputPage, create: boolean) {
   const main = useHQ(localMainBot)
@@ -71,7 +73,7 @@ export function usePageQuery(page: 'bots' | 'more' | 'connect-apps') {
 export function PageActionField(props: Props) {
   const gateway = useHQ(s => s.host?.gatewayId)
   const { main, action } = usePageAction(props.page, !!props.create)
-  if (action === 'hidden') return null
+  if (action === 'hidden' || !shouldShowPageActionField(action, props.hasSearch)) return null
   return <Field {...props} key={JSON.stringify([gateway, main])} main={main} action={action} />
 }
 function Field({ page, query, search, submit, first, create, close, main, action }: Props & {
