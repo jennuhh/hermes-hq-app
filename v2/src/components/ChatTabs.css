@@ -51,7 +51,8 @@
   overscroll-behavior-inline:contain;
   min-width:0;
 }
-.chat-track .chat-tab {flex:0 1 auto;min-width:80px;max-width:176px;}
+.chat-track .chat-tab {flex:0 1 auto;min-width:116px;max-width:192px;}
+.chat-track .chat-tab[aria-current="true"] {flex-shrink:0;}
 .chat-tab-dot {width:7px;height:7px;flex:none;border-radius:var(--radius-pill);background:var(--blue)}
 .chat-tab-dot.working {background:var(--positive)}
 .chat-tab-dot.needs {background:var(--usage-warning)}
