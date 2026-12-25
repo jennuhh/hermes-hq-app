@@ -19,6 +19,7 @@
     "publish:beta": "python3 -B scripts/release-beta.py publish",
     "package:beta": "python3 -B scripts/mac-preview.py --beta",
     "package:mac-preview": "python3 -B scripts/mac-preview.py",
+    "package:windows": "npm run build && node scripts/package-windows.mjs",
     "test": "node --test .github/check-pr.test.mjs && tsx --test --test-concurrency=4 tests/*.test.ts",
     "test:e2e": "playwright test",
     "check:performance": "npm run build && node scripts/check-performance.mjs",
