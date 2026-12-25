@@ -72,6 +72,7 @@ export class HermesTerminal {
         env: { ...env, NO_COLOR: '1', COLUMNS: '104' },
         timeout: 18000,
         maxBuffer: 1024 * 1024,
+        windowsHide: true,
       })
       const info = topicsFromHelp(stdout)
       if (!topic) this.topics.set(profile, new Set(info.topics.map((c) => c.name)))

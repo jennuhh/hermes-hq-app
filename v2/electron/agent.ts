@@ -134,6 +134,7 @@ function call<M extends keyof LocalOperations>(
         cwd,
         timeout,
         maxBuffer: (op === 'agentCardEvidence' ? 35 : 6) * 1024 * 1024,
+        windowsHide: true,
       },
       (error, stdout) => {
         if (error) {
