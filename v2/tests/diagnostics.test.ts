@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AppDiagnostics, groupErrors, systemReports } from '../electron/diagnostics'
+import { AppDiagnostics, groupErrors, rejectionText, systemReports } from '../electron/diagnostics'
 import { redactDiagnostic, redactLogLine } from '../src/shared/diagnosticRedactor'
 
 test('errors keep their own words and lose credentials, echoed text and private addresses', () => {
@@ -127,4 +127,36 @@ test('repeated errors fold, and macOS crash reports keep only the facts and the 
   assert.equal(rest.length, 0)
   assert.equal(report.text, 'Version 2.0\nEXC_BAD_ACCESS · SIGSEGV\n0 Electron Framework +42')
   assert.deepEqual(systemReports(join(dir, 'missing'), 'HQ Bot'), [])
+})
+
+test('unhandled rejection text preserves errors and never throws or dumps object fields', () => {
+  const err = new Error('Gateway failed. token=fictional')
+  assert.match(rejectionText(err), /Gateway failed\. token=fictional/)
+  const bare = new Error('')
+  bare.stack = ''
+  assert.equal(rejectionText(bare), 'Error')
+  assert.equal(rejectionText('Timeout waiting for reply'), 'Timeout waiting for reply')
+  assert.equal(rejectionText({ secret: 'private' }), '[object Object]')
+  assert.equal(rejectionText(Object.create(null)), 'object')
+  assert.equal(rejectionText(null), 'null')
+  assert.equal(rejectionText(undefined), 'undefined')
+})
+
+test('unhandled rejections are recorded and redacted through diagnostics.error', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hq-rejections-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let now = 1_800_000_000_000
+  const diag = new AppDiagnostics(dir, '2.0', now, () => now)
+  const shared: string[] = []
+  diag.onLine = (_category, message) => shared.push(message)
+  diag.start()
+  diag.error('unhandledRejection', rejectionText(new Error('Request failed. token=fictional')))
+  const view = diag.view(facts)
+  assert.equal(view.errors.length, 1)
+  assert.match(view.errors[0].message, /^unhandledRejection: Error: Request failed\. token=\[redacted\]/)
+  assert.doesNotMatch(view.text, /fictional/)
+  assert.doesNotMatch(readFileSync(diag.log, 'utf8'), /fictional/)
+  assert.equal(shared.at(-1), 'unhandledRejection failed')
+  assert.equal(view.crashes, 0)
+  diag.closed()
 })

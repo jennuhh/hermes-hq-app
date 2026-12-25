@@ -48,6 +48,17 @@ export function groupErrors(entries: Entry[], limit = 20): ErrorGroup[] {
 }
 const iso = (at: number) => new Date(at).toISOString()
 
+/** Safe diagnostic text for an unhandled rejection without serializing arbitrary object fields. */
+export function rejectionText(reason: unknown): string {
+  if (reason instanceof Error) return reason.stack || reason.message || reason.name || 'Error'
+  if (typeof reason === 'string') return reason
+  try {
+    return String(reason)
+  } catch {
+    return typeof reason
+  }
+}
+
 /**
  * What HQ did and what went wrong, on this Mac only: a small rolling log, the errors of this launch and
  * the one before, and each crash. Never message text, addresses or credentials.

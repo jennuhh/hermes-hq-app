@@ -283,7 +283,7 @@ import { PerformanceLog, performanceRoute } from './performanceLog'
 import { logPath, logTag } from '../src/shared/logTags'
 import { isStreamDelta } from '../src/shared/messages'
 import { FirstRun } from './firstRun'
-import { AppDiagnostics, systemReports } from './diagnostics'
+import { AppDiagnostics, rejectionText, systemReports } from './diagnostics'
 import { SignInUpdates, signedInHttp } from './signInUpdate'
 import { HermesUpdates } from './hermesUpdates'
 import { AddOns } from './addOns'
@@ -357,6 +357,7 @@ const timings = new PerformanceLog(join(root, 'logs'), 'HQ Bot Mac ' + app.getVe
 // A line about one gateway only ever goes there. The rest follow the window in front.
 diagnostics.onLine = (category, message, gateway) => timings.note(gateway ?? last, category, message)
 process.on('uncaughtExceptionMonitor', error => diagnostics.crash('HQ error', error?.stack ?? String(error)))
+process.on('unhandledRejection', reason => diagnostics.error('unhandledRejection', rejectionText(reason)))
 app.on('child-process-gone', (_event, details) => {
   if (details.reason !== 'clean-exit' && details.reason !== 'killed')
     diagnostics.crash(details.type + ' process ended', details.reason, details.exitCode)
