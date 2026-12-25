@@ -16,7 +16,8 @@ export type StageFile = (q: {
   /** Why it has to travel the usual way. */
   failed?: (error: unknown) => void
 }) => Promise<Staged | undefined>
-const uploadFolder = /^(?:\/(?:[^\x00-\x1f"\\]*\/)?|(?:[a-z]:|\\\\)[^\x00-\x1f"/]*\\)\.dispatch-attachments[\\/][\w-]{36}$/i
+const uploadFolder =
+  /^(?:\/(?:[^\x00-\x1f"\\]*\/)?|(?:[a-z]:[\\/]|\\\\)(?:[^\x00-\x1f"]*[\\/])?)\.dispatch-attachments[\\/][\w-]{36}$/i
 /** Deletes one upload folder of ours. */
 export const releaseStaged =
   (http: GatewayHttp, current: () => boolean) => async (profile: string, folder: string) => {

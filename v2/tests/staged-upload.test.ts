@@ -265,14 +265,26 @@ test('only an upload folder of ours is ever deleted', async () => {
     () => true,
   )
   const own = '/srv/hermes/.dispatch-attachments/11111111-2222-3333-4444-555555555555'
+  const mixedWin = 'C:\\Users\\me/hermes\\.dispatch-attachments/11111111-2222-3333-4444-555555555555'
+  const winSlash = 'C:/Users/me/hermes/.dispatch-attachments/11111111-2222-3333-4444-555555555555'
+  const uncMixed = '\\\\nas/share/hermes\\.dispatch-attachments/11111111-2222-3333-4444-555555555555'
   for (const folder of [
     own,
+    mixedWin,
+    winSlash,
+    uncMixed,
     '/srv/hermes',
     own + '/..',
     '/srv/../.dispatch-attachments/11111111-2222-3333-4444-555555555555',
+    'C:/Users/../.dispatch-attachments/11111111-2222-3333-4444-555555555555',
+    'C:hermes\\.dispatch-attachments\\11111111-2222-3333-4444-555555555555',
+    '/srv\\hermes/.dispatch-attachments/11111111-2222-3333-4444-555555555555',
     own + '/x',
     '',
   ])
     await release('juno', folder)
-  assert.deepEqual(paths, [{ path: own, recursive: true }])
+  assert.deepEqual(
+    paths,
+    [own, mixedWin, winSlash, uncMixed].map((path) => ({ path, recursive: true })),
+  )
 })

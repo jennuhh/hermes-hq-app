@@ -4,6 +4,7 @@ import { lstat, opendir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { gitCommand } from './gitCommand'
+import { samePath } from './samePath'
 import type { FolderRef, FolderRow } from '../src/shared/types'
 
 const run = promisify(execFile)
@@ -87,7 +88,7 @@ export class Folders {
     if (!home || profile.startsWith('room:')) throw new Error('Select a local bot first.')
     if (expected && !(await lstat(path)).isDirectory()) throw Error('This folder has moved. Choose it again.')
     const root = await realpath(path)
-    if (expected && root !== path) throw Error('This folder has moved. Choose it again.')
+    if (expected && !samePath(root, path)) throw Error('This folder has moved. Choose it again.')
     const info = await stat(root)
     if (!info.isDirectory() || this.profileHome(profile) !== home) throw new Error('Choose a folder.')
     const grant = randomUUID()
@@ -116,7 +117,7 @@ export class Folders {
       if ((await lstat(entry)).isSymbolicLink())
         throw new Error('Links are not followed. Choose the linked folder separately.')
     }
-    if ((await realpath(entry)) !== entry || this.selected !== s) throw new Error('Choose the folder again.')
+    if (!samePath(await realpath(entry), entry) || this.selected !== s) throw new Error('Choose the folder again.')
     return entry
   }
   root(q:FolderRef){
@@ -138,14 +139,14 @@ export class Folders {
     const metadata = normalize((await git(dir, 'rev-parse', '--absolute-git-dir')).replace(/\n$/, ''))
     const identity = await Promise.all([dir, root, metadata].map(async path => {
       const info = await lstat(path)
-      if (!info.isDirectory() || path !== await realpath(path)) throw Error('Choose the repository again.')
+      if (!info.isDirectory() || !samePath(path, await realpath(path))) throw Error('Choose the repository again.')
       return [path, info.dev, info.ino]
     }))
     const branch = await git(dir, 'status', '--porcelain=v1', '--branch', '--untracked-files=no',
       '--ignore-submodules=all', '--', '.')
     const text = await git(dir, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--relative',
       '--no-renames', '--ignore-submodules=all', ...(staged ? ['--cached'] : []), '--', '.')
-    if (await this.directory(q) !== dir) throw Error('Choose the repository again.')
+    if (!samePath(await this.directory(q), dir)) throw Error('Choose the repository again.')
     return { text, repository: JSON.stringify([identity, branch.split('\n', 1)[0]]) }
   }
   async list(q: FolderRef & { hidden: boolean }) {

@@ -4,6 +4,7 @@ import { folderHint } from '../src/shared/folderPreferences'
 import type { FolderGrant, Ops } from '../src/shared/types'
 import type { Folders } from './folders'
 import type { RemoteFolders } from './remoteFolders'
+import { samePath } from './samePath'
 
 type Consent = { profile: string; owner: string; path: string; grant: string; fingerprint?: string }
 type Request = NonNullable<Ops['folderOpen'][0]['favorite']>
@@ -60,7 +61,11 @@ export class FavoriteFolders {
     if (action === 'open' && (!hint || hint !== startAt || (!this.remote && !isAbsolute(hint))))
       throw Error('Choose an absolute folder path in Edit.')
     const path = this.remote ? hint : folderPath(hint)
-    const same = action === 'open' && old?.profile === profile && old.owner === owner && old.path === path
+    const same =
+      action === 'open' &&
+      old?.profile === profile &&
+      old.owner === owner &&
+      (this.remote ? old.path === path : samePath(old.path, path))
     let folder: FolderGrant | undefined
     try {
       if (this.remote) {
@@ -84,11 +89,11 @@ export class FavoriteFolders {
           const selected = await this.choose(profile, hint)
           if (!selected) return
           const root = await realpath(selected)
-          if (action === 'open' && root !== path)
+          if (action === 'open' && !samePath(root, path))
             throw Error('Choose the saved folder. If it moved, select its new location in Edit.')
           if (!valid()) throw Error(changed)
           folder = await this.openLocal(profile, root)
-          if (folder.root !== root) throw Error(changed)
+          if (!samePath(folder.root, root)) throw Error(changed)
         }
       }
       if (!valid() || folder.profile !== profile) throw Error(changed)
