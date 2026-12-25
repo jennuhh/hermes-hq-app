@@ -5,7 +5,11 @@ import { promisify } from 'node:util'
 import { homedir, userInfo } from 'node:os'
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve, sep } from 'node:path'
-import { GatewayClient, type GatewayClientOptions, type GatewayConnection } from '../vendor/hermes/node/gateway-client'
+import {
+  GatewayClient,
+  type GatewayClientOptions,
+  type GatewayConnection,
+} from '../vendor/hermes/node/gateway-client'
 
 const exec = promisify(execFile)
 export const validProfile = (value: string) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value)
@@ -47,7 +51,8 @@ function userPythonBinDirs(home: string): string[] {
   }
 }
 
-function candidateBinDirs(home: string): string[] {
+function candidateBinDirs(home: string, platform: NodeJS.Platform = process.platform): string[] {
+  const isWin = platform === 'win32'
   const dirs = [
     join(home, '.local/bin'),
     join(home, '.hermes/bin'),
@@ -56,6 +61,14 @@ function candidateBinDirs(home: string): string[] {
     join(home, '.hermes/.venv/bin'),
     join(home, '.hermes/venv/bin'),
   ]
+  if (isWin) {
+    dirs.push(
+      join(home, '.hermes', 'venv', 'Scripts'),
+      join(home, '.hermes', '.venv', 'Scripts'),
+      join(home, '.hermes', 'hermes-agent', 'venv', 'Scripts'),
+      join(home, '.hermes', 'hermes-agent', '.venv', 'Scripts'),
+    )
+  }
   if (process.env.HERMES_HOME) {
     const hermesHome = resolve(home, process.env.HERMES_HOME)
     dirs.push(
@@ -63,6 +76,26 @@ function candidateBinDirs(home: string): string[] {
       join(hermesHome, '.venv/bin'),
       join(hermesHome, 'hermes-agent/.hermes/bin'),
       join(hermesHome, 'hermes-agent/.venv/bin'),
+    )
+    if (isWin) {
+      dirs.push(
+        join(hermesHome, 'venv', 'Scripts'),
+        join(hermesHome, '.venv', 'Scripts'),
+        join(hermesHome, 'hermes-agent', 'venv', 'Scripts'),
+        join(hermesHome, 'hermes-agent', '.venv', 'Scripts'),
+      )
+    }
+  }
+  if (isWin && process.env.LOCALAPPDATA) {
+    const local = join(process.env.LOCALAPPDATA, 'hermes')
+    dirs.push(
+      local,
+      join(local, 'bin'),
+      join(local, 'venv', 'Scripts'),
+      join(local, '.venv', 'Scripts'),
+      join(local, 'hermes-agent', '.hermes', 'bin'),
+      join(local, 'hermes-agent', 'venv', 'Scripts'),
+      join(local, 'hermes-agent', '.venv', 'Scripts'),
     )
   }
   dirs.push(
@@ -90,22 +123,23 @@ function uniqueNonEmpty(entries: (string | undefined)[]): string[] {
   return out
 }
 
-export function localCommand() {
+export function localCommand(options?: { platform?: NodeJS.Platform }) {
+  const platform = options?.platform ?? process.platform
   const home = homedir()
   const loginDirs = hydratedHome === home ? hydratedPathDirs : []
   const envPathEntries = process.env.PATH ? process.env.PATH.split(delimiter) : []
   const pathEntries = uniqueNonEmpty([
-    ...candidateBinDirs(home),
+    ...candidateBinDirs(home, platform),
     ...loginDirs,
     ...envPathEntries,
-    '/usr/bin',
-    '/bin',
-    '/usr/sbin',
-    '/sbin',
+    ...(platform === 'win32' ? [] : ['/usr/bin', '/bin', '/usr/sbin', '/sbin']),
   ])
+  const names = platform === 'win32' ? ['hermes.exe', 'hermes.cmd', 'hermes.bat', 'hermes'] : ['hermes']
   const bin =
     process.env.HQ_BOT_HERMES ||
-    pathEntries.map((dir) => resolve(home, dir, 'hermes')).find((candidate) => isExecutableFile(candidate)) ||
+    pathEntries
+      .flatMap((dir) => names.map((name) => resolve(home, dir, name)))
+      .find((candidate) => isExecutableFile(candidate)) ||
     'hermes'
   const env = {
     ...process.env,
@@ -129,7 +163,12 @@ function parseAllowlistedShellEnv(stdout: string): { pathDirs: string[]; hermesH
     (dir) => isAbsolute(dir) && !/[\x00-\x1f\x7f]/.test(dir) && isExistingDirectory(dir),
   )
   let hermesHome: string | undefined
-  if (rawHermesHome && isAbsolute(rawHermesHome) && !/[\x00-\x1f\x7f]/.test(rawHermesHome) && isExistingDirectory(rawHermesHome)) {
+  if (
+    rawHermesHome &&
+    isAbsolute(rawHermesHome) &&
+    !/[\x00-\x1f\x7f]/.test(rawHermesHome) &&
+    isExistingDirectory(rawHermesHome)
+  ) {
     try {
       hermesHome = realpathSync(rawHermesHome)
     } catch {
@@ -444,7 +483,12 @@ function hasCliExecutable(bin: string, env: NodeJS.ProcessEnv, cwd: string): boo
   return paths.some((dir) => isExecutableFile(resolve(cwd, dir, bin)))
 }
 
-async function grant(profile: string, start: boolean, rooms: boolean, signal?: AbortSignal): Promise<GatewayConnection> {
+async function grant(
+  profile: string,
+  start: boolean,
+  rooms: boolean,
+  signal?: AbortSignal,
+): Promise<GatewayConnection> {
   await acquireGrant(signal)
   try {
     signal?.throwIfAborted()
@@ -515,7 +559,9 @@ function classifyAttachError(err: unknown, profile: string, start: boolean): Err
     )
   }
   if (start) {
-    return new Error('Hermes didn’t start for ' + profile + '. Run "hermes doctor" in Terminal and try again.')
+    return new Error(
+      'Hermes didn’t start for ' + profile + '. Run "hermes doctor" in Terminal and try again.',
+    )
   }
   return new Error('Hermes isn’t running for ' + profile + '. Click Start Hermes to launch it.')
 }
