@@ -15,6 +15,17 @@
     padding-inline-end: min(10vw, 120px);
   }
 }
+.tab-shell:not(.mac-shell) .window-bar {
+  padding-inline-end: max(20px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
+}
+@media (min-width: 1050px) {
+  .tab-shell:not(.mac-shell) .window-bar {
+    padding-inline-end: max(
+      min(10vw, 120px),
+      calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px)
+    );
+  }
+}
 .window-bar .icon-button.window-overflow {
   width: auto;
   padding-inline: 6px;

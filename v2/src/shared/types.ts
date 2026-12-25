@@ -825,6 +825,7 @@ export type Ops = import('./diagnostics').DiagnosticsOps &
     menuCommands: [undefined, import('./menuSearch').PaletteCommand[]]
     desktopMenu: [import('./desktop').DesktopMenu, void]
     closeWindow: [undefined, void]
+    titleBarTheme: [{ dark: boolean }, void]
     lookUp: [undefined, void]
     liveTool: [{ token: string; tool: import('../liveTools').LiveTool; active: boolean }, void]
     keepAwake: [import('./keepAwake').AwakeRequest, void]

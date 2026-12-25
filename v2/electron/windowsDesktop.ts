@@ -4,6 +4,15 @@ import { win32 } from 'node:path'
 
 export const windowsAppId = 'com.hqbot.preview2.windows'
 
+// Transparent overlay keeps the app's own tab bar visible behind the Windows caption buttons.
+export function windowsTitleBarOverlay(dark: boolean) {
+  return {
+    color: '#00000000',
+    symbolColor: dark ? '#e8e8e8' : '#1a1a1a',
+    height: 44,
+  }
+}
+
 // Windows starts the app with the link as an argument. More than one is not something Windows does, so it is ignored.
 export function linkArgument(args: readonly string[]) {
   const links = args.filter((arg) => /^hermes:/i.test(arg))

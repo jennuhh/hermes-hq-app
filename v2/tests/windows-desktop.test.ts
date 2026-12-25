@@ -11,6 +11,7 @@ import {
   linkArgument,
   TaskbarBadge,
   windowsAppId,
+  windowsTitleBarOverlay,
 } from '../electron/windowsDesktop'
 import { forThisComputer } from '../src/shared/localization'
 import { extractFiles, fileLinks } from '../src/shared/messages'
@@ -131,6 +132,19 @@ test('the taskbar shows a dot while something is unread', () => {
   badge.show(windows, 0)
   assert.equal(drawn, 1)
   assert.deepEqual(calls, [[image, '1 unread message'], [image, '3 unread messages'], [null, '']])
+})
+
+test('Windows title bar overlay stays transparent with theme-contrasting symbols', () => {
+  assert.deepEqual(windowsTitleBarOverlay(false), {
+    color: '#00000000',
+    symbolColor: '#1a1a1a',
+    height: 44,
+  })
+  assert.deepEqual(windowsTitleBarOverlay(true), {
+    color: '#00000000',
+    symbolColor: '#e8e8e8',
+    height: 44,
+  })
 })
 
 test('file links and references keep Windows paths', () => {

@@ -106,7 +106,7 @@ import { tileOperations } from './tiles'
 import { MacShortcuts, type ShortcutWindow } from './macShortcuts'
 import type { ShareChat } from '../src/shared/macShare'
 import { connectAddress } from './connectLink'
-import { TaskbarBadge, claimConnectLinks, ensureStartShortcut, identifyWindowsApp, linkArgument } from './windowsDesktop'
+import { TaskbarBadge, claimConnectLinks, ensureStartShortcut, identifyWindowsApp, linkArgument, windowsTitleBarOverlay } from './windowsDesktop'
 import { NotificationAreaIcon, hidesOnClose } from './windowsTray'
 import { WindowsUpdater, acceptsUpdates } from './windowsUpdates'
 import { appLink, type AppLink } from '../src/shared/appLinks'
@@ -2599,6 +2599,9 @@ function desktop(id: string) {
     // Only the selection already on screen. The renderer names no text and no page.
     lookUp:()=>{if(process.platform==='darwin'&&win&&!win.isDestroyed())win.webContents.showDefinitionForSelection()},
     closeWindow:()=>{if(win&&!win.isDestroyed())win.close()},
+    titleBarTheme: ({ dark }) => {
+      if (windowsApp && win && !win.isDestroyed()) win.setTitleBarOverlay(windowsTitleBarOverlay(!!dark))
+    },
     menuCommands: () => {
       if (!desktopApp || id !== last) return []
       const commands: import('../src/shared/menuSearch').PaletteCommand[] = []
@@ -4169,7 +4172,13 @@ function desktop(id: string) {
       show: false,
       ...(mac
         ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 15 } }
-        : { autoHideMenuBar: true }),
+        : windowsApp
+          ? {
+              titleBarStyle: 'hidden',
+              titleBarOverlay: windowsTitleBarOverlay(nativeTheme.shouldUseDarkColors),
+              autoHideMenuBar: true,
+            }
+          : { autoHideMenuBar: true }),
       backgroundColor: mac
         ? nativeTheme.shouldUseDarkColors
           ? '#0e0e0e'
@@ -4233,6 +4242,13 @@ function desktop(id: string) {
     })
     powerMonitor.on('resume',awake)
     w.once('closed',()=>powerMonitor.removeListener('resume',awake))
+    if (windowsApp) {
+      const updateOverlay = () => {
+        if (!w.isDestroyed()) w.setTitleBarOverlay(windowsTitleBarOverlay(nativeTheme.shouldUseDarkColors))
+      }
+      nativeTheme.on('updated', updateOverlay)
+      w.once('closed', () => nativeTheme.removeListener('updated', updateOverlay))
+    }
     const focus = () => {
       const previous=windows.get(last)
       if(last!==id && previous && !previous.releaseTools()) {

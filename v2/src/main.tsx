@@ -412,6 +412,9 @@ function App() {
   const platform = useHQ((s) => s.host?.platform)
   const mac = platform === 'darwin'
   const tabbed = macOrWindows(platform)
+  useEffect(() => {
+    if (platform === 'win32' && !window.hq?.utility) void window.hq?.call('titleBarTheme', { dark }).catch(() => {})
+  }, [platform, dark])
   useEffect(() => { if (window.hq && !window.hq.utility && mac) return startLiveProgress() }, [mac])
   useEffect(() => { if (window.hq && !window.hq.utility) return startAppLinks() }, [])
   useEffect(() => { if (window.hq && !window.hq.utility) return startShareSends() }, [])
