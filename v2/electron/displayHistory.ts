@@ -25,6 +25,7 @@ const fields: Record<string, string[]> = {
   browser_navigate: ['title'],
   delegate_task: ['summary','result','results','status','goals','delegation_id'],
   clarify: ['answer','answers','status','outcome','skipped','timed_out'],
+  ask_to_act: ['ask','id','answer','answers','status','outcome','skipped','timed_out'],
   edit_file: ['diff','patch','inline_diff','unified_diff','path','summary','status'],
 }
 fields.tasks_update = fields.tasks_add

@@ -607,3 +607,59 @@ test('a video left out of a compact page comes back as its card, without its pro
   assert.equal(page.rows.flatMap(cardsFor)[0].link, video)
   assert.doesNotMatch(JSON.stringify(page), /private words|secret/)
 })
+
+test('an ask_to_act outcome restores allowed fields without leaking unrelated data', async () => {
+  const args = { question: 'Approve the sample draft?', choices: ['Approve', 'Wait'] }
+  const call = {
+    ...row(2, 'tool'),
+    text: undefined,
+    tool_name: 'ask_to_act',
+    name: 'ask_to_act',
+    tool_call_id: 'ask1',
+    args,
+  }
+  const page = { rows: toMessages([row(1), call]) }
+  await new DisplayHistory(2).open('Bot', page, snapshot([], { message_count: 2 }), async () =>
+    snapshot(
+      [
+        row(1),
+        {
+          ...call,
+          content: JSON.stringify({
+            ok: true,
+            ask: 'waiting',
+            id: 'a-12345678',
+            status: 'pending',
+            outcome: 'submitted',
+            answer: 'Approve',
+            answers: ['Approve'],
+            skipped: false,
+            timed_out: false,
+            secret: 'private',
+          }),
+        },
+      ],
+      { message_count: 2 },
+    ),
+  )
+  const restored = page.rows[1]
+  assert.equal(restored.outcomeUnavailable, undefined)
+  assert.deepEqual(JSON.parse(restored.result!), {
+    ask: 'waiting',
+    id: 'a-12345678',
+    answer: 'Approve',
+    answers: ['Approve'],
+    status: 'pending',
+    outcome: 'submitted',
+    skipped: false,
+    timed_out: false,
+    ok: true,
+  })
+  assert.equal(page.rows.flatMap(cardsFor)[0].title, 'Approve the sample draft?')
+  assert.doesNotMatch(JSON.stringify(page), /private|secret/)
+  const failed = supplementDisplay(toMessages([call]), [
+    { ...call, content: JSON.stringify({ ok: false, error: 'Refused' }) },
+  ])
+  assert.equal(failed[0].toolFailed, true)
+  assert.equal(failed.flatMap(cardsFor).length, 0)
+})
