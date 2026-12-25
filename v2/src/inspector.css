@@ -746,6 +746,10 @@ input.editable {
 }
 .info-scroll .row:has(> .select) .select {
   min-height: 24px;
+  max-width: 72%;
+}
+.info-scroll .row:has(> .select) .select small {
+  flex: none;
 }
 .computer-thumbnail .sleep-face .face {
   filter: grayscale(1);
