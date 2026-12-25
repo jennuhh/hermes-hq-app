@@ -31,30 +31,33 @@ with contextlib.redirect_stdout(sys.stderr):
     result = transcribe_recording(sys.argv[2])
 print(json.dumps({"success":result.get("success"), "transcript":result.get("transcript", "")}))
 `
-export async function transcribe(profile: string, data: ArrayBuffer,mime='audio/webm') {
+export async function transcribe(profile: string, data: ArrayBuffer, mime = 'audio/webm') {
   const cfg = bootstrap(profile)
   if (!cfg) throw new Error('Voice input requires a local Hermes source installation with speech support.')
-  return transcribeClip(cfg, data, localCommand().env,mime)
+  return transcribeClip(cfg, data, localCommand().env, mime)
 }
 
 export async function transcribeClip(
-  cfg: NonNullable<ReturnType<typeof bootstrap>>,
+  cfg: { python: string; home: string; script?: string; root?: string },
   data: ArrayBuffer,
   env: NodeJS.ProcessEnv,
-  mime='audio/webm',
+  mime = 'audio/webm',
 ) {
   if (!(data instanceof ArrayBuffer) || data.byteLength > 25 * 1024 * 1024)
     throw new Error('Record a shorter voice message.')
+  const root = cfg.root || (cfg.script ? dirname(dirname(dirname(cfg.script))) : undefined)
+  if (!root)
+    throw new Error('Hermes couldn’t transcribe the recording. Check your speech provider and try again.')
   const dir = await mkdtemp(join(tmpdir(), 'hqbot-voice-'))
   try {
     const extension = { 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/webm': 'webm' }[recordingMime(mime)]
     const audio = join(dir, 'recording.' + extension)
     await writeFile(audio, new Uint8Array(data), { mode: 0o600 })
-    const root = dirname(dirname(dirname(cfg.script)))
     const { stdout } = await promisify(execFile)(cfg.python, ['-I', '-c', script, root, audio], {
       cwd: cfg.home,
       env: { ...env, HERMES_HOME: cfg.home },
       timeout: 120000,
+      windowsHide: true,
     })
     const result = JSON.parse(stdout)
     if (result.success) return String(result.transcript ?? '').trim()
