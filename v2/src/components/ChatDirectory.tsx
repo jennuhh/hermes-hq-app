@@ -49,7 +49,7 @@ import {canReorder,useChatDrag} from './chatDrag'
 import {useFilteredStart} from '../filteredStart'
 import {manualGroup} from '../shared/chatOrder'
 import {searchRank,sessionMatchesText} from '../shared/sessionSearch'
-import {primaryChat,mergeSession,ordinaryChat,sessionOrderKey} from '../shared/sessionVisibility'
+import {listedChatTitle,primaryChat,mergeSession,ordinaryChat,sessionOrderKey} from '../shared/sessionVisibility'
 import {Fragment,memo,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {House,GitMerge,History,Wrench,LoaderCircle,Archive,ArrowUpDown,CircleX,RotateCcw,BellOff,Ellipsis,Pin,PinOff,Check,Undo2,ChevronLeft,ChevronDown,MessageSquare,Plus,RefreshCw,Search,Star} from 'lucide-react'
 import type {ProjectInfo} from '../../vendor/hermes/gateway-contract.generated'
@@ -558,7 +558,7 @@ export function AllChats({workspace = false, visible = true, wide, enter = 0, on
     const key=keyFor(profile,main?undefined:sid),t=threads[key]
     const snippetTitle=suppressProfileSnippet && ((row as {snippetTitle?:boolean}).snippetTitle || (!!row.title && !!row.preview && row.title===row.preview))
     const cleanTitle=snippetTitle?undefined:row.title
-    const name=main?'Main chat':cleanTitle||'Untitled chat'
+    const name=main?'Main chat':listedChatTitle(row,t?.title,snippetTitle)
     const unread=main?botUnread:!!(sideUnread.get(profile)?.has(sid)||t?.unread||(row.unread??marks[sid]?.unread))
     const pinned=row.pinned??marks[sid]?.pinned
     const waiting=needs.has(key)
@@ -1265,7 +1265,7 @@ export function ChatProjects({bot, project: key, setProject: pick, workspace = f
        extra:[...(askBot?[{label:askLabel+'…',icon:request.icon,action:askBot}]:[]),...(past?[{label:uiText('Session history'),icon:History,action:past}]:[])],
      })
    const marked=coding&&drawsPullMark(pull)
-   const title=r.title||'Untitled chat'
+   const title=listedChatTitle(r,threads[keyFor(profile,r.id)]?.title)
    const app=chatOriginApp(r)
    const snippet=excerpt||live||show.includes('preview')&&sessionPreview(r)
    const word=findText.split(/\s+/).find(part=>searchText(excerpt||title).includes(searchText(part)))??''

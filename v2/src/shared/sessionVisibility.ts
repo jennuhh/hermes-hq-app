@@ -83,3 +83,21 @@ export function outsideChat(row: SessionOrigin) {
 export function visibleSource(row: SessionOrigin, display?: { outside?: boolean; runs?: boolean }) {
   return runKind(row) ? !!display?.runs : !outsideChat(row) || display?.outside !== false
 }
+
+// Prefer the listed title, then the root or live thread title before falling back.
+export function listedChatTitle(
+  row: { title?: string | null; root_title?: string | null },
+  threadTitle?: string | null,
+  suppressSnippet = false,
+) {
+  const candidates = [
+    suppressSnippet ? undefined : row.title,
+    row.root_title,
+    threadTitle && threadTitle.trim() !== 'New chat' ? threadTitle : undefined,
+  ]
+  for (const value of candidates) {
+    const trimmed = value?.trim()
+    if (trimmed) return trimmed
+  }
+  return 'Untitled chat'
+}

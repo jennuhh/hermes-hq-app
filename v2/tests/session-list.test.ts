@@ -229,3 +229,13 @@ test('a working chat keeps its step while the Bot thinks, until the reply is wri
   assert.equal(line(read, row('user', { text: 'Next' })), undefined)
   assert.equal(stepLine({ running: false, rows: [read] } as never), undefined)
 })
+
+test('listedChatTitle prefers row title, then root title, then live thread title', async () => {
+  const { listedChatTitle } = await import('../src/shared/sessionVisibility')
+  assert.equal(listedChatTitle({ title: 'Paper stock review', root_title: 'Root' }, 'Live'), 'Paper stock review')
+  assert.equal(listedChatTitle({ title: '  ', root_title: 'Root title' }, 'Live'), 'Root title')
+  assert.equal(listedChatTitle({ title: null, root_title: '' }, 'Studio checklist'), 'Studio checklist')
+  assert.equal(listedChatTitle({}, 'New chat'), 'Untitled chat')
+  assert.equal(listedChatTitle({ title: 'Snippet', root_title: 'Root title' }, 'Live', true), 'Root title')
+  assert.equal(listedChatTitle({ title: 'Snippet' }, 'Live title', true), 'Live title')
+})
