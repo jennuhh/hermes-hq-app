@@ -1,5 +1,6 @@
 import { opendir, realpath } from 'node:fs/promises'
 import { isAbsolute, normalize, parse, sep } from 'node:path'
+import { onThisComputer } from '../src/shared/computer'
 import { folderHint } from '../src/shared/folderPreferences'
 import type { FolderGrant, Ops } from '../src/shared/types'
 import type { Folders } from './folders'
@@ -40,7 +41,9 @@ export class FavoriteFolders {
       return folder
     } catch {
       this.local.clear(folder.grant)
-      throw Error('This Mac can no longer read that folder. Choose it again in Edit.')
+      throw Error(
+        onThisComputer('This Mac can no longer read that folder. Choose it again in Edit.', process.platform),
+      )
     }
   }
   async request(profile: string, startAt: string | undefined, { id, action }: Request) {

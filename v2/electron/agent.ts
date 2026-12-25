@@ -68,7 +68,7 @@ export function localProfile(profiles: Profiles, name: string) {
   const expected = name === 'default' ? base : join(base, 'profiles', name)
   try {
     // No directory, home or executable is supplied by the renderer. A CLI override
-    // pointing at another machine must never fall through to this Mac's profiles.
+    // pointing at another machine must never fall through to this computer's profiles.
     const home = realpathSync(expected)
     if (
       home !== realpathSync(path) ||

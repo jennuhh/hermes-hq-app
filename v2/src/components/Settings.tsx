@@ -373,6 +373,12 @@ function General({ leave, bot, go }: PageProps) {
     </>
   )
 }
+function platformName(platform?: string) {
+  if (platform === 'darwin') return 'macOS'
+  if (platform === 'win32') return 'Windows'
+  if (platform === 'linux') return 'Linux'
+  return platform
+}
 function Voice({ bot, focus, go, preferences }: PageProps) {
   const host = useHQ((s) => s.host)
   const phone = focus === 'Phone calls'
@@ -412,6 +418,9 @@ function Voice({ bot, focus, go, preferences }: PageProps) {
       action={() => preferences('Voice & microphone', 'Voice Diagnostics')}
       detail={uiText(
         'Test the microphone, playback and transcription, and copy what macOS reports about audio.',
+      ).replace(
+        /what (?:macOS|this computer) reports/,
+        () => `what ${platformName(host?.platform) ?? 'this computer'} reports`,
       )}
     >
       {uiText('Voice Diagnostics')}
@@ -653,19 +662,27 @@ function Voice({ bot, focus, go, preferences }: PageProps) {
             )}
             right={
               <Toggle
-                label={uiText('Continue with Mac voice')}
+                label={
+                  host?.platform === 'darwin'
+                    ? uiText('Continue with Mac voice')
+                    : uiText('Continue with Mac voice').replace('Mac voice', 'local voice')
+                }
                 on={p.recoverSpeech !== false}
                 change={(recoverSpeech) => pref({ recoverSpeech })}
               />
             }
           >
-            {uiText('Continue with Mac voice')}
+            {host?.platform === 'darwin'
+              ? uiText('Continue with Mac voice')
+              : uiText('Continue with Mac voice').replace('Mac voice', 'local voice')}
           </Row>
         )}
         <VoiceSelector profile={bot.id} hint />
       </Section>
       <p className="settings-note">
-        {uiText('The voice and speed apply to %@ on this Mac.').replace('%@', () => bot.name)}
+        {uiText('The voice and speed apply to %@ on this Mac.')
+          .replace('this Mac', () => thisComputer(host?.platform).replace(/^This /, 'this '))
+          .replace('%@', () => bot.name)}
         {!claw && ' ' + uiText('Gateway voices use the Bot’s configuration.')}
       </p>
       {!claw && (
@@ -698,6 +715,7 @@ export function SettingsContent(props: PageProps) {
   const claw = useHQ((s) => isOpenClaw(s.host))
   const hasThemes = useHQ((s) => s.host?.clawCatalogs?.themes)
   const scheduled = useHQ((s) => s.host?.quitReminders)
+  const platform = useHQ((s) => s.host?.platform)
   const push = useHQ((s) => s.host?.macPush)
   const systemContrast = useMedia('(prefers-contrast: more)')
   const boardAvailable = useHQ((s) => railAvailable('board', s.host))
@@ -1403,7 +1421,7 @@ export function SettingsContent(props: PageProps) {
                       ? uiText('Turn on Inbox notifications separately for each Bot.')
                       : key === 'tasks'
                         ? scheduled
-                          ? 'With permission, macOS can deliver the next 60 reminders after you close the window or quit.'
+                          ? `With permission, ${platformName(platform) ?? 'this computer'} can deliver the next 60 reminders after you close the window or quit.`
                           : uiText('Local reminders run while HQ Bot is open.')
                         : undefined
                   }
@@ -1845,7 +1863,7 @@ function About({ bot, leave }: FeatureProps) {
           {isOpenClaw(host) ? 'OpenClaw' : remote ? uiText('Remote gateway') : 'Hermes Agent'}
         </Row>
         <Row icon={Monitor} right={<small>{host?.system}</small>}>
-          {host?.platform === 'darwin' ? 'macOS' : host?.platform}
+          {platformName(host?.platform)}
         </Row>
       </Section>
       <Feedback {...gateway} />
