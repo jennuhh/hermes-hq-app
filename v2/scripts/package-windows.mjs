@@ -70,10 +70,12 @@ async function speechEngine(arch, folder, temp) {
     await cp(join(unpacked, 'package', name), join(folder, name))
 }
 
-function dotnet() {
-  if (process.env.DOTNET) return process.env.DOTNET
-  const local = join(homedir(), '.dotnet', process.platform === 'win32' ? 'dotnet.exe' : 'dotnet')
-  return existsSync(local) ? local : 'dotnet'
+export function dotnet({ env = process.env, platform = process.platform, home = homedir(), exists = existsSync } = {}) {
+  if (env.DOTNET) return env.DOTNET
+  const name = platform === 'win32' ? 'dotnet.exe' : 'dotnet'
+  const candidates = [join(home, '.dotnet', name)]
+  if (platform === 'win32' && env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Microsoft', 'dotnet', name))
+  return candidates.find((candidate) => exists(candidate)) ?? 'dotnet'
 }
 
 async function notices(appDir) {

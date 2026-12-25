@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import test from 'node:test'
 // @ts-expect-error Build scripts are plain JavaScript.
 import { encodeIcon, iconSizes, windowsIcon } from '../scripts/windows-icon.mjs'
 // @ts-expect-error Build scripts are plain JavaScript.
-import { signs, windowsArchs } from '../scripts/package-windows.mjs'
+import { dotnet, signs, windowsArchs } from '../scripts/package-windows.mjs'
 
 test('the Windows icon holds one PNG for each size at its stated position', () => {
   const icon: Buffer = windowsIcon('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>')
@@ -32,4 +33,15 @@ test('the Windows build accepts only the supported processors', () => {
 test('signing covers the speech engine and skips what Microsoft signed', () => {
   assert.deepEqual(['HQ 2 Preview.exe', 'sherpa-onnx.node', 'onnxruntime.dll', 'dxil.dll', 'app.asar'].filter(signs),
     ['HQ 2 Preview.exe', 'sherpa-onnx.node', 'onnxruntime.dll'])
+})
+
+test('dotnet finds DOTNET, ~/.dotnet, and the Windows user-local SDK install', () => {
+  const home = '/Users/me'
+  const localAppData = '/Users/me/AppData/Local'
+  const dotNetHome = join(home, '.dotnet', 'dotnet.exe')
+  const localSdk = join(localAppData, 'Microsoft', 'dotnet', 'dotnet.exe')
+  assert.equal(dotnet({ env: { DOTNET: '/custom/dotnet', LOCALAPPDATA: localAppData }, platform: 'win32', home, exists: () => true }), '/custom/dotnet')
+  assert.equal(dotnet({ env: { LOCALAPPDATA: localAppData }, platform: 'win32', home, exists: (p: string) => p === dotNetHome || p === localSdk }), dotNetHome)
+  assert.equal(dotnet({ env: { LOCALAPPDATA: localAppData }, platform: 'win32', home, exists: (p: string) => p === localSdk }), localSdk)
+  assert.equal(dotnet({ env: { LOCALAPPDATA: localAppData }, platform: 'darwin', home, exists: (p: string) => p === localSdk }), 'dotnet')
 })
